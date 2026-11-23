@@ -9,10 +9,14 @@
 # build/gpu_check/report.txt: date, kernel, CPU, nvidia-smi, the nvidia-smi
 # query CSV, nvcc --version, compiler output, and the check program's output.
 # Exit status 0 only if the build is warning-free and the check prints
-# "RESULT: PASS". Environment: NVCC (default nvcc), CUDA_ARCH (default sm_50).
+# "RESULT: PASS". Environment: NVCC (default nvcc), CUDA_ARCH (default sm_50),
+# NVCC_CCBIN (host compiler passed as -ccbin; default: nvcc's choice). nvcc
+# 12.9 accepts gcc <= 14, so on a distribution whose gcc is newer, point
+# NVCC_CCBIN at a gcc 14 g++ (e.g. NVCC_CCBIN=/opt/gcc-14/bin/g++-14).
 set -euo pipefail
 NVCC=${NVCC:-nvcc}
 CUDA_ARCH=${CUDA_ARCH:-sm_50}
+NVCC_CCBIN=${NVCC_CCBIN:-}
 OUT=build/gpu_check
 REPORT=$OUT/report.txt
 mkdir -p "$OUT"
@@ -38,8 +42,19 @@ run nvidia-smi --query-gpu=name,driver_version,memory.total,memory.used,compute_
 section "nvcc --version"
 run "$NVCC" --version
 
+section "host compiler"
+if [ -n "$NVCC_CCBIN" ]; then
+    command -v "$NVCC_CCBIN" >/dev/null || { echo "gpu_check: NVCC_CCBIN '$NVCC_CCBIN' not found" >&2; exit 1; }
+    run "$NVCC_CCBIN" --version
+else
+    say "NVCC_CCBIN unset; nvcc uses g++ from PATH:"
+    run g++ --version
+fi
+
 section "build (CUDA_ARCH=$CUDA_ARCH)"
-CMD=("$NVCC" -std=c++17 -O3 -arch="$CUDA_ARCH" -lineinfo -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra
+CCBIN_ARGS=()
+[ -n "$NVCC_CCBIN" ] && CCBIN_ARGS=(-ccbin "$NVCC_CCBIN")
+CMD=("$NVCC" "${CCBIN_ARGS[@]}" -std=c++17 -O3 -arch="$CUDA_ARCH" -lineinfo -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra
      scripts/gpu_check.cu -o "$OUT/gpu_check" -lcublas)
 say "${CMD[*]}"
 set +e

@@ -1611,3 +1611,79 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
   (`-G` without `-lineinfo`), the `bin/cuda-*` directories, the profile
   refusal, the stamp and `COMPUTE_SANITIZER`. It marks `make equiv` as not
   implemented yet (B0.5).
+
+## 2026-11-23: B0.1 GPU machine verification (D-B1)
+
+- **Command** (fresh `build/gpu_check`, commit 1e591df plus the
+  `NVCC_CCBIN` change below):
+  `NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/gpu_check.sh`, exit 0,
+  `RESULT: PASS`. The build line, with no compiler output:
+  `nvcc -ccbin /opt/gcc-14/bin/g++-14 -std=c++17 -O3 -arch=sm_50 -lineinfo -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra scripts/gpu_check.cu -o build/gpu_check/gpu_check -lcublas`.
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz (4C/8T, the P5.2 machine),
+  16 GB RAM, Fedora Linux 44 (kernel 7.2.7, glibc 2.43), system g++ 16.2.1.
+- **D-B1 rows, as measured:**
+
+  | Item | D-B1 | Measured | |
+  |---|---|---|---|
+  | GPU | Quadro M2000M, cc 5.0 | Quadro M2000M, `compute_capability: 5.0` | ✓ |
+  | Driver | 580.178.04 (CUDA 13.0) | 580.178.04; `nvidia-smi` CUDA 13.0; `cuda_driver_max_runtime: 13.0` | ✓ |
+  | Toolkit | nvcc 12.9 | `release 12.9, V12.9.86` (12.9 Update 1); `cuda_runtime_version: 12.9` | ✓ |
+  | SMs | 5 | `multiprocessors: 5` | ✓ |
+  | Memory | 4 GB | `global_memory_MiB: 4035`, `free_memory_MiB: 3989`; `nvidia-smi` 4096 MiB total, 5 MiB used | ✓ |
+  | Shared memory | 48 KB per block | `shared_memory_per_block_KiB: 48` | ✓ |
+  | Bandwidth | ≈ 80 GB/s | `derived_peak_bandwidth_GBps: 80.2` (2,505 MHz × 128 bit, derived) | ✓ |
+  | FP32 peak | ≈ 1.4 TFLOP/s | `derived_fp32_peak_GFLOPs: 1455` (1,137 MHz, derived) | ✓ |
+  | cuBLAS | (to record) | `cublas_version: 120902`; `libcublas.so.12.9.2.10` | recorded in THIRD_PARTY |
+
+- **Display and watchdog:** the GPU drives the desktop (`nvidia-smi` lists
+  `/usr/bin/gnome-shell`, 1 MiB), but `kernel_exec_timeout: no`. Only
+  5 MiB were in use, so the D-B1 memory budget (`base` B=32 ≈ 2,050 MB) has
+  room.
+- **Functional checks:** the 1M-element grid-stride kernel matches the host
+  exactly (0 mismatches). `cublasSgemm` with the ROADMAP_CUDA §5.4
+  forward mapping matches exactly on 37×19×23 (0 mismatches). The
+  8192×128×10000 head GEMM is bit-wise identical across repeated runs
+  (D-B3). Its time, 19.3–19.5 ms (≈ 1,080 GFLOP/s), is informational and
+  not a benchmark.
+- **CPU suite on this machine** (`make clean && make test`, system g++
+  16.2.1): 0 compiler warnings, `30 passed, 0 failed` (155 cases).
+- **Toolchain workarounds needed on this machine** (system setup, not
+  repo code):
+  1. **Host compiler.** nvcc 12.9 rejects gcc > 14 (`host_config.h`:
+     "gcc versions later than 14 are not supported"). With
+     `-allow-unsupported-compiler`, nvcc cannot parse gcc 16's
+     `<type_traits>` either (`identifier "__is_pointer" is undefined`).
+     Fedora 44 has no gcc 14 package, so GCC 14.3.0 was built from the GNU
+     release tarball (signature checked against `gnu-keyring.gpg`) into
+     `/opt/gcc-14`. Configure options: `--prefix=/opt/gcc-14
+     --program-suffix=-14 --enable-languages=c,c++ --disable-multilib
+     --disable-bootstrap --disable-libsanitizer CXXFLAGS="-O2 -std=gnu++11"
+     CXXFLAGS_FOR_TARGET="-g -O2"`.
+     - `-std=gnu++11` for the host tools: gcc 16 defaults to C++20, where
+       `u8""` literals break `libcody`, and `libcody`'s configure accepts
+       only C++11.
+     - The target libraries keep their default flags.
+     - `--disable-libsanitizer`: kernel 7.x headers no longer have
+       `linux/scc.h`. The sanitizers stay available through the system
+       gcc 16 for `make debug`.
+  2. **glibc 2.43 vs CUDA 12.9 headers.** glibc ≥ 2.41 declares the C23
+     functions `rsqrt`, `sinpi` and `cospi` (and their `f` variants)
+     `noexcept(true)`. CUDA 12.9's `crt/math_functions.h` declares them
+     without it, and nvcc fails with "exception specification is
+     incompatible". The teammate patched the toolkit header, keeping
+     `math_functions.h.orig`:
+
+     ```
+     F=/usr/local/cuda-12.9/targets/x86_64-linux/include/crt/math_functions.h
+     sudo cp -p $F $F.orig && sudo sed -i -E 's/^(extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(rsqrt|rsqrtf|sinpi|sinpif|cospi|cospif)\((double|float) x\));/\1 noexcept (true);/' $F
+     ```
+
+     This changes only host-side declarations, not device code.
+- **Change:** `scripts/gpu_check.sh` takes `NVCC_CCBIN`, passed to nvcc as
+  `-ccbin` and recorded in the report.
+- **Impact:**
+  - B0.2's Makefile needs the same host-compiler variable (proposed name
+    `NVCC_CCBIN`, default empty). It is not added here.
+  - Every teammate building CUDA on a distribution with gcc > 14 or
+    glibc ≥ 2.41 needs both workarounds.
+  - The serial build is unaffected.

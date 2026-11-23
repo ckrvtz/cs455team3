@@ -130,6 +130,31 @@ objects CPU-specific. The Makefile rebuilds everything when the CPU or
 compiler changes, and results are bit-reproducible per build, not across
 CPUs.
 
+### GPU machine (Phase B)
+
+The CUDA build targets this machine (ROADMAP_CUDA.md D-B1), verified in B0.1
+on 2026-11-23 (`docs/DECISIONS.md`).
+
+| | |
+|---|---|
+| GPU | NVIDIA Quadro M2000M, compute capability 5.0, 5 SMs, 4 GB (4,035 MiB usable), 48 KiB shared memory per block; also drives the display, no kernel exec timeout reported |
+| Driver | 580.178.04 |
+| CUDA | Toolkit 12.9 Update 1 (`nvcc` V12.9.86), cuBLAS 12.9.2.10, build `-arch=sm_50` |
+| CPU | Intel Core i7-6820HQ @ 2.70GHz, 4 cores / 8 threads |
+| RAM | 16 GB |
+| OS | Fedora Linux 44 (glibc 2.43), system g++ 16.2.1 |
+| nvcc host compiler | GCC 14.3.0 in `/opt/gcc-14` (nvcc 12.9 accepts gcc ≤ 14) |
+
+Check a GPU machine (writes `build/gpu_check/report.txt`; exit 0 on PASS):
+
+```bash
+NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/gpu_check.sh   # omit NVCC_CCBIN if the system g++ is <= 14
+```
+
+On glibc 2.41 or newer, CUDA 12.9's `crt/math_functions.h` needs a small
+patch (`noexcept (true)` on six declarations) before nvcc compiles anything;
+the command is in `docs/DECISIONS.md` (2026-11-23).
+
 ## Requirements
 
 - Linux or macOS, `g++` with C++17, GNU `make`
