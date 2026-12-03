@@ -2524,3 +2524,38 @@ sweep is split into `attention_forward` and `attention_backward`.
   tolerances.
 - **Stricter:** the forward outputs now start as NaN instead of −7, so any
   element that is not written fails.
+
+## 2026-12-03: B4.2 attention backward on CUDA
+
+**Change.** `src/ops/attention_cuda.cu` (ROADMAP_CUDA §5.6). Per batch row,
+four `gemm_rm_strided_batched` calls over the NH heads, around one row
+kernel:
+1. `datt = dY·Vᵀ` into `scratch`, with β = 0, so `scratch` is never read
+   before it is written. `dV += attᵀ·dY` (β = 1).
+2. `causal_softmax_backward_kernel`, one warp per row, in place in
+   `scratch`.
+   - `ds = real_t(Σ_{t2≤t} att·datt)`, summed in double: per-lane sums, then
+     the fixed `warp_reduce_sum` tree.
+   - `dpre = att·(datt − ds)` in real_t, as serial, and **exactly 0** for
+     t2 > t. The full-tile `datt` values above the diagonal therefore never
+     reach the gradients.
+3. `dQ += α·dpre·K` and `dK += α·dpreᵀ·Q`, with α = 1/√hs and β = 1.
+   - Serial rounds `g = dpre·scale` first; here the scale is the GEMM's α
+     (§5.6), one rounding apart.
+
+All four GEMMs are full-tile.
+
+**Expected error (prediction, not a GPU measurement).** A host emulation in
+the scratchpad, at B=4, T=256, C=256, NH=8:
+- **Emulated as:** one fmaf chain per GEMM output, `α·acc + β·C` as one
+  FMA, and the kernel's lane order.
+- **Input:** a shared `att`, as `test_equiv_ops` uses.
+- **Predicted rel-L2 against serial:** dQ 2.7e-7, dK 5.0e-7, dV 1.1e-7.
+  The tolerance is 1e-5.
+
+**Tests.** No test changes. The `attention_backward` rows in
+`test_equiv_ops` (split out in B4.1) and `test_attention_backward` already
+cover the op. The latter includes finite differences, the naive reference,
+accumulation, NaN-filled scratch, and a zero query gradient at position 0.
+That last check holds exactly here: `att[0,0] = 1`, so `ds = datt` and
+`dpre = 0`.

@@ -202,12 +202,10 @@ make clean               # remove build/, bin/, dist/
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
     B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
     verified on the M2000M. The matmul (cuBLAS wrappers and matmul ops,
-    B2.1-B2.2), LayerNorm (B3.1), softmax + cross-entropy (B3.2) and the
-    attention forward (B4.1, full-tile cuBLAS) are compile-checked and
-    awaiting the GPU run. `attention_backward` (B4.2) still aborts with
-    `not implemented: <op>`, so the CUDA binaries do not train yet.
-    On the GPU machine they initialise the device and abort at the first
-    op that is not implemented.
+    B2.1-B2.2), LayerNorm (B3.1), softmax + cross-entropy (B3.2) and
+    attention (B4.1-B4.2, full-tile cuBLAS) are compile-checked and
+    awaiting the GPU run. Every op now has a CUDA kernel, but CUDA training
+    has not been run yet (B5).
   - The CUDA test suite passes only once the kernels exist (B1–B4); the
     tests are backend-agnostic since B0.3. `test_equiv_ops` prints the
     worst error of each op against the serial kernels; an op that is not

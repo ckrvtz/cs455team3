@@ -9,7 +9,8 @@
 //   att[t2] = exp(s[t2] - max_{t2'<=t} s) / sum_{t2'<=t} exp(...)   for t2 <= t
 //   att[t2] = 0 exactly                                             for t2 > t
 //   out[t, h*hs + i] = sum_{t2} att[t2] * V_h(t2)[i]
-// Semantics: attention_forward OVERWRITES out and every element of att.
+// Semantics: attention_forward OVERWRITES out and every element of att;
+// attention_backward ACCUMULATES into dqkv.
 //
 // attention_forward, three stages (§5.6):
 //   1. Scores, one cuBLAS strided-batched GEMM per batch row b over the NH
@@ -46,8 +47,41 @@
 //   Only the order of the double sum differs from serial (rel ~1e-16), so att
 //   matches serial up to expf's last bit; out differs by the GEMM's
 //   summation order (HANDOFF: out, att rel-L2 <= 1e-5).
+//
+// attention_backward (ACCUMULATES into dqkv, same layout as qkv; scratch is
+// B*NH*T*T reals of workspace at att's offsets, undefined on return). With
+// dY = dout's head slice (leading dimension C, head stride hs), per batch row
+// b, each GEMM one strided-batched call over the NH heads:
+//   1. datt = dY V^T -> scratch (beta = 0, so scratch is never read first:
+//        NaN-filled scratch changes nothing):
+//        gemm_rm_strided_batched(false, true, T, T, hs, 1, dY_b, C, hs,
+//            V_b, 3C, hs, 0, scr_b, T, T*T, NH)
+//      dV += att^T dY:
+//        gemm_rm_strided_batched(true, false, T, hs, T, 1, att_b, T, T*T,
+//            dY_b, C, hs, 1, dV_b, 3C, hs, NH)
+//      (att's upper triangle is exactly 0, so dV(t2) gets only t >= t2.)
+//   2. causal_softmax_backward_kernel, in place in scratch, the launch shape
+//      of causal_softmax_kernel (one warp per row, 8 rows per block):
+//        ds   = real_t(sum_{t2<=t} double(att) * double(datt))   (per-lane
+//               sums in t2 order, then the warp_reduce_sum tree, as forward)
+//        dpre = att * (datt - ds)  for t2 <= t (real_t, as serial),
+//               exactly 0          for t2 > t
+//      so the full-tile GEMMs below see exact zeros above the diagonal and
+//      the datt values there (computed but meaningless) never propagate.
+//   3. dQ += scale dpre K:
+//        gemm_rm_strided_batched(false, false, T, hs, T, scale, scr_b, T,
+//            T*T, K_b, 3C, hs, 1, dQ_b, 3C, hs, NH)
+//      dK += scale dpre^T Q:
+//        gemm_rm_strided_batched(true, false, T, hs, T, scale, scr_b, T,
+//            T*T, Q_b, 3C, hs, 1, dK_b, 3C, hs, NH)
+//   The scale is the GEMMs' alpha (§5.6); serial rounds g = dpre*scale
+//   first, one rounding apart. All four GEMMs are full-tile (2x serial's
+//   triangular arithmetic).
+// Tolerance (HANDOFF): dqkv rel-L2 <= 1e-5 on the Q and V slices (and dK in
+// test_equiv_ops). The key-bias gradient (sum over t of dK) is a structural
+// zero; model-level tests bound it, they do not compare it relatively.
 // Determinism (D-B3): cuBLAS is bit-reproducible on one GPU and stream, and
-// every reduction in the row kernel has a fixed order.
+// every reduction in the row kernels has a fixed order.
 #include "tslm/ops.h"
 
 #include <cmath>
@@ -95,6 +129,22 @@ __global__ void causal_softmax_kernel(real_t* att, size_t rows, size_t T) {
     }
 }
 
+// In place on d (datt in, dpre out), att read-only; same launch shape as
+// causal_softmax_kernel.
+__global__ void causal_softmax_backward_kernel(real_t* d, const real_t* att, size_t rows, size_t T) {
+    const unsigned lane = threadIdx.x % 32;
+    const size_t row_stride = size_t(gridDim.x) * ATT_ROWS_PER_BLOCK;
+    for (size_t r = size_t(blockIdx.x) * ATT_ROWS_PER_BLOCK + threadIdx.x / 32; r < rows; r += row_stride) {
+        real_t* dr = d + r * T;
+        const real_t* a = att + r * T;
+        const size_t t = r % T;
+        double s = 0.0;
+        for (size_t t2 = lane; t2 <= t; t2 += 32) s += static_cast<double>(a[t2]) * static_cast<double>(dr[t2]);
+        const real_t ds = static_cast<real_t>(warp_sum_all(s));
+        for (size_t t2 = lane; t2 < T; t2 += 32) dr[t2] = t2 <= t ? a[t2] * (dr[t2] - ds) : static_cast<real_t>(0);
+    }
+}
+
 unsigned att_grid(size_t rows) {
     const size_t blocks = cuda::ceil_div(rows, ATT_ROWS_PER_BLOCK);
     return static_cast<unsigned>(blocks < cuda::ELEMENTWISE_MAX_BLOCKS ? blocks : cuda::ELEMENTWISE_MAX_BLOCKS);
@@ -129,8 +179,42 @@ void attention_forward(real_t* out, real_t* att, const real_t* qkv, int B, int T
     }
 }
 
-void attention_backward(real_t*, real_t*, const real_t*, const real_t*, const real_t*, int, int, int, int) {
-    TSLM_CUDA_NOT_IMPLEMENTED("attention_backward", "B4.2");
+void attention_backward(real_t* dqkv, real_t* scratch, const real_t* dout, const real_t* qkv, const real_t* att, int B,
+                        int T, int C, int NH) {
+    if (B <= 0 || T <= 0 || C <= 0) return;
+    CHECK(NH > 0 && C % NH == 0, "attention_backward: C=%d not divisible by NH=%d", C, NH);
+    const int hs = C / NH, C3 = 3 * C;
+    const size_t Ts = size_t(T), Cs = size_t(C);
+    const long long TT = static_cast<long long>(Ts * Ts);
+    const real_t scale = static_cast<real_t>(1.0 / std::sqrt(static_cast<double>(hs)));
+    const real_t one = static_cast<real_t>(1), zero = static_cast<real_t>(0);
+
+    // Stage 1: datt = dY V^T into scratch (beta = 0: scratch is never read);
+    // dV += att^T dY.
+    for (int b = 0; b < B; ++b) {
+        const real_t* q = qkv + size_t(b) * Ts * 3 * Cs;
+        real_t* dq = dqkv + size_t(b) * Ts * 3 * Cs;
+        const real_t* dy = dout + size_t(b) * Ts * Cs;
+        const real_t* att_b = att + size_t(b) * size_t(NH) * Ts * Ts;
+        real_t* d_b = scratch + size_t(b) * size_t(NH) * Ts * Ts;
+        cuda::gemm_rm_strided_batched(false, true, T, T, hs, one, dy, C, hs, q + 2 * Cs, C3, hs, zero, d_b, T, TT, NH);
+        cuda::gemm_rm_strided_batched(true, false, T, hs, T, one, att_b, T, TT, dy, C, hs, one, dq + 2 * Cs, C3, hs,
+                                      NH);
+    }
+
+    // Stage 2: softmax backward in place in scratch, exact zeros above the diagonal.
+    const size_t rows = size_t(B) * size_t(NH) * Ts;
+    causal_softmax_backward_kernel<<<att_grid(rows), cuda::ELEMENTWISE_BLOCK>>>(scratch, att, rows, Ts);
+    CUDA_LAUNCH_CHECK();
+
+    // Stage 3: dQ += scale dpre K;  dK += scale dpre^T Q.
+    for (int b = 0; b < B; ++b) {
+        const real_t* q = qkv + size_t(b) * Ts * 3 * Cs;
+        real_t* dq = dqkv + size_t(b) * Ts * 3 * Cs;
+        const real_t* d_b = scratch + size_t(b) * size_t(NH) * Ts * Ts;
+        cuda::gemm_rm_strided_batched(false, false, T, hs, T, scale, d_b, T, TT, q + Cs, C3, hs, one, dq, C3, hs, NH);
+        cuda::gemm_rm_strided_batched(true, false, T, hs, T, scale, d_b, T, TT, q, C3, hs, one, dq + Cs, C3, hs, NH);
+    }
 }
 
 }  // namespace ops
