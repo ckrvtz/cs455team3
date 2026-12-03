@@ -2867,3 +2867,42 @@ along with the release, double and debug CUDA test builds. All call
 `dev_init`, and they copy logits, params and grads back with `copy_d2h`
 (B0.3). They have not been run on a GPU. The README CUDA app commands are
 added only after the M2000M run.
+
+## 2026-12-03: P6.3 two-rater scoring pilot passes
+
+- **Samples file:** `docs/runs/small_p52/samples_2400.txt` (P5.2 `small`
+  checkpoint, step 2400; `bin/eval`). Each rater scored the 10
+  temperature-0.8 completions independently, per `eval/RUBRIC.md`.
+- **Raters:** `ck` and `vl`, 10 prompts each, 20 rows in `eval/scores.csv`
+  (merged from `main`, commits `27edfba`, `3a15c15`, `5f272a0`).
+- **Agreement:** all **30 of 30** score pairs (10 prompts × grammar,
+  consistency, sense) differ by at most 1. The **maximum difference is 1**.
+  The rubric passes at ≥ 27/30 within ±1 and no pair above 2, so it
+  needs no change.
+  - Pairs that differ by 1: prompt 3 sense; prompt 4 consistency; prompt 5
+    grammar and consistency; prompt 9 grammar and sense. The other 24 pairs
+    are equal.
+  - Means (grammar / consistency / sense): `ck` 2.3 / 2.3 / 2.1, `vl` 2.3 /
+    2.5 / 2.1.
+- **Milestone label:** the rows use `serial-small-2400`, not
+  `pilot-serial-small-2400` as the rubric's step 2 suggests. They are kept
+  as they are and count twice:
+  - as the pilot;
+  - as the scored prompt evaluation of the serial milestone (ROADMAP §14,
+    fourth box).
+
+  No duplicate rows are added. Later milestones use their own milestone
+  label.
+- **Agreement computed with** this command over `eval/scores.csv`. It pairs
+  rows by milestone and prompt and takes |ck − vl| per dimension. Some
+  quoted notes contain commas, but notes is the last column, so a plain
+  comma split still reads the first six fields correctly:
+
+  ```bash
+  awk -F, 'NR>1{k=$1","$2; if($6=="ck"){a[k,1]=$3;a[k,2]=$4;a[k,3]=$5;K[k]=1} else if($6=="vl"){b[k,1]=$3;b[k,2]=$4;b[k,3]=$5}} END{for(k in K)for(i=1;i<=3;i++){d=a[k,i]-b[k,i];if(d<0)d=-d;n++;if(d<=1)w++;if(d>m)m=d} printf "pairs %d, within +-1 %d, max diff %d\n",n,w,m}' eval/scores.csv
+  ```
+
+  Output: `pairs 30, within +-1 30, max diff 1`.
+- **Effect on D-B9:** the manual story evaluations are done. The last Phase A
+  item is the P5.3 Serial Complete review, which must be signed off before
+  B5.4's result counts.

@@ -18,9 +18,8 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the CUDA hand-off notes (P7.4) and build stubs (P7.5);
   - the first full `small` run (P5.2): val loss 2.6455 (ppl 14.1) after
     2,400 steps, plateau accepted (`docs/RUNS.md`).
-- **Pending:**
-  - the two-rater scoring pilot (P6.3);
-  - the Serial Complete review (P5.3).
+- **Pending:** the Serial Complete review (P5.3). The two-rater scoring
+  pilot (P6.3) passed: 30 of 30 score pairs within ±1 (`docs/DECISIONS.md`).
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
   place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
   and the matmul (B2.1–B2.2) pass on it, as do LayerNorm, softmax +

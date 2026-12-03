@@ -187,5 +187,6 @@ file.
   (byte-identical on rerun). The factual and reasoning prompts are mostly
   answered wrongly ("opened the pot", "now she had a big spoon"), which the
   rubric's sense scale is meant to capture.
-- **Scoring pilot (P6.3):** this file is the pilot set. It needs two human
-  raters (`eval/RUBRIC.md`).
+- **Scoring pilot (P6.3):** this file is the pilot set. Two raters (`ck`,
+  `vl`) scored it in `eval/scores.csv`: all 30 score pairs within ±1, maximum
+  difference 1, so the rubric passes (`docs/DECISIONS.md`, 2026-12-03).
