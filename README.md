@@ -256,11 +256,37 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
     uninterrupted runs.
 - **Output:** a table on stdout, and `runs/equiv/report.txt` with the
   machine, commit and commands. It needs `data/train.bin` and
-  `data/val.bin`, and takes 15–17 minutes (cloud Xeon; the i7-6820HQ GPU
-  machine), mostly the two 100-step `small` runs.
+  `data/val.bin`. Before the resume stage it took 15–17 minutes (cloud
+  Xeon; the i7-6820HQ GPU machine), mostly the two 100-step `small` runs;
+  with it, `make equiv EQUIV_B=cpu` took 18 minutes on the cloud Xeon,
+  measured while other builds ran in parallel.
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
   It has not been run on the GPU yet.
+
+### Phase B sign-off runner (B5)
+
+```bash
+B5_BACKEND=cpu EQUIV_PRESETS=smoke scripts/b5_check.sh   # tooling check without a GPU (3.5 min, cloud Xeon)
+```
+
+`scripts/b5_check.sh` runs ROADMAP_CUDA's B5 stages and writes one report,
+`runs/b5/report.txt` (machine, GPU, nvcc, compute-sanitizer, commit, then
+each stage's command, exit status, wall time and output, and a summary):
+- **B5.1** `make test`; **B5.2** `make REAL=double test` (with the gradient
+  check); **B5.3** `make sanitize`; **B5.4** `make equiv`;
+- **B5.5** the apps: train the `smoke` preset into `runs/b5/smoke/`, then
+  `generate` (greedy and sampled), `eval`, `bench` (`small`, 13 steps,
+  `runs/b5/bench_<backend>_small.csv`) and the double build's `gradcheck`.
+
+Every selected stage runs even if an earlier one fails, and the exit
+status is 0 only if all pass. Variables: `B5_BACKEND` (`cuda`, the
+default, or `cpu`: the serial builds, B5.3 skipped, `EQUIV_B=cpu`),
+`B5_STAGES` (default `1 2 3 4 5`), and `NVCC`, `NVCC_CCBIN`, `CUDA_ARCH`,
+`COMPUTE_SANITIZER`, which are passed to make. In a CUDA build, `bench`'s
+default `machine_id` also names the GPU and driver (`dev_name()`). The GPU
+run (`NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/b5_check.sh` on the
+M2000M) has not been made yet.
 
 ## Data
 

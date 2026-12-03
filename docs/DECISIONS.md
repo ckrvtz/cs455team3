@@ -2816,3 +2816,54 @@ memcheck gains the non-zero-summary check as well.
 - CPU `make test`: 33/33.
 - The GPU run of the new target is pending; B5.3 stays open until it is
   back.
+
+## 2026-12-03: B5.4/B5.5 preparation: cross-build resume in `make equiv`, the B5 runner, bench names the GPU
+
+Everything below was run on the cloud Xeon without a GPU (CPU: Intel(R)
+Xeon(R) Processor @ 2.30GHz, 4 cores). **B5.4 and B5.5 stay open**: they
+need the M2000M run, and B5.4 also needs the D-B9 serial sign-off.
+
+**`scripts/equiv.sh`, stage 3: cross-build checkpoint resume**
+(ROADMAP_CUDA §6.2 item 5).
+- The stage-2 runs (100 steps) now also checkpoint at step 90
+  (`--ckpt_every 90`). Writing a checkpoint does not change a run.
+- Each build then resumes the other build's `ckpt_90.bin` and runs steps
+  91–100 (`runs/equiv/<preset>_a2b`, `_b2a`, with `--log_every 1`).
+- **Pass condition:** all 10 resumed steps have a finite train loss, and
+  the final val loss is within 1% (the §10 bound) of both uninterrupted
+  runs.
+- `EQUIV_CKPT=0` skips the stage, and `EQUIV_STEPS` must exceed 10 when it
+  runs.
+- **Tooling check:** `EQUIV_B=cpu make equiv` gives `RESULT: PASS` for
+  smoke and small. Every error is 0, including both resumes (val 6.02402437
+  and 5.91067939). It took 17 min 59 s wall time, with CUDA builds running
+  in parallel.
+
+**`bench_machine_id()`** (`src/train/bench.cpp`, used by `apps/bench.cpp`).
+- In a CUDA build it returns `default_machine_id()` + " | " + `dev_name()`,
+  with commas replaced. CLAUDE.md §7 asks CUDA bench rows to name the GPU
+  and driver.
+- The CSV header is unchanged, so existing bench CSVs still append.
+- `bench_matmul` keeps its separate `device` column.
+- `test_bench` checks both builds' forms. A planted bug made it fail at
+  `tests/test_bench.cpp:83`; the file was restored and touched.
+
+**`scripts/b5_check.sh`:** one command for B5.1–B5.5 on the GPU machine,
+with one report (`runs/b5/report.txt`). README "Phase B sign-off runner"
+describes it.
+- **Tooling mode:** `B5_BACKEND=cpu EQUIV_PRESETS=smoke scripts/b5_check.sh`
+  passes in 3 min 32 s:
+  - B5.1: 33/33, 56 s;
+  - B5.2: 33/33 with gradcheck, 87 s;
+  - B5.3: skipped (CUDA only);
+  - B5.4: 9 s;
+  - B5.5: train, generate ×2, eval, bench and gradcheck, 60 s.
+- **Negative checks:** a failing stage is reported FAIL, later stages
+  still run, and the exit status is 1. An unknown stage aborts with exit 2.
+
+**B5.5 apps in the CUDA build:** `train_cuda`, `generate`, `eval`, `bench`
+and the CUDA double `gradcheck` all compile warning-free (nvcc 12.0 here),
+along with the release, double and debug CUDA test builds. All call
+`dev_init`, and they copy logits, params and grads back with `copy_d2h`
+(B0.3). They have not been run on a GPU. The README CUDA app commands are
+added only after the M2000M run.
