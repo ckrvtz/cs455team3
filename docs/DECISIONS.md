@@ -1987,3 +1987,54 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
 - **Impact:** a new test and build rule; no library, contract or golden
   change. README: test count (31) and the `test_equiv_ops` note. The
   `make sanitize` racecheck/synccheck runs on `test_equiv_ops` remain B5.3.
+
+## 2026-12-03: B0.3 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`, compute-sanitizer
+  2025.2.1.0. CUDA commands use `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`.
+- **Commit measured:** `9b04176` (B0.3) plus the `test_bench` change below,
+  i.e. before B0.4 added `test_equiv_ops`. The counts below are for that
+  30-program suite; B0.4's GPU run is recorded separately.
+- **Change: `test_bench` `row_format_and_header` is backend-aware.** It
+  expected `build_version() == "serial"` in every build. In the CUDA build
+  `build_version()` correctly returns `cuda` (CLAUDE.md §7: CUDA bench rows
+  record `version=cuda`), so the test failed on the GPU for a reason other
+  than a missing kernel. It now expects `cuda` in CUDA builds and `serial`
+  otherwise, in the style of `test_build`. It still checks one exact value.
+- **CPU builds** (`make clean`, then `make test`, `make test REAL=double`,
+  `make debug`): 0 warnings and `30 passed, 0 failed` each.
+  - **Same output as before B0.3 on this machine:** the pre-B0.3 commit
+    `36bddd4` was built in a separate worktree (with `data/` linked, so the
+    real-data checks ran in both). Its test output was compared line by line
+    with B0.3's, after removing compiler lines and timings. In all three
+    builds, the only differences are the intended `det_a`/`det_b` order
+    swap in `test_signoff` `determinism_two_runs`.
+  - **Recorded values unchanged, and equal to the Xeon's:** smoke val
+    6.2771 / 6.0214 / 5.7996 / 5.7445 (double 5.7999 / 5.7434 at steps 150
+    and 200); params FNV `0d80323551e3bb51`, double `a212a0f0162c37b2`,
+    debug `3f1add97f2972ba6`.
+  - **Audit grep:** the hits for `params[`, `grads[` and `t.offset + k` in
+    `test_model`, `test_model_backward` and `test_golden` index host
+    vectors filled by `copy_d2h`. The only direct `ops::` call without
+    `.ptr()` is `test_optim`'s `sumsq_reduce(m->grads, …)`, a device
+    pointer.
+- **CUDA builds on the GPU** (`make BACKEND=cuda test`, `REAL=double test`,
+  `MODE=debug test`, each built from an empty `build/*-cuda-*`): 0 warnings,
+  `10 passed, 20 failed` each.
+  - The 20 failures are exactly 20 `not implemented: <op>` aborts
+    (embedding B1.3, adamw B1.4, matmul B2.2, softmax_xent B3.2, attention
+    B4.1). There are no other `FAIL` lines, no segfaults, no `initialization
+    error`, and no child errors (exit 97/98/127).
+  - Compared with B0.2 (`9 passed, 21 failed`): `test_runtime` passes
+    (fork + exec), and `test_eval`, `test_generate`, `test_model` and
+    `test_model_backward` reach their first op instead of segfaulting.
+  - The passing tests: `test_build`, `test_config`, `test_dataset`,
+    `test_layout`, `test_prepare`, `test_rng`, `test_runtime`,
+    `test_samples`, `test_tokenizer`, `test_vocab_map`.
+- **`make BACKEND=cuda sanitize`:** `10 passed, 20 failed`, the same set as
+  `make test`. All 21 tests that reached CUDA report `ERROR SUMMARY:
+  0 errors`. No child hung: the whole pass took about 2.6 minutes with no
+  watchdog (B0.2's run needed one).
+- **Impact:** tests only. The CUDA suite now fails only at unimplemented
+  ops, so each B1–B4 kernel task can turn its tests green.

@@ -69,7 +69,13 @@ TEST(row_format_and_header) {
     std::string out;
     EXPECT_TRUE(test::dies_with_abort([&] { format_bench_row(bad); }, &out));
     EXPECT_TRUE(default_machine_id().find(',') == std::string::npos);
+    // The bench CSV's version column names the build (ROADMAP §12; CUDA rows
+    // record version=cuda). MPI builds still #error in build_config.h.
+#if defined(TSLM_BACKEND_CUDA)
+    EXPECT_EQ(std::string(build_version()), std::string("cuda"));
+#else
     EXPECT_EQ(std::string(build_version()), std::string("serial"));
+#endif
 }
 
 TEST(append_creates_and_validates) {
