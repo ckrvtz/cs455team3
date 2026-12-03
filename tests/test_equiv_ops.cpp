@@ -47,6 +47,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -218,8 +219,28 @@ void run_sweep(Fn fn) {
 // or multiply-adds for matmul and attention) exceeds DEBUG_WORK_CAP, as
 // test_smoke and test_signoff shorten their runs in debug builds. Release
 // builds (CPU and CUDA) run the whole sweep.
+// TSLM_EQUIV_WORK_CAP=<work> sets the cap explicitly in any build (a positive
+// number; invalid values abort). Only `make sanitize` sets it, for the
+// racecheck run, whose shared-memory instrumentation makes the full sweep
+// impractical (B5.3, docs/DECISIONS.md); `make test` never does, so plain
+// runs keep the full sweep.
 constexpr double DEBUG_WORK_CAP = double(1 << 25);
-bool skip_in_debug(double work) { return std::strcmp(TSLM_BUILD_MODE, "debug") == 0 && work > DEBUG_WORK_CAP; }
+double work_cap() {
+    static const double cap = [] {
+        const char* s = std::getenv("TSLM_EQUIV_WORK_CAP");
+        if (s != nullptr && *s != '\0') {
+            char* end = nullptr;
+            const double v = std::strtod(s, &end);
+            CHECK(end != s && *end == '\0' && v > 0 && std::isfinite(v),
+                  "TSLM_EQUIV_WORK_CAP='%s' is not a positive number", s);
+            std::printf("    (TSLM_EQUIV_WORK_CAP: cases with work > %.0f skipped)\n", v);
+            return v;
+        }
+        return std::strcmp(TSLM_BUILD_MODE, "debug") == 0 ? DEBUG_WORK_CAP : std::numeric_limits<double>::infinity();
+    }();
+    return cap;
+}
+bool skip_over_cap(double work) { return work > work_cap(); }
 
 // Element counts for the element-wise family, reductions and AdamW: 1, odd and
 // power-of-two sizes, N*C of the base preset (8192*256) and the untied base
@@ -235,7 +256,7 @@ TEST(gelu_forward_backward) {
         Row& bwd = table.add("gelu_backward", "dinp", Row::REL_L2, 1e-6);
         Rng rng(1001);
         for (size_t n : ELEM_SIZES) {
-            if (skip_in_debug(double(n))) continue;
+            if (skip_over_cap(double(n))) continue;
             const std::string s = shape("n=%ld", long(n));
             const Vec x = randn(rng, n, 3.0), dout = randn(rng, n), seed = randn(rng, n);
             Vec out_ref(n, real_t(0)), dinp_ref = seed;
@@ -266,7 +287,7 @@ TEST(residual_forward_backward) {
         Row& bdb = table.add("residual_backward", "db", Row::EXACT, 0);
         Rng rng(1002);
         for (size_t n : ELEM_SIZES) {
-            if (skip_in_debug(double(n))) continue;
+            if (skip_over_cap(double(n))) continue;
             const std::string s = shape("n=%ld", long(n));
             const Vec a = randn(rng, n), b = randn(rng, n), dout = randn(rng, n);
             const Vec da0 = randn(rng, n), db0 = randn(rng, n);
@@ -302,7 +323,7 @@ TEST(sum_and_sumsq_reduce) {
         Row& sq = table.add("sumsq_reduce", "value", Row::SCALAR_REL, 1e-12);
         Rng rng(1003);
         for (size_t n : ELEM_SIZES) {
-            if (skip_in_debug(double(n))) continue;
+            if (skip_over_cap(double(n))) continue;
             const std::string s = shape("n=%ld", long(n));
             const Vec x = randn(rng, n, 2.0, 0.5);
             const double s_ref = ops_ref::sum_reduce(x.data(), n), q_ref = ops_ref::sumsq_reduce(x.data(), n);
@@ -323,7 +344,7 @@ TEST(scale_inplace) {
         Row& row = table.add("scale_inplace", "x", Row::EXACT, 0);
         Rng rng(1004);
         for (size_t n : ELEM_SIZES) {
-            if (skip_in_debug(double(n))) continue;
+            if (skip_over_cap(double(n))) continue;
             const std::string s = shape("n=%ld", long(n));
             const Vec x = randn(rng, n);
             const real_t factor = real_t(0.3712);
@@ -352,7 +373,7 @@ TEST(adamw_step) {
         const real_t wds[] = {real_t(0.1), real_t(0)};
         int k = 0;
         for (size_t n : ELEM_SIZES) {
-            if (skip_in_debug(double(n))) continue;
+            if (skip_over_cap(double(n))) continue;
             const int step = steps[k % 3];
             const real_t wd = wds[k % 2];
             ++k;
@@ -398,7 +419,7 @@ TEST(embedding_forward_backward) {
             const int B = sh[0], T = sh[1], C = sh[2], V = sh[3];
             const std::string s = shape("B=%ld T=%ld C=%ld V=%ld", B, T, C, V);
             const size_t N = size_t(B) * T;
-            if (skip_in_debug(double(N) * C)) continue;
+            if (skip_over_cap(double(N) * C)) continue;
             const IVec tok = rand_tokens(rng, N, V);
             const Vec wte = randn(rng, size_t(V) * C), wpe = randn(rng, size_t(T) * C), dout = randn(rng, N * C);
             const Vec dwte0 = randn(rng, size_t(V) * C), dwpe0 = randn(rng, size_t(T) * C);
@@ -440,7 +461,7 @@ TEST(layernorm_forward_backward) {
         Rng rng(1007);
         for (int N : {1, 7, 64, 8192}) {
             for (int C : {16, 32, 128, 256}) {
-                if (skip_in_debug(double(N) * C)) continue;
+                if (skip_over_cap(double(N) * C)) continue;
                 const std::string s = shape("N=%ld C=%ld", N, C);
                 const size_t NC = size_t(N) * C;
                 // Non-zero row means (3) exercise the mean subtraction.
@@ -512,7 +533,7 @@ TEST(matmul_forward_backward) {
                 // Cap: the OC = 10,000 heads at N = 8192 run only for the base
                 // head (C = 256), the shape base training uses.
                 if (N == 8192 && OC == 10000 && C != 256) continue;
-                if (skip_in_debug(double(N) * C * OC)) continue;
+                if (skip_over_cap(double(N) * C * OC)) continue;
                 const std::string s = shape(has_bias ? "N=%ld C=%ld OC=%ld bias" : "N=%ld C=%ld OC=%ld", N, C, OC);
                 const size_t NC = size_t(N) * C, NO = size_t(N) * OC, OCC = size_t(OC) * C;
                 const Vec inp = randn(rng, NC), W = randn(rng, OCC, 0.05), bias = randn(rng, OC, 0.1),
@@ -583,7 +604,7 @@ TEST(attention_forward) {
         Rng rng(1009);
         for (const AttCase& c : attention_cases()) {
             const int B = c.B, T = c.T, C = c.C, NH = c.NH;
-            if (skip_in_debug(double(B) * T * T * C)) continue;
+            if (skip_over_cap(double(B) * T * T * C)) continue;
             const std::string s = shape("B=%ld T=%ld C=%ld NH=%ld", B, T, C, NH);
             const size_t BT = size_t(B) * T, Q3 = BT * 3 * C, A = size_t(B) * NH * T * T;
             const Vec qkv = randn(rng, Q3), dout = randn(rng, BT * C), dqkv0 = randn(rng, Q3, 0.1);
@@ -623,7 +644,7 @@ TEST(attention_backward) {
         Rng rng(1009);
         for (const AttCase& c : attention_cases()) {
             const int B = c.B, T = c.T, C = c.C, NH = c.NH;
-            if (skip_in_debug(double(B) * T * T * C)) continue;
+            if (skip_over_cap(double(B) * T * T * C)) continue;
             const std::string s = shape("B=%ld T=%ld C=%ld NH=%ld", B, T, C, NH);
             const size_t BT = size_t(B) * T, Q3 = BT * 3 * C, A = size_t(B) * NH * T * T;
             const Vec qkv = randn(rng, Q3), dout = randn(rng, BT * C), dqkv0 = randn(rng, Q3, 0.1);
@@ -667,7 +688,7 @@ TEST(softmax_xent_forward_backward) {
                 // Cap: N = 8192 only for V = 32. At V = 10,000 one [8192, V]
                 // tensor is 328 MB and this sweep holds about a dozen.
                 if (N == 8192 && V == 10000) continue;
-                if (skip_in_debug(double(N) * V)) continue;
+                if (skip_over_cap(double(N) * V)) continue;
                 const std::string s = shape("N=%ld V=%ld", N, V);
                 const size_t NV = size_t(N) * V;
                 Vec logits = randn(rng, NV, 3.0);

@@ -195,7 +195,8 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
   make BACKEND=cuda test            # all 34 test programs on the GPU (about 4 min on the M2000M)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
-  make BACKEND=cuda sanitize        # every test under compute-sanitizer memcheck (about 5.5 min)
+  make BACKEND=cuda sanitize        # memcheck over every test (about 5.5 min), then synccheck and
+                                    # racecheck on test_equiv_ops (B5.3; not yet run on the GPU)
   ```
 
   - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`),

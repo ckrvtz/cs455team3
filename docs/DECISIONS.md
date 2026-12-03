@@ -2762,3 +2762,57 @@ That last check holds exactly here: `att[0,0] = 1`, so `ds = datt` and
     bits even where both compute the same expression.
 - **README:** status lines (every kernel verified on the GPU; the whole
   CUDA suite passes), and the CUDA test commands with their measured times.
+
+## 2026-12-03: B5.3 `make sanitize` adds synccheck and racecheck on `test_equiv_ops`
+
+**Change.** `make BACKEND=cuda sanitize` (ROADMAP_CUDA §6 item 6) now runs
+three stages. All three run, and the target fails at the end if any failed:
+1. memcheck over every test binary, as before;
+2. synccheck on `test_equiv_ops`, over the full sweep;
+3. racecheck on `test_equiv_ops`, with `--racecheck-report all`, so
+   warnings fail too.
+
+A run fails on any of: a non-zero exit, a `========= Error` line, or a
+non-zero `========= ... SUMMARY: <n>` line. The synccheck and racecheck runs
+must also print at least one `SUMMARY: 0` line, so a missing summary fails.
+memcheck gains the non-zero-summary check as well.
+
+**Decision: racecheck excludes cuBLAS's GEMM kernels and runs a capped sweep.**
+- **Exclusion** (`RACECHECK_EXCLUDE ?= kns=gemm`): the B2 verification
+  entry found racecheck hazards (1 error, 3 warnings) only inside cuBLAS's
+  `sgemm_128x128x8_NT_vec`. That is NVIDIA's code, which this project
+  cannot change (D-B2), and its outputs under racecheck matched the plain
+  runs bit for bit.
+  - The exclusion is a name substring. None of the project's kernels has
+    "gemm" in its name, so every kernel written for this project is still
+    checked, including every kernel that uses shared memory (§4 item 6).
+  - `RACECHECK_EXCLUDE=` (empty) checks cuBLAS too, for the record.
+- **Cap** (`RACECHECK_WORK_CAP ?= 33554432`, i.e. 2^25, the debug build's
+  cap): racecheck at full size did not finish in 25 minutes in B2.
+  - `test_equiv_ops` reads the cap from a new environment variable,
+    `TSLM_EQUIV_WORK_CAP`. Only this racecheck run sets it; `make test` and
+    the other sanitizer runs keep the full sweep. An invalid value aborts.
+  - The capped sweep is the one the debug build already runs, which passed
+    on the GPU in B3–B4.
+  - It still covers multi-row-per-block iterations, the case where a
+    missing barrier between rows would race. For example, the softmax-xent
+    sweep includes N = 8192 at V = 32, which exceeds the kernel's
+    4096-block grid.
+  - `RACECHECK_WORK_CAP=1e18` runs the full sweep.
+
+**Not a weakening of the suite (D-B7).** The full sweep still runs under
+`make test`, memcheck and synccheck; only the racecheck run is capped.
+
+**Verification so far (no GPU here).**
+- The target's logic was exercised with a stand-in `compute-sanitizer`
+  script:
+  - clean summaries pass;
+  - a racecheck hazard, a synccheck error and a missing summary each fail
+    with the right label;
+  - the cap and the exclusion reach the right command lines.
+- On the CPU build, `TSLM_EQUIV_WORK_CAP=33554432` gives the debug sweep
+  (attention 14 cases instead of 16), and an invalid value fails every
+  sweep.
+- CPU `make test`: 33/33.
+- The GPU run of the new target is pending; B5.3 stays open until it is
+  back.

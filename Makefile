@@ -125,6 +125,14 @@ LDLIBS      += $(if $(CUDA_LIBDIR),-L$(CUDA_LIBDIR) -Wl$(comma)-rpath$(comma)$(C
 NVCC_VERSION := $(shell $(NVCC) --version 2>/dev/null | grep -o 'release [0-9.]*, V[0-9.]*')
 endif
 COMPUTE_SANITIZER ?= compute-sanitizer
+# make sanitize, racecheck run on test_equiv_ops (B5.3, docs/DECISIONS.md):
+# cuBLAS's GEMM kernels are excluded by name (racecheck flags hazards inside
+# cuBLAS sgemm, which this project cannot change; none of our kernels has
+# "gemm" in its name), and the sweep is capped at the debug work cap, 2^25
+# (racecheck at full size is impractically slow). RACECHECK_EXCLUDE= (empty)
+# checks every kernel; RACECHECK_WORK_CAP=1e18 runs the full sweep.
+RACECHECK_EXCLUDE  ?= kns=gemm
+RACECHECK_WORK_CAP ?= 33554432
 
 # ---- output locations
 CFG_TAG   := $(MODE)-$(BACKEND)-$(COMM)-$(REAL)
@@ -221,25 +229,43 @@ EQUIV_B ?= cuda
 equiv:
 	EQUIV_B=$(EQUIV_B) NVCC=$(NVCC) CUDA_ARCH=$(CUDA_ARCH) NVCC_CCBIN=$(NVCC_CCBIN) scripts/equiv.sh
 
-# CUDA only: every test binary under compute-sanitizer memcheck (ROADMAP_CUDA
-# §4.2; racecheck/synccheck on the equivalence test come with B0.4/B5.3).
+# CUDA only (ROADMAP_CUDA §4.2, §6 item 6; B5.3):
+#   1. every test binary under compute-sanitizer memcheck;
+#   2. test_equiv_ops under synccheck (full sweep);
+#   3. test_equiv_ops under racecheck (RACECHECK_EXCLUDE, RACECHECK_WORK_CAP
+#      above; warnings count as failures too: --racecheck-report all).
+# All three run; the target fails at the end if any failed.
 # --require-cuda-init no: host-only tests (tokenizer, rng, config, ...) never
 # call CUDA, and compute-sanitizer would otherwise fail them with exit 255.
 # With that flag, compute-sanitizer 2025.2 exits 0 when a test aborts before
 # its first CUDA call (it only prints "========= Error: process didn't
-# terminate successfully"), so a test also fails on any "========= Error"
-# line in its output, not only on a non-zero exit (docs/DECISIONS.md, B0.2).
+# terminate successfully"), so a run also fails on any "========= Error"
+# line or any non-zero "... SUMMARY: <n>" line in its output, not only on a
+# non-zero exit (docs/DECISIONS.md, B0.2). The synccheck and racecheck runs
+# must also print at least one "SUMMARY: 0" line (one per process: the
+# sweeps run in forked children).
 sanitize: $(TEST_BINS)
 	@if [ "$(BACKEND)" != cuda ]; then echo "make sanitize needs BACKEND=cuda (CPU builds: make debug)"; exit 1; fi
 	@command -v $(COMPUTE_SANITIZER) >/dev/null || { echo "make sanitize: '$(COMPUTE_SANITIZER)' not found (set COMPUTE_SANITIZER=)"; exit 1; }
 	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp; \
-	log=$(BUILD_DIR)/tests/memcheck.log; pass=0; fail=0; failed=""; \
+	log=$(BUILD_DIR)/tests/sanitize.log; pass=0; fail=0; failed=""; \
+	clean_log() { ! grep -q '^========= Error' $$log && ! grep -Eq '^=========.*SUMMARY: [1-9]' $$log; }; \
 	for t in $(TEST_BINS); do \
 	  echo "== $$t (memcheck)"; \
 	  $(COMPUTE_SANITIZER) --tool memcheck --require-cuda-init no --error-exitcode 99 ./$$t > $$log 2>&1; rc=$$?; cat $$log; \
-	  if [ $$rc -eq 0 ] && ! grep -q '^========= Error' $$log; then pass=$$((pass+1)); else fail=$$((fail+1)); failed="$$failed $$t"; fi; \
+	  if [ $$rc -eq 0 ] && clean_log; then pass=$$((pass+1)); else fail=$$((fail+1)); failed="$$failed $$t"; fi; \
 	done; \
 	echo "== [$(CFG_TAG) memcheck] $$pass passed, $$fail failed"; \
+	eq=$(BUILD_DIR)/tests/test_equiv_ops; \
+	echo "== $$eq (synccheck, full sweep)"; \
+	$(COMPUTE_SANITIZER) --tool synccheck --error-exitcode 99 ./$$eq > $$log 2>&1; rc=$$?; cat $$log; \
+	if [ $$rc -eq 0 ] && clean_log && grep -q '^=========.*SUMMARY: 0' $$log; then res=passed; else res=FAILED; fail=$$((fail+1)); failed="$$failed $$eq(synccheck)"; fi; \
+	echo "== [$(CFG_TAG) synccheck] test_equiv_ops $$res"; \
+	echo "== $$eq (racecheck, TSLM_EQUIV_WORK_CAP=$(RACECHECK_WORK_CAP), excluded kernels: $(or $(RACECHECK_EXCLUDE),none))"; \
+	TSLM_EQUIV_WORK_CAP=$(RACECHECK_WORK_CAP) $(COMPUTE_SANITIZER) --tool racecheck --racecheck-report all \
+	  $(if $(RACECHECK_EXCLUDE),--kernel-name-exclude $(RACECHECK_EXCLUDE)) --error-exitcode 99 ./$$eq > $$log 2>&1; rc=$$?; cat $$log; \
+	if [ $$rc -eq 0 ] && clean_log && grep -q '^=========.*SUMMARY: 0' $$log; then res=passed; else res=FAILED; fail=$$((fail+1)); failed="$$failed $$eq(racecheck)"; fi; \
+	echo "== [$(CFG_TAG) racecheck] test_equiv_ops $$res"; \
 	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
 
 # ---- build rules
