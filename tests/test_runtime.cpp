@@ -15,7 +15,7 @@ using namespace tslm;
 // ---- backend ---------------------------------------------------------------
 
 // Must stay the FIRST test: dev_init is only legal before any other dev_* call
-// in the process (D-B8). Misuse is checked in forked children.
+// in the process (D-B8). Misuse is checked in child processes (test::run_in_child).
 TEST(dev_init_and_peak_bytes) {
     std::string out;
     EXPECT_TRUE(test::dies_with_abort([] { dev_init(-1); }, &out));

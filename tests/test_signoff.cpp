@@ -9,7 +9,7 @@
 //                (log_every = 1) has bit-identical train_loss, lr, grad_norm
 //                and val_loss, and the final params are identical (FNV-1a
 //                checksum printed; whole final checkpoint byte-identical).
-//                The second run happens in a forked child process whose
+//                One run happens in a child process (fork + exec) whose
 //                heap is first dirtied (dirty_heap): allocation addresses
 //                then differ from the first run's, and reused small blocks
 //                hold 0xA5 garbage instead of whatever the first run left,
@@ -88,22 +88,19 @@ void dirty_heap() {
     leak.swap(keep);
 }
 
-// Run train_run in a forked child with a dirtied heap; CHECKs that it
-// exited cleanly.
+// Run train_run in a child process (test::run_in_child: fork + exec, so a
+// fresh process and, in the CUDA build, a fresh context) with a dirtied heap;
+// CHECKs that it exited cleanly. The child re-runs the test body up to this
+// call, so callers make it the first expensive step.
 void train_in_child(const Config& c) {
-    std::fflush(stdout);
-    std::fflush(stderr);
-    const pid_t pid = fork();
-    CHECK(pid >= 0, "fork failed");
-    if (pid == 0) {
-        dirty_heap();
-        train_run(c);
-        std::fflush(stdout);
-        _exit(0);
-    }
-    int status = 0;
-    CHECK(waitpid(pid, &status, 0) == pid, "waitpid failed");
-    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "child training run failed (status %d)", status);
+    const int status = test::run_in_child(
+        [&c] {
+            dirty_heap();
+            train_run(c);
+        },
+        nullptr);
+    if (status == test::CHILD_SKIPPED) return;
+    CHECK(status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0, "child training run failed (status %d)", status);
 }
 
 // log.csv reduced to step, tokens_seen, train_loss, val_loss, val_ppl, lr,
@@ -129,10 +126,10 @@ std::string numeric_columns(const std::string& log) {
 TEST(determinism_two_runs) {
     ensure_comm();
     const int steps = debug_build() ? 6 : 20;
-    std::printf("    determinism: smoke preset, 2 x %d steps (second run in a child process)\n", steps);
+    std::printf("    determinism: smoke preset, 2 x %d steps (first run in a child process)\n", steps);
     const Config a = smoke_config("det_a", steps, 0), b = smoke_config("det_b", steps, 0);
+    train_in_child(b);  // first: the exec'd child re-runs the body up to here
     train_run(a);
-    train_in_child(b);
     const std::string la = read_file(run_dir(a) + "/log.csv"), lb = read_file(run_dir(b) + "/log.csv");
     const std::string na = numeric_columns(la), nb = numeric_columns(lb);
     EXPECT_EQ(na, nb);

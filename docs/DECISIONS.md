@@ -1821,17 +1821,47 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
     then restored and touched.
   - **CUDA build:** all 30 test programs compile warning-free with nvcc
     12.0 (compile-only). **NOT RUN ON A GPU.**
-- **Open issue for the GPU run (fork after CUDA init):**
-  - `test::dies_with_abort` and `test_signoff`'s determinism check run code
-    in a `fork()`ed child.
-  - A CUDA context created in the parent cannot be used in a child. A child
-    that calls `dev_*` after the parent has touched the device will fail
-    with a CUDA error rather than the expected CHECK message. Examples: the
-    `misuse_aborts` children in `test_model_backward`, `test_runtime`
-    `backend_misuse_aborts`, and the signoff determinism children.
-  - Whether, and where, this happens is to be measured on the GPU. Possible
-    fixes are to run those children via exec, or to check before the first
-    device call. Any fix comes with a DECISIONS entry. No test is skipped
-    (D-B7).
+- **Child processes: fork + exec** (the open issue the 2026-12-02 B0.2 GPU
+  entry assigned to B0.3):
+  - **Problem:** `test::dies_with_abort` and `test_signoff`'s
+    `train_in_child` ran code in a plain `fork()`ed child. A CUDA context
+    created in the parent cannot be used in a forked child: plain runs
+    fail with `initialization error`, and under compute-sanitizer the
+    child hangs.
+  - **Change (`tests/test.h`):** a new `test::run_in_child(fn, &stderr)`
+    forks and then execs the same test binary (`/proc/self/exe`) with
+    `TSLM_TEST_CHILD_CASE=<test name>` and `TSLM_TEST_CHILD_INDEX=<k>`, where
+    k counts the child calls in that test case.
+    - The exec'd binary runs only that test case, from the start. It skips
+      child calls 0..k-1 (the parent already ran them), runs `fn` at call k,
+      then `_exit(0)`. It is a fresh process with a fresh CUDA context;
+      re-running the body up to call k rebuilds the state `fn` needs.
+    - Until call k the child's stdout and stderr go to `/dev/null`, so the
+      parent captures only `fn`'s output, as with the plain fork.
+    - The environment is built before `fork`; the child calls only `dup2`,
+      `close`, `execve` and `_exit` (the CUDA runtime starts threads).
+    - A child that finishes the body without reaching call k exits 97, an
+      unknown case name 98, a failed exec 127; the parent reports each as a
+      test failure. So test bodies must be deterministic up to each child
+      call. All current ones are.
+    - `dies_with_abort` is `run_in_child` plus the SIGABRT check;
+      `train_in_child` is `run_in_child` plus a clean-exit check.
+  - **`test_signoff` `determinism_two_runs`:** the child run now comes
+    first (`train_in_child(b)`, then `train_run(a)`), so the exec'd child
+    does not repeat the parent's run before reaching its call. Both runs
+    still have to match bit for bit, and the child still starts from a
+    dirtied heap. `resume_matches_uninterrupted`'s child re-runs the
+    uninterrupted run (it needs that run's checkpoint): identical output,
+    one extra 20-step smoke run.
+  - **Harness self-check** (scratch file, not committed): abort captured
+    with the right stderr; state rebuilt across two calls in one test; a
+    child that returns normally fails `dies_with_abort`; a body that skips
+    the call in the child fails with "did not reach the call".
+  - **Verified** on the same machine and builds as above, rebuilt from
+    scratch after the change: 30/30 and 155 cases in release, double and
+    debug, with the values listed above. CUDA build compile-only, nvcc
+    12.0. **NOT RUN ON A GPU.**
 - **Impact:** tests only; no library, contract or golden change. README:
-  no user-facing change.
+  no user-facing change. Expected on the GPU until B1–B4: tests that reach
+  an op abort with `not implemented: <op>`, but no more host reads of
+  device memory and no fork failures.
