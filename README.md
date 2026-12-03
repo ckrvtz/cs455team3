@@ -201,10 +201,10 @@ make clean               # remove build/, bin/, dist/
   - **Kernels in progress:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
     B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
-    verified on the M2000M; the matmul (cuBLAS wrappers and matmul ops,
-    B2.1-B2.2) is compile-checked and awaiting the GPU run. Every other op
-    aborts with `not implemented: <op>` until
-    its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
+    verified on the M2000M. The matmul (cuBLAS wrappers and matmul ops,
+    B2.1-B2.2) and LayerNorm (B3.1) are compile-checked and awaiting the
+    GPU run. Every other op aborts with `not implemented: <op>` until its
+    ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
     On the GPU machine they initialise the device and stop at the first op.
   - The CUDA test suite passes only once the kernels exist (B1–B4); the
     tests are backend-agnostic since B0.3. `test_equiv_ops` prints the

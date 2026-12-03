@@ -2434,3 +2434,31 @@ Test count: 33 programs in CPU builds, 34 in CUDA builds.
 - **README:** the B1 kernels are "verified on the M2000M" (was "awaiting
   the GPU run"), and the **Next** line no longer says the kernels are not
   written.
+
+## 2026-12-03: B3.1 LayerNorm on CUDA
+
+**Change.** `src/ops/layernorm_cuda.cu` (ROADMAP_CUDA §5.3):
+- **Forward:** one warp per row, two passes (mean, then the centred sum of
+  squares), both accumulated in double like serial. Each sum is lane-strided,
+  then reduced by a fixed shuffle tree. `mean`/`rstd` are rounded to
+  `real_t` once.
+- **`dinp`:** one warp per row, with the two row means in double.
+- **`dgamma`/`dbeta`:** the two-stage column reduction of B2.2, with a
+  LayerNorm stage 1 that computes `real_t(dout·xhat)` and `dout` partials per
+  (row chunk, column), in double.
+  - The two partial sets share the backend column scratch, so a slab is
+    2048 columns (base C = 256 needs one).
+  - Stage 2 is B2.2's `column_final_kernel`.
+- No atomics; every order depends on (N, C) only.
+
+**Expected errors (host emulation without FMA, not a GPU measurement).**
+Emulating the kernels' exact summation orders on the `test_equiv_ops`
+input distributions (N ∈ {1, 7, 64, 8192}, C ∈ {16, 32, 128, 256}, plus
+C = 300 and the two-slab C = 3000):
+- out, mean, rstd and dinp are bit-identical to serial: the double sums
+  round to the same `real_t` statistics;
+- dgamma and dbeta are at most 1.9e-6 rel-L2 (bound 1e-5), serial's own
+  row-order float rounding.
+
+On the GPU, nvcc's default FMA contraction (B1 verification entry) will
+add last-bit differences to out and dinp.
