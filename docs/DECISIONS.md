@@ -2385,7 +2385,9 @@ Test count: 33 programs in CPU builds, 34 in CUDA builds.
   - **Why release adamw is not 0 but debug is:** nvcc contracts `a*b + c`
     into FMAs by default (`-fmad=true`), and `-G` disables that. g++ in
     ISO C++17 mode does not contract (`-ffp-contract=off`), so serial has
-    no FMAs. FMA contraction is not a fast-math mode and D-B4 does not
+    no FMAs. **[Corrected in the B3.1–B4.2 GPU entry below: g++ does
+    contract in C++ (release serial has FMAs), and debug matches because
+    the debug reference is `-O0` without `-march=native`.]** FMA contraction is not a fast-math mode and D-B4 does not
     forbid it. It is noted here because bit-exact serial matches need it
     off. gelu differs in debug too, because CUDA's `expf`/`exp` and glibc's
     differ in the last bit.
@@ -2629,3 +2631,134 @@ That last check holds exactly here: `att[0,0] = 1`, so `ds = datt` and
 - **README:** B2 kernels verified on the GPU (status lines); the matmul
   benchmark section gains the CUDA command (measured: about 4 s) and the
   result.
+
+## 2026-12-03: B3.1–B4.2 verified on the M2000M machine; the whole CUDA suite passes
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`, cuBLAS 12.9.2.10,
+  compute-sanitizer 2025.2.1.0. CUDA commands use
+  `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`. Commit measured: `15ca6de` (B3.1–B4.2
+  and the B2 GPU verification). No code change was needed.
+- **The whole CUDA suite passes on the GPU for the first time.** Each build
+  ran from an empty `build/*-cuda-*`, with 0 compiler warnings:
+
+  | command | result | wall |
+  |---|---|---|
+  | `make BACKEND=cuda test` | 34 passed, 0 failed | 248 s |
+  | `make BACKEND=cuda REAL=double test` | 34 passed, 0 failed | 274 s |
+  | `make BACKEND=cuda MODE=debug test` | 34 passed, 0 failed | 216 s |
+  | `make BACKEND=cuda sanitize` (memcheck) | 34 passed, 0 failed; 0 errors in all 25 programs that reach CUDA | 330 s |
+
+  CPU `make clean && make test`: `33 passed, 0 failed`, 0 warnings, smoke
+  val 5.7445, FNV `0d80323551e3bb51`, every equivalence row 0.
+- **Equivalence rows** (worst over the sweep; every repeat bit-identical):
+
+  | op | output | release float | double | debug float | tol |
+  |---|---|---|---|---|---|
+  | `layernorm_forward` | out, mean, rstd | 0, 0, 0 | ≤ 7.9e-16 | 0, 0, 0 | rel-L2 1e-6 |
+  | `layernorm_backward` | dinp | 0 | 6.9e-17 | 0 | rel-L2 1e-5 |
+  | | dgamma / dbeta | 1.64e-6 / 2.39e-6 | 3.3e-15 / 3.4e-15 | 1.61e-6 / 2.39e-6 | rel-L2 1e-5 |
+  | `softmax_xent_forward` | probs / losses (max rel) | 3.90e-8 / 1.19e-7 | 3.3e-15 / 1.0e-13 | same as release | 1e-6 / 1e-6 |
+  | `softmax_xent_backward` | dlogits | 3.66e-8 | 9.3e-17 | **0** | rel-L2 1e-6 |
+  | `attention_forward` | out / att | 2.02e-7 / 1.78e-7 | 4.4e-16 / 3.9e-16 | 2.02e-7 / 1.76e-7 | rel-L2 1e-5 |
+  | | upper triangle of att | 0 (exact) | 0 | 0 | exact |
+  | `attention_backward` | dQ / dK / dV | 2.73e-7 / 4.63e-7 / 2.71e-7 | ≤ 8.6e-16 | 2.75e-7 / 4.59e-7 / 2.82e-7 | rel-L2 1e-5 |
+
+  - **HANDOFF's tolerances for these ops are confirmed**, unchanged. Every
+    row of `test_equiv_ops` has now been measured on the GPU.
+  - **Against the entries' host-emulation predictions:**
+    - LayerNorm dgamma/dbeta: predicted ≤ 1.9e-6; dbeta measured 2.39e-6.
+    - Attention: att 1.78e-7 (predicted 1.8e-7), out 2.02e-7 (2.1e-7),
+      dQ 2.73e-7 (2.7e-7), dK 4.63e-7 (5.0e-7).
+    - dV measured 2.71e-7, against a predicted 1.1e-7, at a different
+      shape: the worst case is C=128/NH=4, the prediction was for
+      C=256/NH=8.
+
+    All of these are well inside their tolerances.
+  - The debug sweep caps the large attention shapes (14 of 16 cases), as
+    designed in B0.4.
+- **DoD per task:**
+  - **B3.1:** equivalence rows pass. `test_ops_backward`
+    `layernorm_backward_fd` passes: FD worst dinp 2.8e-4, dgamma 8.2e-6,
+    dbeta 3.9e-6 (tol 2e-2). All 4 cases of `test_ops_backward` and all of
+    `test_ops_forward` pass.
+  - **B3.2:** equivalence rows pass. `test_softmax_xent` passes 5/5 and
+    `test_softmax_xent_backward` 7/7, including `accumulates_exactly`.
+    Uniform logits: mean loss 9.210340500, against ln V = 9.210340372.
+  - **B4.1:** equivalence passes, and the upper triangle is exactly 0.
+    `test_attention` passes 5/5, including
+    `softmax_rows_sum_to_one_and_mask_is_zero` (max |row sum − 1| 4.2e-8)
+    and op-level `causality`.
+  - **B4.2:** equivalence passes for dQ, dK and dV (dK by rel-L2, as the B0.4
+    entry decided). `test_attention_backward` passes 3/3: FD worst 2.9e-3
+    (tol 2e-2); against the naive reference ≤ 2.4e-7.
+- **Model level on the GPU** (B5 owns these formally; recorded because the
+  suite now runs them):
+  - **Golden (float):**
+    - `tiny`: loss rel err 4.1e-9, gradients worst 3.6e-7;
+    - `tiny_untied_x10`: loss 1.2e-7, gradients worst **4.0e-5**
+      (h1.qkv_w; tol 1e-4; CPU 5.7e-6);
+    - AdamW ×5 params worst 3.4e-5.
+
+    The `x10` gradient row has the smallest margin of any test (2.5×).
+    Its ×10 weights make attention sharply peaked, which amplifies the
+    full-tile GEMMs' last-bit differences.
+  - **Golden (double):** loss rel err 0 on both cases.
+  - **Gradient check** (CUDA double): PASS on both models, worst tensor
+    rel 1.1e-8 (tol 1e-6).
+  - **Smoke:**
+    - val after 200 steps: float 5.7430 (serial 5.7445), in 0.8 s against
+      serial's 7.7 s (test-harness timings, not a benchmark);
+    - double 5.7434, equal to serial double.
+  - **Overfit:** 9.2051 → 0.0002.
+  - **Determinism:** FNV `ad04449c45aa4963` twice. **Resume:**
+    bit-exact. **Full-model causality:** passes.
+- **Bit-identical across processes (D-B3):** a scratch program (not
+  committed) hashed every output of the B3/B4 ops. Shapes:
+  - LayerNorm at N=8192 with C = 256 and C = 3000 (two column slabs);
+  - softmax-xent at 1024×10,000 and 8192×32;
+  - attention at the full base batch (B=32, T=256, C=256, NH=8) and at
+    B=4, C=128, NH=4.
+
+  Three processes gave identical hashes, float and double (24 each).
+- **Sanitizers beyond memcheck** (the same scratch program):
+  - synccheck and initcheck: 0 errors at full size and on small shapes.
+  - racecheck (small shapes, with and without excluding cuBLAS `sgemm`):
+    0 hazards in `layernorm_forward_kernel`, `layernorm_dinp_kernel`,
+    `layernorm_param_partials_kernel`, `softmax_xent_forward_kernel`,
+    `softmax_xent_backward_kernel`, `causal_softmax_kernel` and
+    `causal_softmax_backward_kernel`.
+  - Under every tool the hashes equal the plain runs'.
+  - **Positive control:** a scratch block reduction with its
+    `__syncthreads()` removed, built with the project's nvcc flags, gives
+    "1 error" under racecheck, and 0 with it restored. The tool detects this
+    hazard class on this GPU.
+- **Correction: serial g++ does contract into FMAs** (my B1 verification
+  entry said it does not; that sentence is now marked).
+  - **Evidence:** g++ 16.2.1 with `-std=c++17 -O3 -march=native` compiles
+    `float f(a,b,c){return a*b+c;}` to one `vfmadd132ss`.
+  - The release CPU op objects contain FMA instructions: matmul 97,
+    layernorm 36, attention 35, softmax_xent 13, optim 9, elementwise 5,
+    embedding 0.
+  - GCC's `-ffp-contract=off` default for ISO modes applies to C, not C++.
+  - **Consequences:**
+    - **Debug builds match serial exactly where the ops agree.** In
+      `MODE=debug` the reference kernels are compiled `-O0 -g` without
+      `-march=native`, so they cannot emit FMAs, and `-G` stops nvcc's.
+      Hence adamw = 0 (B1) and dlogits = 0 (here) in debug.
+    - **Release builds:** both sides fuse, in different places, so the
+      rows carry last-bit differences.
+    - **B3.2's "bit-exact against serial" holds only against an FMA-free
+      serial.** With `__fmul_rn` the CUDA backward never fuses; the
+      `-march=native` serial computes `d += p·invN` as one FMA. Hence
+      release dlogits 3.66e-8, debug 0.
+    - `accumulates_exactly` (the reason for `__fmul_rn`) passes in both
+      builds.
+  - **Not a rule violation:** FMA contraction is not `-ffast-math` (CLAUDE.md
+    §1.5) and not a fast-math intrinsic (D-B4). The serial build's results
+    already depend on it, and the recorded checksums are the same on the
+    Xeon and this i7 (both have FMA).
+  - **For B5.4 (`make equiv`):** serial and CUDA will differ in the last
+    bits even where both compute the same expression.
+- **README:** status lines (every kernel verified on the GPU; the whole
+  CUDA suite passes), and the CUDA test commands with their measured times.

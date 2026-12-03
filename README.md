@@ -23,8 +23,9 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the Serial Complete review (P5.3).
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
   place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
-  and the matmul (B2.1–B2.2) pass on it. LayerNorm, softmax + cross-entropy
-  and attention (B3.1–B4.2) are written and await their GPU run.
+  and the matmul (B2.1–B2.2) pass on it, as do LayerNorm, softmax +
+  cross-entropy and attention (B3.1–B4.2): the whole CUDA test suite passes on
+  the M2000M. CUDA training runs and the serial-vs-CUDA protocol are B5.
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -192,24 +193,27 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
+  make BACKEND=cuda test            # all 34 test programs on the GPU (about 4 min on the M2000M)
+  make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
+  make BACKEND=cuda sanitize        # every test under compute-sanitizer memcheck (about 5.5 min)
   ```
 
   - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`),
     `NVCC_CCBIN=` (nvcc's host compiler; needed when the system g++ is
     newer than 14, e.g. on the GPU machine:
     `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
-  - **Kernels in progress:** the element-wise ops (GELU, residual,
+  - **Kernels:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
-    B1.2), the embedding (B1.3), `adamw_step` (B1.4) and the matmul (cuBLAS
-    wrappers and matmul ops, B2.1-B2.2) have CUDA kernels, verified on the
-    M2000M. LayerNorm (B3.1), softmax + cross-entropy (B3.2) and
-    attention (B4.1-B4.2, full-tile cuBLAS) are compile-checked and
-    awaiting the GPU run. Every op now has a CUDA kernel, but CUDA training
-    has not been run yet (B5).
-  - The CUDA test suite passes only once the kernels exist (B1–B4); the
-    tests are backend-agnostic since B0.3. `test_equiv_ops` prints the
-    worst error of each op against the serial kernels; an op that is not
-    implemented yet fails only its own row. CUDA builds add one program,
+    B1.2), the embedding (B1.3), `adamw_step` (B1.4), the matmul (cuBLAS
+    wrappers and matmul ops, B2.1-B2.2), LayerNorm (B3.1), softmax +
+    cross-entropy (B3.2) and attention (B4.1-B4.2, full-tile cuBLAS) all
+    have CUDA kernels, verified on the M2000M.
+  - The whole CUDA test suite passes on the M2000M (release, `REAL=double`,
+    `MODE=debug` and memcheck), including the golden files, the gradient
+    check and the overfit, smoke, determinism and resume tests. Full CUDA
+    training runs and the serial-vs-CUDA protocol (`make equiv`) are B5.
+    `test_equiv_ops` prints the worst error of each op against the serial
+    kernels. CUDA builds add one program,
     `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1), for 34 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
