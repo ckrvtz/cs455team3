@@ -28,7 +28,11 @@ extern const char* const MATMUL_BENCH_CSV_HEADER;
 
 // Times reps repetitions of each op (after warmup ones) and fills the shape,
 // repetition and timing fields; the caller fills version/device/machine/git.
-MatmulBenchRow run_matmul_bench(int N, int C, int OC, bool bias, int warmup, int reps, uint64_t seed);
+// use_tiled = true times the bespoke tiled GEMM (include/tslm/matmul_tiled.h,
+// B2.3) instead of ops::matmul_*; it exists only in the CUDA build and aborts
+// elsewhere. bench_matmul records such rows with version "<build>_tiled".
+MatmulBenchRow run_matmul_bench(int N, int C, int OC, bool bias, int warmup, int reps, uint64_t seed,
+                                bool use_tiled = false);
 
 std::string format_matmul_bench_row(const MatmulBenchRow& r);
 

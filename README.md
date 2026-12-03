@@ -192,7 +192,7 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
-  make BACKEND=cuda test            # all 34 test programs on the GPU (about 4 min on the M2000M)
+  make BACKEND=cuda test            # all 35 test programs on the GPU (34 run on the M2000M, about 4 min; B2.3 added one)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
   make BACKEND=cuda sanitize        # memcheck over every test (about 5.5 min), then synccheck and
                                     # racecheck on test_equiv_ops (B5.3; not yet run on the GPU)
@@ -214,7 +214,9 @@ make clean               # remove build/, bin/, dist/
     training runs and the serial-vs-CUDA protocol (`make equiv`) are B5.
     `test_equiv_ops` prints the worst error of each op against the serial
     kernels. CUDA builds add one program,
-    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1), for 34 in all.
+    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1) and
+    `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3; not yet run on
+    the GPU), for 35 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
@@ -442,6 +444,12 @@ bin/cuda-float/bench_matmul --out bench/matmul_cuda.csv   # the same on the GPU 
   git hash. The CUDA build's copy is `bin/cuda-float/bench_matmul`; the
   cuBLAS result (M2000M: forward 1,100 GFLOP/s, backward 888 GFLOP/s) is in
   [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md) and `bench/matmul_cuda.csv`.
+- `--impl tiled` (CUDA build only; optional task B2.3) times the bespoke
+  tiled GEMM (`include/tslm/matmul_tiled.h`) instead of cuBLAS; its rows
+  have `version=cuda_tiled`. It is a comparison for the report, not used by
+  the model, and not yet run on the GPU. Other builds refuse it
+  (`bin/bench_matmul --impl tiled` aborts with "exists only in the CUDA
+  build").
 
 ### Profiling (developers)
 

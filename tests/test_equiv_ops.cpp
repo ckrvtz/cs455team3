@@ -39,6 +39,9 @@
 #include "tslm/common.h"
 #include "tslm/ops.h"
 #include "tslm/rng.h"
+#if defined(TSLM_BACKEND_CUDA)
+#include "tslm/matmul_tiled.h"
+#endif
 #include "tslm_ref/ops_ref.h"
 
 #include <sys/wait.h>
@@ -511,13 +514,17 @@ TEST(layernorm_forward_backward) {
 
 // ---- matmul (HANDOFF: rel-L2 1e-5 for out and for each backward output) ------
 
-TEST(matmul_forward_backward) {
-    run_sweep([] {
+// The sweep is shared by ops::matmul_* and, in the CUDA build, the bespoke
+// tiled GEMM's tiled::matmul_* (B2.3, not used by the model): fwd and bwd have
+// the ops.h signatures; both runs see the same cases and inputs (seed 1008).
+template <class Fwd, class Bwd>
+void matmul_sweep(const char* fwd_name, const char* bwd_name, Fwd fwd, Bwd bwd) {
+    run_sweep([&] {
         Table table;
-        Row& fo = table.add("matmul_forward", "out", Row::REL_L2, 1e-5);
-        Row& bi = table.add("matmul_backward", "dinp", Row::REL_L2, 1e-5);
-        Row& bw = table.add("matmul_backward", "dW", Row::REL_L2, 1e-5);
-        Row& bb = table.add("matmul_backward", "dbias", Row::REL_L2, 1e-5);
+        Row& fo = table.add(fwd_name, "out", Row::REL_L2, 1e-5);
+        Row& bi = table.add(bwd_name, "dinp", Row::REL_L2, 1e-5);
+        Row& bw = table.add(bwd_name, "dW", Row::REL_L2, 1e-5);
+        Row& bb = table.add(bwd_name, "dbias", Row::REL_L2, 1e-5);
         // (C, OC, bias): qkv, attention projection, MLP up and down of the
         // smoke (32), small (128) and base (256) presets, then the bias-free
         // OC = 10,000 heads.
@@ -551,10 +558,9 @@ TEST(matmul_forward_backward) {
                 Vec go[2], gi[2], gw[2], gb[2];
                 for (int rep = 0; rep < 2; ++rep) {
                     DevBuf<real_t> d_out(Vec(NO, real_t(-7))), d_dinp(dinp0), d_dW(dW0), d_db(db0);
-                    ops::matmul_forward(d_out.ptr(), d_inp.ptr(), d_W.ptr(), has_bias ? d_bias.ptr() : nullptr, N, C,
-                                        OC);
-                    ops::matmul_backward(d_dinp.ptr(), d_dW.ptr(), has_bias ? d_db.ptr() : nullptr, d_dout.ptr(),
-                                         d_inp.ptr(), d_W.ptr(), N, C, OC);
+                    fwd(d_out.ptr(), d_inp.ptr(), d_W.ptr(), has_bias ? d_bias.ptr() : nullptr, N, C, OC);
+                    bwd(d_dinp.ptr(), d_dW.ptr(), has_bias ? d_db.ptr() : nullptr, d_dout.ptr(), d_inp.ptr(),
+                        d_W.ptr(), N, C, OC);
                     go[rep] = d_out.to_host();
                     gi[rep] = d_dinp.to_host();
                     gw[rep] = d_dW.to_host();
@@ -574,6 +580,18 @@ TEST(matmul_forward_backward) {
         }
     });
 }
+
+TEST(matmul_forward_backward) {
+    matmul_sweep("matmul_forward", "matmul_backward", ops::matmul_forward, ops::matmul_backward);
+}
+
+#if defined(TSLM_BACKEND_CUDA)
+// B2.3 (optional): the bespoke tiled GEMM against the serial kernels, same
+// tolerances. CUDA build only: the tiled GEMM does not exist in CPU builds.
+TEST(matmul_tiled_forward_backward) {
+    matmul_sweep("tiled_matmul_fwd", "tiled_matmul_bwd", tiled::matmul_forward, tiled::matmul_backward);
+}
+#endif
 
 // ---- attention (HANDOFF: out, att rel-L2 1e-5; dqkv slices rel-L2 1e-5) ------
 

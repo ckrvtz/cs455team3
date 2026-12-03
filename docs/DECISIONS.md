@@ -2906,3 +2906,42 @@ added only after the M2000M run.
 - **Effect on D-B9:** the manual story evaluations are done. The last Phase A
   item is the P5.3 Serial Complete review, which must be signed off before
   B5.4's result counts.
+
+## 2026-12-03: B2.3 (optional) bespoke tiled SGEMM, for comparison only
+
+**Change.** A tiled GEMM written for this project,
+`src/ops/matmul_tiled_cuda.cu`, declared in `include/tslm/matmul_tiled.h`
+(namespace `tslm::tiled`), with `tiled::matmul_forward/backward` on it.
+Method and commands are in `docs/PROFILE_CUDA.md` (B2.3).
+
+**Decisions:**
+- **Not used by the model.** `ops::matmul_*` stay on cuBLAS (D-B2).
+  - The tiled ops have the same signatures as the `ops.h` matmul, but live
+    in their own namespace and header.
+  - `ops.h` is unchanged, and `matmul_tiled.h` is not a contract header.
+  - The header and the `.cu` exist only in CUDA builds. The `.cu` is
+    compiled by the existing `src/*/*_cuda.cu` rule, so the Makefile is
+    unchanged.
+- **Own file, not part of `matmul_cuda.cu`.** It is not an `ops.h` family
+  (D-B11 covers those), and keeping it apart leaves the model's matmul file
+  as it was.
+- **Same products as the cuBLAS ops.** The tiled ops make the same three
+  GEMMs with the same β, and dbias uses the same `column_sum_accumulate`.
+  The timings therefore compare like with like; the only difference is the
+  order of each dot product (sequential FMA over ascending k).
+- **Benchmark.** `bench_matmul --impl cublas|tiled`, default `cublas`.
+  - Tiled rows have `version=cuda_tiled`. The CSV columns are unchanged.
+  - Every other build refuses `--impl tiled` with
+    `exists only in the CUDA build`.
+  - `test_matmul_bench` tests both behaviours.
+- **Tests:**
+  - The new CUDA-only `test_matmul_tiled_cuda` gives 35 test programs in
+    CUDA builds. The CPU build stays at 33.
+  - `test_equiv_ops` adds the rows `tiled_matmul_fwd`/`tiled_matmul_bwd`, at
+    the matmul tolerance (rel-L2 ≤ 1e-5).
+
+**Status.** Compiled warning-free in the cloud dev container (nvcc 12.0,
+compile only) in release, `REAL=double` and `MODE=debug`. `ptxas -v` there
+reports 0 spills (float: 115–116 registers; double: 214). The CPU `make test`
+passes (33/33). NOT RUN ON A GPU: equivalence, the new test and the GFLOP/s
+table wait for the M2000M run.

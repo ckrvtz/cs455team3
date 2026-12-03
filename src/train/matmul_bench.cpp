@@ -10,6 +10,9 @@
 #include "tslm/common.h"
 #include "tslm/ops.h"
 #include "tslm/rng.h"
+#if defined(TSLM_BACKEND_CUDA)
+#include "tslm/matmul_tiled.h"
+#endif
 #include "tslm/timer.h"
 
 namespace tslm {
@@ -43,7 +46,11 @@ std::vector<double> time_reps(Fn fn, int warmup, int reps) {
 
 }  // namespace
 
-MatmulBenchRow run_matmul_bench(int N, int C, int OC, bool bias, int warmup, int reps, uint64_t seed) {
+MatmulBenchRow run_matmul_bench(int N, int C, int OC, bool bias, int warmup, int reps, uint64_t seed,
+                                bool use_tiled) {
+#if !defined(TSLM_BACKEND_CUDA)
+    CHECK(!use_tiled, "bench_matmul: the tiled GEMM (--impl tiled, B2.3) exists only in the CUDA build");
+#endif
     CHECK(N > 0 && C > 0 && OC > 0, "bench_matmul: N, C, OC must be > 0 (got %d, %d, %d)", N, C, OC);
     CHECK(warmup >= 0 && reps > 0, "bench_matmul: warmup must be >= 0 and reps > 0 (got %d, %d)", warmup, reps);
     Rng rng(seed);
@@ -63,9 +70,20 @@ MatmulBenchRow run_matmul_bench(int N, int C, int OC, bool bias, int warmup, int
     MatmulBenchRow r;
     r.N = N, r.C = C, r.OC = OC, r.bias = bias ? 1 : 0, r.warmup = warmup, r.reps = reps;
     const double flop = 2.0 * double(N) * double(C) * double(OC);
-    r.fwd_median_ms = median_of(time_reps([&] { ops::matmul_forward(out, inp, W, b, N, C, OC); }, warmup, reps));
-    r.bwd_median_ms =
-        median_of(time_reps([&] { ops::matmul_backward(dinp, dW, db, dout, inp, W, N, C, OC); }, warmup, reps));
+    auto fwd = [&] {
+#if defined(TSLM_BACKEND_CUDA)
+        if (use_tiled) return tiled::matmul_forward(out, inp, W, b, N, C, OC);
+#endif
+        ops::matmul_forward(out, inp, W, b, N, C, OC);
+    };
+    auto bwd = [&] {
+#if defined(TSLM_BACKEND_CUDA)
+        if (use_tiled) return tiled::matmul_backward(dinp, dW, db, dout, inp, W, N, C, OC);
+#endif
+        ops::matmul_backward(dinp, dW, db, dout, inp, W, N, C, OC);
+    };
+    r.fwd_median_ms = median_of(time_reps(fwd, warmup, reps));
+    r.bwd_median_ms = median_of(time_reps(bwd, warmup, reps));
     r.fwd_gflops = flop / (r.fwd_median_ms * 1e-3) / 1e9;
     r.bwd_gflops = 2.0 * flop / (r.bwd_median_ms * 1e-3) / 1e9;
     for (real_t* p : {inp, W, b, dout, out, dinp, dW, db}) dev_free(p);
