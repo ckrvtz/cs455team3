@@ -2215,3 +2215,48 @@ So nearly all the gap is serial's own rounding. In the float build each
 square is exact in double, so FMA contraction does not change this. The
 bound is kept. If the GPU run exceeds it, compare against an exact sum
 before suspecting the kernel. Scratch emulation only, not committed.
+
+## 2026-12-03: B0.5 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, 16 GB, Quadro M2000M (sm_50),
+  driver 580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`,
+  compute-sanitizer 2025.2.1.0. CUDA commands use
+  `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`. Commit measured: `606f015` (B0.5
+  plus the B0.4 GPU verification).
+- **`make equiv EQUIV_B=cpu` (the B0.5 DoD): PASS, every error exactly 0.**
+  Exit 0, 1019 s wall. That time is inflated: the CUDA build, `make test`
+  and `sanitize` below ran at the same time. The two 100-step `small` runs
+  took 478.9 s and 434.7 s.
+
+  | preset | check | a | b | error | bound |
+  |---|---|---|---|---|---|
+  | smoke | step-0 loss / worst grad rel-L2 (21 tensors) | | | 0 / 0 | 1e-4 / 1e-3 |
+  | smoke | val after 100 steps | 6.02402437 | 6.02402437 | 0 | 1% |
+  | small | step-0 loss / worst grad rel-L2 (33 tensors) | | | 0 / 0 | 1e-4 / 1e-3 |
+  | small | val after 100 steps | 5.91067939 | 5.91067939 | 0 | 1% |
+
+  Both val losses are bit-identical to the cloud Xeon's in the B0.5 entry.
+  The smoke step-0 loss is 9.220186099 in both dumps.
+- **Serial vs CUDA** (`make equiv NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+  EQUIV_PRESETS=smoke`): fails as expected. The report records `gpu:
+  Quadro M2000M, 580.178.04`. The serial dump succeeds, then
+  `bin/cuda-float/dump_step` aborts with `not implemented: embedding_forward
+  (CUDA build; ROADMAP_CUDA.md task B1.3)` and make exits 2. The protocol
+  run itself is B5.4.
+- **CUDA build on the GPU** (release, from an empty `build/*-cuda-*`):
+  0 warnings, and all 11 apps (including `dump_step` and `compare_tensors`)
+  are in `bin/cuda-float/`.
+  - `make BACKEND=cuda test`: `10 passed, 22 failed`, with exactly 31
+    `not implemented` aborts (21 programs + 10 `test_equiv_ops` families).
+    There is no other `FAIL`, segfault or child error.
+  - `test_equiv_tools`: its 5 `compare_tensors` tests pass. The `dump_step`
+    test stops at `embedding_forward` (B1.3).
+  - `make BACKEND=cuda sanitize`: the same failing set, in 200 s. All 23
+    programs that reached CUDA report `ERROR SUMMARY: 0 errors`.
+- **CPU builds** (release rebuilt from scratch after the B0.4 rebase, see
+  that entry; double and debug from scratch here): `32 passed, 0 failed`
+  each, 0 warnings, every `test_equiv_ops` row 0. Smoke val 5.7445
+  (double 5.7434) and the params FNVs `0d80323551e3bb51` /
+  `a212a0f0162c37b2` / `3f1add97f2972ba6` are unchanged.
+- **README:** the `make equiv` time now names both machines (15–17 min).
+- **Impact:** no code change.

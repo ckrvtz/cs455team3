@@ -242,8 +242,8 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
     losses within 1%.
 - **Output:** a table on stdout, and `runs/equiv/report.txt` with the
   machine, commit and commands. It needs `data/train.bin` and
-  `data/val.bin`, and takes about 15 minutes on this container's CPU,
-  mostly the two 100-step `small` runs.
+  `data/val.bin`, and takes 15–17 minutes (cloud Xeon; the i7-6820HQ GPU
+  machine), mostly the two 100-step `small` runs.
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
   It cannot pass until the CUDA kernels exist (B1–B4); the CUDA
