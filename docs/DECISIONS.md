@@ -2492,3 +2492,35 @@ add last-bit differences to out and dinp.
   `FADD`, with no `FFMA`.
 - **Scope:** used only here. Other kernels keep nvcc's default contraction
   within their tolerances.
+
+## 2026-12-03: B4.1 attention forward on CUDA; separate attention equivalence sweeps
+
+**Change.** `src/ops/attention_cuda.cu` (ROADMAP_CUDA §5.6, D-B5):
+- **Scores:** one `gemm_rm_strided_batched` per batch row over the NH heads:
+  `S = Q·Kᵀ`, with α = `real_t(1/√hs)` (serial's scale), Q and K with
+  leading dimension 3C and head stride hs, and `att` with batch stride T·T.
+- **Row kernel:** `causal_softmax_kernel`, one warp per `att` row.
+  - The max over t2 ≤ t in real_t.
+  - `e = expf(s − m)`, summed in double with per-lane sums and then the
+    fixed `warp_reduce_sum` tree.
+  - `att = real_t(e / S)` for t2 ≤ t, and **exactly 0** for t2 > t.
+  - The upper triangle is always overwritten, so nothing from the full-tile
+    scores can leak into it.
+- **`out = att·V`:** a second strided-batched GEMM, with `out` leading
+  dimension C. The masked zeros add exactly nothing, so positions < t do
+  not depend on token t.
+- **Expected error:** a host emulation (an fmaf chain per GEMM output, the
+  kernel's lane order, base shapes B=4, T=256, C=256, NH=8; scratchpad only)
+  predicts att rel-L2 1.8e-7 and out rel-L2 2.1e-7 against serial. The
+  tolerance is 1e-5. This is a prediction, not a GPU measurement.
+
+**Test change.** `tests/test_equiv_ops.cpp`'s `attention_forward_backward`
+sweep is split into `attention_forward` and `attention_backward`.
+- **Why:** one sweep ran both ops in one child process, so until B4.2 lands
+  the forward rows could not pass in the CUDA build: the backward aborts
+  the child.
+- **Unchanged:** the cases, the seed (the forward sweep draws the same
+  `dout` and `dqkv0` so its `qkv` stream stays the same), the rows and the
+  tolerances.
+- **Stricter:** the forward outputs now start as NaN instead of −7, so any
+  element that is not written fails.

@@ -556,26 +556,72 @@ TEST(matmul_forward_backward) {
 
 // ---- attention (HANDOFF: out, att rel-L2 1e-5; dqkv slices rel-L2 1e-5) ------
 
-TEST(attention_forward_backward) {
+// Forward and backward are separate sweeps, so each op's rows pass or fail on
+// their own (B4.1 lands the forward, B4.2 the backward). Both sweeps use the
+// same cases and seed, so they see the same qkv.
+struct AttCase {
+    int B, T, C, NH;
+};
+// (C, NH) of the smoke, small and base presets; T in {1, 7, 8, 32, 256}; B = 3
+// for short T, B = 4 at T = 256, plus the full base batch (B = 32, T = 256,
+// C = 256, NH = 8).
+std::vector<AttCase> attention_cases() {
+    const int heads[][2] = {{32, 2}, {128, 4}, {256, 8}};
+    std::vector<AttCase> cases;
+    for (const auto& h : heads)
+        for (int T : {1, 7, 8, 32, 256}) cases.push_back({T == 256 ? 4 : 3, T, h[0], h[1]});
+    cases.push_back({32, 256, 256, 8});
+    return cases;
+}
+
+TEST(attention_forward) {
     run_sweep([] {
         Table table;
         Row& fo = table.add("attention_forward", "out", Row::REL_L2, 1e-5);
         Row& fa = table.add("attention_forward", "att", Row::REL_L2, 1e-5);
         Row& fz = table.add("attention_forward", "att_up", Row::EXACT, 0);  // upper triangle exactly 0
+        Rng rng(1009);
+        for (const AttCase& c : attention_cases()) {
+            const int B = c.B, T = c.T, C = c.C, NH = c.NH;
+            if (skip_in_debug(double(B) * T * T * C)) continue;
+            const std::string s = shape("B=%ld T=%ld C=%ld NH=%ld", B, T, C, NH);
+            const size_t BT = size_t(B) * T, Q3 = BT * 3 * C, A = size_t(B) * NH * T * T;
+            const Vec qkv = randn(rng, Q3), dout = randn(rng, BT * C), dqkv0 = randn(rng, Q3, 0.1);
+            (void)dout;  // drawn to keep the rng stream equal to the backward sweep's
+            (void)dqkv0;
+            Vec out_ref(BT * C), att_ref(A);
+            ops_ref::attention_forward(out_ref.data(), att_ref.data(), qkv.data(), B, T, C, NH);
+            DevBuf<real_t> d_qkv(qkv);
+            Vec go[2], ga[2];
+            for (int rep = 0; rep < 2; ++rep) {
+                // NaN-filled outputs: every element must be written.
+                const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
+                DevBuf<real_t> d_out(Vec(BT * C, nan)), d_att(Vec(A, nan));
+                ops::attention_forward(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
+                go[rep] = d_out.to_host();
+                ga[rep] = d_att.to_host();
+            }
+            fo.add_l2(go[0], out_ref, s);
+            fo.add_repeat(go[0], go[1], s);
+            fa.add_l2(ga[0], att_ref, s);
+            fa.add_repeat(ga[0], ga[1], s);
+            bool upper_zero = true;
+            for (size_t r = 0; r < size_t(B) * NH; ++r)
+                for (int t = 0; t < T; ++t)
+                    for (int t2 = t + 1; t2 < T; ++t2) upper_zero = upper_zero && ga[0][(r * T + t) * T + t2] == real_t(0);
+            fz.add(upper_zero ? 0.0 : 1.0, s);
+        }
+    });
+}
+
+TEST(attention_backward) {
+    run_sweep([] {
+        Table table;
         Row& bq = table.add("attention_backward", "dQ", Row::REL_L2, 1e-5);
         Row& bk = table.add("attention_backward", "dK", Row::REL_L2, 1e-5);
         Row& bv = table.add("attention_backward", "dV", Row::REL_L2, 1e-5);
-        // (C, NH) of the smoke, small and base presets; T in {1, 7, 8, 32,
-        // 256}; B = 3 for short T, B = 4 at T = 256, plus the full base batch
-        // (B = 32, T = 256, C = 256, NH = 8).
-        const int heads[][2] = {{32, 2}, {128, 4}, {256, 8}};
-        struct Case { int B, T, C, NH; };
-        std::vector<Case> cases;
-        for (const auto& h : heads)
-            for (int T : {1, 7, 8, 32, 256}) cases.push_back({T == 256 ? 4 : 3, T, h[0], h[1]});
-        cases.push_back({32, 256, 256, 8});
         Rng rng(1009);
-        for (const Case& c : cases) {
+        for (const AttCase& c : attention_cases()) {
             const int B = c.B, T = c.T, C = c.C, NH = c.NH;
             if (skip_in_debug(double(B) * T * T * C)) continue;
             const std::string s = shape("B=%ld T=%ld C=%ld NH=%ld", B, T, C, NH);
@@ -590,26 +636,13 @@ TEST(attention_forward_backward) {
                                         T, C, NH);
             // Backward on both sides reads the reference forward's att.
             DevBuf<real_t> d_qkv(qkv), d_dout(dout), d_att_ref(att_ref);
-            Vec go[2], ga[2], gd[2];
+            Vec gd[2];
             for (int rep = 0; rep < 2; ++rep) {
-                DevBuf<real_t> d_out(Vec(BT * C, real_t(-7))), d_att(Vec(A, real_t(-7))), d_dqkv(dqkv0),
-                    d_scratch(Vec(A, std::numeric_limits<real_t>::quiet_NaN()));
-                ops::attention_forward(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
+                DevBuf<real_t> d_dqkv(dqkv0), d_scratch(Vec(A, std::numeric_limits<real_t>::quiet_NaN()));
                 ops::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), d_dout.ptr(), d_qkv.ptr(), d_att_ref.ptr(), B,
                                         T, C, NH);
-                go[rep] = d_out.to_host();
-                ga[rep] = d_att.to_host();
                 gd[rep] = d_dqkv.to_host();
             }
-            fo.add_l2(go[0], out_ref, s);
-            fo.add_repeat(go[0], go[1], s);
-            fa.add_l2(ga[0], att_ref, s);
-            fa.add_repeat(ga[0], ga[1], s);
-            bool upper_zero = true;
-            for (size_t r = 0; r < size_t(B) * NH; ++r)
-                for (int t = 0; t < T; ++t)
-                    for (int t2 = t + 1; t2 < T; ++t2) upper_zero = upper_zero && ga[0][(r * T + t) * T + t2] == real_t(0);
-            fz.add(upper_zero ? 0.0 : 1.0, s);
             const size_t W3 = size_t(3) * C;
             bq.add(rel_l2(gd[0], dqkv_ref, W3, 0, C), s);
             bk.add(rel_l2(gd[0], dqkv_ref, W3, C, C), s);

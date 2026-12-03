@@ -41,3 +41,17 @@ without one).
 |---|---|---|---|---|---|
 | — | forward | — | — | — | — |
 | — | backward | — | — | — | — |
+
+## B4.1: attention forward is full-tile
+
+`attention_forward` (`src/ops/attention_cuda.cu`) runs both products as
+cuBLAS strided-batched GEMMs over the NH heads, one call per batch row:
+`Q·Kᵀ` (scaled by α = 1/√hs) and `att·V`. cuBLAS computes the whole T×T
+tile. A row kernel then masks it: the causal softmax, with exact zeros above
+the diagonal. That is about twice the score and att·V arithmetic of the
+serial kernel, which visits only the causal lower triangle
+(`docs/PROFILE.md`).
+
+Every CUDA timing that includes attention must therefore say
+**"full-tile attention"** until B6.3 (an optional bespoke causal-tile GEMM)
+is measured against it. No timing is recorded yet (NOT RUN ON A GPU).
