@@ -2187,3 +2187,31 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
   the thresholds. Each B1–B4 task records its op's worst rel-L2 on this
   GPU and confirms or revises its row (CLAUDE.md §6: no loosening to pass).
 - **Impact:** no code change. README: the `make test` time.
+
+## 2026-12-03: B1.2 deterministic reductions (`sum_reduce`, `sumsq_reduce`)
+
+**Change.** `cuda::reduce_to_host<SQUARE>` in `src/ops/cuda_common.cuh`
+backs both ops (ROADMAP_CUDA §5.1):
+- **Pass 1:** `nb = min(ceil(n/4096), 1024)` blocks of 256 threads. Each
+  block reduces one contiguous chunk in double: a per-thread strided sum,
+  then a fixed warp-shuffle tree.
+- **Pass 2:** one thread adds the `nb` partials in index order.
+- **Result:** one 8-byte `cudaMemcpy` to the host.
+- **Scratch:** the persistent scratch `backend_cuda` creates at `dev_init`
+  (since B0.2); nothing is allocated per call.
+
+**Why the launch shape depends on n only.** Not on the GPU or its SM count:
+the result is then bit-identical across runs and across GPUs (D-B3), not
+just on one device.
+
+**Tolerance margin (expected, not yet measured on a GPU).** A host emulation
+of the exact pass-1/pass-2 order, on the `test_equiv_ops` inputs (Rng 1003,
+`0.5 + 2·N(0,1)`), predicts the `sumsq_reduce` row:
+- rel 6.6e-13 at n = 8,345,088, against the HANDOFF bound 1e-12;
+- the GPU order is within 6.3e-16 of the exact (binary128) sum;
+- serial's index-order double sum is 6.6e-13 from it.
+
+So nearly all the gap is serial's own rounding. In the float build each
+square is exact in double, so FMA contraction does not change this. The
+bound is kept. If the GPU run exceeds it, compare against an exact sum
+before suspecting the kernel. Scratch emulation only, not committed.
