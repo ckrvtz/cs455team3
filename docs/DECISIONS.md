@@ -2260,3 +2260,50 @@ before suspecting the kernel. Scratch emulation only, not committed.
   `a212a0f0162c37b2` / `3f1add97f2972ba6` are unchanged.
 - **README:** the `make equiv` time now names both machines (15–17 min).
 - **Impact:** no code change.
+
+## 2026-12-03: B2.1 cuBLAS wrappers and a CUDA-only test program
+
+**Change.** `src/ops/blas_cuda.cuh` holds two host-only row-major wrappers
+(ROADMAP_CUDA §5.4), with S/D chosen at compile time:
+- `gemm_rm(trans_a, trans_b, M, N, K, α, A, lda, B, ldb, β, C, ldc)`
+  computes `C[M,N] = α·op(A)·op(B) + β·C`;
+- `gemm_rm_strided_batched(..., stride_a, stride_b, stride_c, batch)` does
+  the same for each matrix of a batch.
+
+Each is one cuBLAS call that computes the column-major `Cᵀ = op(B)ᵀ·op(A)ᵀ`:
+the operands are swapped and keep their own transpose flags. The three
+matmul products then reproduce the §5.4 table. Shapes and leading
+dimensions are checked on the host (CHECK, with the values) before the
+call.
+
+**New test, CUDA build only.** `tests/test_blas_cuda.cu` tests the wrappers
+against a double host reference. It covers:
+- 7 non-square shapes, including 1 in every dimension;
+- all four transpose combinations;
+- leading dimensions above the minimum;
+- β = 0 with a NaN-filled C, β = 1 accumulation, and (α, β) = (0.5, −2);
+- 3-matrix batches with gaps between them;
+- the three §5.4 matmul products;
+- a bit-identical repeat;
+- a bad `lda` abort.
+
+Padding and gaps must keep their bits.
+
+The wrappers exist only in the CUDA build, so the Makefile adds
+`tests/test_*_cuda.cu` to `TEST_BINS` only for `BACKEND=cuda` (compiled by
+nvcc): 33 test programs in CUDA builds, 32 in CPU builds. This is not a
+skip under D-B7: the CUDA build runs every CPU test and one more. The CPU
+build has no cuBLAS code to test.
+
+**Checked without a GPU (scratch, not committed).** The test was compiled
+as C++ against a host stand-in for `cublas_v2.h` that implements cuBLAS's
+documented column-major GEMM semantics, including its leading-dimension
+validity rules:
+- all 5 tests pass: worst rel-L2 2.0e-7 (float), 1.8e-16 (double);
+- with the two operands' transpose flags swapped in `gemm_rm`, the
+  stand-in rejects the call (INVALID_VALUE) and the program aborts;
+- with M and N swapped in the batched call, every case fails, including
+  the writes outside the product.
+
+This checks the mapping and the test, not cuBLAS itself: the B2.1 DoD needs
+the run on the GPU.

@@ -205,7 +205,8 @@ make clean               # remove build/, bin/, dist/
   - The CUDA test suite passes only once the kernels exist (B1–B4); the
     tests are backend-agnostic since B0.3. `test_equiv_ops` prints the
     worst error of each op against the serial kernels; an op that is not
-    implemented yet fails only its own row.
+    implemented yet fails only its own row. CUDA builds add one program,
+    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1), for 33 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at

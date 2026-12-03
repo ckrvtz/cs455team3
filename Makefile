@@ -185,6 +185,11 @@ APP_BINS := $(foreach s,$(APP_SRCS),$(BIN_DIR)/$(if $(filter apps/train.cpp,$(s)
 
 TEST_SRCS := $(wildcard tests/test_*.cpp)
 TEST_BINS := $(TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
+# Tests of CUDA-internal code (tests/test_*_cuda.cu, e.g. the cuBLAS wrappers,
+# B2.1) exist only in BACKEND=cuda builds and are compiled by $(NVCC); see
+# docs/DECISIONS.md (B2.1).
+TEST_CU_SRCS := $(if $(filter cuda,$(BACKEND)),$(wildcard tests/test_*_cuda.cu))
+TEST_BINS    += $(TEST_CU_SRCS:tests/%.cu=$(BUILD_DIR)/tests/%)
 
 .PHONY: all test debug sanitize equiv dist clean
 # Keep intermediate objects (e.g. test .o files) so rebuilds stay incremental.
