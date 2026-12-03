@@ -46,7 +46,8 @@ These come from `ops.h` and CLAUDE.md §4.
   resume, causality, the smoke and overfit tests.
 - **Per-op tolerances in the paragraphs below are PROPOSED:** they are the
   serial accuracy plus room for reordered float sums. Phase B confirms or
-  revises them through `docs/DECISIONS.md`. "rel-L2" means
+  revises them through `docs/DECISIONS.md` (adopted unchanged for
+  `tests/test_equiv_ops.cpp` in B0.4, pending GPU measurement). "rel-L2" means
   ‖cuda − serial‖₂ / ‖serial‖₂ over the output tensor, with both run on the
   same inputs.
 

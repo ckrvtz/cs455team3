@@ -42,9 +42,11 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 30 test programs in about 20 s, including the
-  gradient check, the PyTorch golden comparisons, and the overfit and smoke
-  training tests.
+- **`make test`** runs all 31 test programs in under a minute, including the
+  gradient check, the PyTorch golden comparisons, the overfit and smoke
+  training tests, and `test_equiv_ops` (every op against the serial
+  reference kernels; trivially exact in the CPU build, CUDA vs serial in
+  the CUDA build).
 - **Training** writes `runs/smoke/` (`manifest.txt`, `log.csv`, checkpoints).
   At step 200 the validation loss is about 5.7.
 - **The smoke model is tiny** (333k parameters), so its samples are word
@@ -196,8 +198,10 @@ make clean               # remove build/, bin/, dist/
   - **No kernels yet:** every op aborts with `not implemented: <op>` until
     its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
     On the GPU machine they initialise the device and stop at the first op.
-  - The CUDA test suite passes only once the tests are backend-agnostic
-    (B0.3) and the kernels exist (B1–B4).
+  - The CUDA test suite passes only once the kernels exist (B1–B4); the
+    tests are backend-agnostic since B0.3. `test_equiv_ops` prints the
+    worst error of each op against the serial kernels; an op that is not
+    implemented yet fails only its own row.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at

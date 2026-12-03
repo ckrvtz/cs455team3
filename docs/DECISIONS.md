@@ -1865,3 +1865,125 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
   no user-facing change. Expected on the GPU until B1–B4: tests that reach
   an op abort with `not implemented: <op>`, but no more host reads of
   device memory and no fork failures.
+
+## 2026-12-03: B0.4 reference kernels and op equivalence test
+
+- **Change** (ROADMAP_CUDA.md §6.2 item 2, §8 B0.4):
+  - **Reference kernels (Makefile, build rule only):**
+    - `src/ops/*_cpu.cpp` are compiled a second time with `-Dops=ops_ref`
+      into `build/<tag>/ref/libtslm_ref.a`. They use the same `$(CXX)` and
+      flags as the CPU build, so `tslm::ops_ref::*` are the serial kernels.
+    - Their declarations, `build/<tag>/ref/tslm_ref/ops_ref.h`, are
+      generated from `include/tslm/ops.h` by sed renaming its namespace.
+      `ops.h` is `#pragma once`, so it cannot be included a second time
+      under the macro. The rule fails unless exactly one `namespace ops {`
+      line was renamed.
+    - No source or contract file changed.
+  - **Where the reference is built:** §6.2 says "linked only into CUDA test
+    binaries", but also that the test "passes trivially in the CPU build".
+    To satisfy both, the reference is built in every configuration and
+    linked only into `test_equiv_ops`.
+  - **`tests/test_equiv_ops.cpp`:** one test per op family (10 tests,
+    all 18 ops of `ops.h`, 30 compared outputs).
+    - Inputs come from `Rng` with fixed seeds. Every `+=` output is seeded
+      with non-zero values of about the size of its increment.
+    - The reference runs on host arrays; the op under test runs on
+      `DevBuf`s.
+    - The op under test runs twice from identical inputs, and the two
+      results must be bit-identical (D-B3).
+    - Each output prints one row: its worst error, the shape where it
+      occurred, and the tolerance.
+    - Each family runs in a child process (`test::run_in_child`), so an op
+      that aborts (a CUDA stub before its B1–B4 task) fails only its own
+      test.
+  - **Shape sweep:** the §6.2 values.
+    - Element-wise ops, reductions and AdamW: n ∈ {1, 7, 64, 1000, 65537,
+      8192·256, 8,345,088 (the untied base parameter count)}.
+    - Embedding: V = 32 (forced repeats) and V = 10,000, up to the
+      small/base batches (N = 8192, C = 128/256).
+    - LayerNorm: N ∈ {1, 7, 64, 8192} × C ∈ {16, 32, 128, 256}.
+    - Matmul: the qkv, projection and MLP shapes of smoke, small and base,
+      plus the OC = 10,000 heads, × N ∈ {1, 7, 64, 8192}.
+    - Attention: (C, NH) of the three presets × T ∈ {1, 7, 8, 32, 256}, and
+      the full base batch (B = 32, T = 256, C = 256, NH = 8).
+    - Softmax-xent: N ∈ {1, 7, 64, 1024, 8192} × V ∈ {32, 10000}.
+  - **Caps on the sweep:**
+    - Memory and time: the OC = 10,000 heads at N = 8192 run only for
+      C = 256, the base head. Softmax-xent at N = 8192 runs only for V = 32;
+      one [8192, 10000] tensor is 328 MB and that sweep holds about a dozen.
+    - **Debug builds** (CPU `-O0` with ASan, CUDA `-G`) also skip cases
+      whose work exceeds 2²⁵ elements or multiply-adds. This leaves out the
+      large matmul and attention shapes, the same way `test_smoke` and
+      `test_signoff` shorten their runs in debug builds. Without the cap
+      the ASan run had not finished after 10 minutes; with it, it takes
+      37.5 s.
+    - Release builds, both CPU and CUDA, run the whole sweep.
+- **Tolerances:** HANDOFF's proposed per-op values, adopted unchanged.
+  - **Not yet confirmed:** confirming or revising them needs CUDA kernels,
+    and this container has no GPU. The worst rel-L2 per op is measured as
+    each B1–B4 kernel lands. Any revision is a DECISIONS entry with the
+    measured value and the reason; none may be loosened to make a test pass
+    (CLAUDE.md §6).
+  - "rel-L2" = ‖got − ref‖₂ / ‖ref‖₂ in double (the absolute norm if
+    ‖ref‖ = 0). "rel" = |got − ref| / |ref|.
+
+  | op | outputs | tolerance |
+  |---|---|---|
+  | `embedding_forward` | out | bit-exact |
+  | `embedding_backward` | dwte, dwpe | rel-L2 ≤ 1e-6 |
+  | `layernorm_forward` | out, mean, rstd | rel-L2 ≤ 1e-6 each |
+  | `layernorm_backward` | dinp, dgamma, dbeta | rel-L2 ≤ 1e-5 each |
+  | `gelu_forward`, `gelu_backward` | out, dinp | rel-L2 ≤ 1e-6 |
+  | `residual_forward`, `residual_backward` | out, da, db | bit-exact |
+  | `matmul_forward`, `matmul_backward` | out, dinp, dW, dbias | rel-L2 ≤ 1e-5 each |
+  | `attention_forward` | out, att | rel-L2 ≤ 1e-5; upper triangle of att exactly 0 |
+  | `attention_backward` | dqkv: Q, K, V slices | rel-L2 ≤ 1e-5 each slice |
+  | `softmax_xent_forward` | probs; losses | rel-L2 ≤ 1e-6; max per-element rel ≤ 1e-6 |
+  | `softmax_xent_backward` | dlogits | rel-L2 ≤ 1e-6 |
+  | `sum_reduce`, `sumsq_reduce` | value | rel ≤ 1e-12 |
+  | `scale_inplace` | x | bit-exact |
+  | `adamw_step` | p, m, v | rel-L2 ≤ 1e-6 each |
+
+  - **Attention key slice:** at op level the K slice of `dqkv` is compared
+    by rel-L2 like Q and V. HANDOFF's special bound for the "key slice" is
+    about the key-*bias* gradient, the column sum of dK, which is
+    structurally zero only at model level. The golden and gradcheck tests
+    already handle it, and with random `dout` it is not zero here.
+  - **Backward inputs:** each backward op reads the *reference* forward's
+    saved values (`mean`/`rstd`, `att`, `probs`), so a backward row
+    measures the backward kernel alone.
+  - **Double builds** (`REAL=double`) use the same thresholds.
+- **Verification** (Intel Xeon @ 2.30GHz; CPU builds from scratch):
+  - `make test`, `make test REAL=double` and `make debug`: 31 passed,
+    0 failed each, with no compiler warnings.
+  - Every `test_equiv_ops` row is exactly 0 in the CPU builds.
+  - Recorded values unchanged: smoke val 5.7445 (double 5.7434); params
+    FNV `0d80323551e3bb51` (double `a212a0f0162c37b2`, debug
+    `3f1add97f2972ba6`).
+  - `make test` takes 50 s on an already-built tree; `test_equiv_ops`
+    alone takes 34 s.
+  - **Mutation checks:** each bug was planted in `tslm::ops` only, under
+    `#ifndef ops`, so `ops_ref` kept the correct code. Each was caught:
+    - GELU output × (1 + 2e-6): rel-L2 2.03e-6 > 1e-6 in all 7 cases;
+    - `residual_backward` `da` overwritten instead of accumulated: error
+      0.45–0.76;
+    - `matmul_backward` dropping the last `dbias` column: error 3.7e-2;
+    - `residual_forward` differing on every second call: "two runs
+      differ";
+    - `gelu_backward` calling `abort()` (like a CUDA stub): only
+      `gelu_forward_backward` failed, and the other 9 tests ran and
+      passed.
+
+    The files were restored from copies and touched afterwards, and the
+    suites above were run after the restore.
+  - **CUDA build:** all 31 test programs compile warning-free with nvcc
+    12.0 here; the reference objects are compiled by g++ with the CUDA
+    build's flags.
+    - Run here without a GPU, every sweep stops at `cudaGetDeviceCount`
+      ("no CUDA-capable device is detected"). That is an environment
+      failure, not a result.
+    - **NOT RUN ON A GPU.** Expected on the M2000M until B1–B4: each family
+      fails with `not implemented: <op>`.
+- **Impact:** a new test and build rule; no library, contract or golden
+  change. README: test count (31) and the `test_equiv_ops` note. The
+  `make sanitize` racecheck/synccheck runs on `test_equiv_ops` remain B5.3.

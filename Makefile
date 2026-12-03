@@ -277,6 +277,43 @@ $(BUILD_DIR)/tests/%: $(BUILD_DIR)/tests/%.o $(LIB)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+# ---- reference kernels for tests/test_equiv_ops (B0.4; ROADMAP_CUDA §6.2).
+# The serial kernels src/ops/*_cpu.cpp are compiled a second time, with the
+# same compiler and flags as the CPU build plus -Dops=ops_ref, into
+# build/<tag>/ref/: a build rule only, no source change. The resulting
+# tslm::ops_ref::* are the serial kernels, in every build (in the CPU build
+# they are the same code as tslm::ops, so the test passes trivially). Their
+# declarations come from ops_ref.h, generated from include/tslm/ops.h by
+# renaming its namespace (ops.h is #pragma once, so it cannot be included a
+# second time under the macro); the rule fails unless exactly one namespace
+# line was renamed. Linked only into test_equiv_ops.
+REF_SRCS := $(wildcard src/ops/*_cpu.cpp)
+REF_OBJS := $(REF_SRCS:%.cpp=$(BUILD_DIR)/ref/%.o)
+REF_LIB  := $(BUILD_DIR)/ref/libtslm_ref.a
+REF_HDR  := $(BUILD_DIR)/ref/tslm_ref/ops_ref.h
+
+$(BUILD_DIR)/ref/%.o: %.cpp $(TARGET_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) -Dops=ops_ref $(CXXFLAGS) -c $< -o $@
+
+$(REF_LIB): $(REF_OBJS)
+	rm -f $@
+	ar rcs $@ $^
+
+$(REF_HDR): include/tslm/ops.h
+	@mkdir -p $(dir $@)
+	sed -e 's|^namespace ops {$$|namespace ops_ref {  // generated from include/tslm/ops.h (Makefile, B0.4)|' \
+	    -e 's|^}  // namespace ops$$|}  // namespace ops_ref|' $< > $@.tmp
+	@[ "$$(grep -c '^namespace ops_ref {' $@.tmp)" = 1 ] && ! grep -q '^namespace ops {' $@.tmp || \
+	  { echo "ops_ref.h: expected exactly one 'namespace ops {' line in $<"; rm -f $@.tmp; exit 1; }
+	mv $@.tmp $@
+
+$(BUILD_DIR)/tests/test_equiv_ops.o: CPPFLAGS += -I$(BUILD_DIR)/ref
+$(BUILD_DIR)/tests/test_equiv_ops.o: $(REF_HDR)
+$(BUILD_DIR)/tests/test_equiv_ops: $(BUILD_DIR)/tests/test_equiv_ops.o $(REF_LIB) $(LIB)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 # ---- submission tarball (ROADMAP §5): excludes dev_only/, data/, runs/ and
 # build products, plus every *.pdf (the reference papers/proposal are not part
 # of the submission); refuses to package if Python artifacts remain in the tree.
@@ -299,4 +336,4 @@ dist:
 clean:
 	rm -rf build bin $(DIST_DIR)
 
--include $(LIB_OBJS:.o=.d) $(TEST_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)
+-include $(LIB_OBJS:.o=.d) $(REF_OBJS:.o=.d) $(TEST_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)
