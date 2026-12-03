@@ -42,7 +42,7 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 31 test programs in under a minute, including the
+- **`make test`** runs all 32 test programs in under a minute, including the
   gradient check, the PyTorch golden comparisons, the overfit and smoke
   training tests, and `test_equiv_ops` (every op against the serial
   reference kernels; trivially exact in the CPU build, CUDA vs serial in
@@ -170,7 +170,7 @@ the command is in `docs/DECISIONS.md` (2026-11-23).
 
 ```bash
 make                     # release build: -O3 -march=native, apps in bin/
-make test                # build and run every test, incl. overfit + smoke training (~20 s)
+make test                # build and run every test, incl. overfit + smoke training (under a minute)
 make debug               # -O0 -g with AddressSanitizer + UBSan, then run all tests
 make test REAL=double    # double-precision build (used for gradient checks)
 make dist                # submission tarball dist/tslm.tar.gz (fails if any .py remains)
@@ -221,6 +221,29 @@ multiplier, default 3), `--samples K` (default 20 per tensor), `--h H`
 (stencil step, default 3e-4), plus model/batch config keys. It runs only in
 the double-precision build; `bin/gradcheck` from a float build refuses with
 a message. `make test REAL=double` also runs it.
+
+### Cross-version check (ROADMAP §10)
+
+```bash
+make equiv EQUIV_B=cpu       # serial vs serial: checks the tooling, every error must be exactly 0
+bin/dump_step --out runs/equiv/smoke_a.tsgd --config configs/smoke.cfg      # step-0 loss + every gradient
+bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # exit 0 iff within the §10 bounds
+```
+
+- **What `make equiv` runs** (`scripts/equiv.sh`), for `smoke` and `small`
+  (`EQUIV_PRESETS`), with each preset's config, seed and data:
+  - `dump_step` in both builds, compared by `compare_tensors`: loss rel
+    < 1e-4, every gradient rel-L2 < 1e-3, same config and batch;
+  - 100 training steps in both builds (`EQUIV_STEPS`), with final val
+    losses within 1%.
+- **Output:** a table on stdout, and `runs/equiv/report.txt` with the
+  machine, commit and commands. It needs `data/train.bin` and
+  `data/val.bin`, and takes about 15 minutes on this container's CPU,
+  mostly the two 100-step `small` runs.
+- **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
+  `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
+  It cannot pass until the CUDA kernels exist (B1–B4); the CUDA
+  `dump_step` stops at the first unimplemented op.
 
 ## Data
 

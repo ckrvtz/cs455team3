@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# equiv.sh: ROADMAP §10 cross-version protocol, serial vs another build
+# (ROADMAP_CUDA.md §6.2 item 4; B0.5 tooling, B5.4 the real run).
+#
+#   scripts/equiv.sh            serial vs CUDA (run on the GPU machine)
+#   make equiv                  the same, through make
+#   EQUIV_B=cpu make equiv      serial vs serial: a check of the tooling, every
+#                               error must be exactly 0
+#
+# For each preset (EQUIV_PRESETS, default "smoke small"), with the preset's
+# config, seed and data:
+#   1. step 0: bin/dump_step in both builds writes the batch, the loss and every
+#      gradient tensor (runs/equiv/<preset>_{a,b}.tsgd); bin/compare_tensors
+#      checks loss rel < 1e-4 and every gradient rel-L2 < 1e-3, and that both
+#      dumps saw the same config and batch;
+#   2. EQUIV_STEPS (default 100) training steps in both builds (run dirs
+#      runs/equiv/<preset>_{a,b}/, validation at the last step only); the
+#      final val losses (log.csv) must agree within 1% relative.
+# "a" is the serial release build (bin/), "b" the CUDA release build
+# (bin/cuda-float/) or, with EQUIV_B=cpu, the serial build again.
+# Prints a table, writes it to runs/equiv/report.txt (with the machine, the
+# git commit and the commands), and exits 0 only if every row passes.
+#
+# Needs data/train.bin and data/val.bin (scripts/download_data.sh, then
+# prepare_data). Builds are run first with make (-j$JOBS). Environment for the
+# CUDA build: NVCC, NVCC_CCBIN, CUDA_ARCH (passed to make when set). The small
+# preset's 100 serial steps take a few minutes on a laptop CPU.
+set -euo pipefail
+
+EQUIV_B=${EQUIV_B:-cuda}
+EQUIV_PRESETS=${EQUIV_PRESETS:-smoke small}
+EQUIV_STEPS=${EQUIV_STEPS:-100}
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+OUT=runs/equiv
+REPORT=$OUT/report.txt
+LOSS_REL=1e-4
+GRAD_REL_L2=1e-3
+VAL_REL=0.01
+
+case "$EQUIV_B" in cpu|cuda) ;; *) echo "equiv.sh: EQUIV_B must be cpu or cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
+[[ "$EQUIV_STEPS" =~ ^[1-9][0-9]*$ ]] || { echo "equiv.sh: EQUIV_STEPS must be a positive integer" >&2; exit 2; }
+for f in data/train.bin data/val.bin; do
+    [ -f "$f" ] || { echo "equiv.sh: $f not found (scripts/download_data.sh, then bin/prepare_data)" >&2; exit 2; }
+done
+for p in $EQUIV_PRESETS; do
+    [ -f "configs/$p.cfg" ] || { echo "equiv.sh: configs/$p.cfg not found" >&2; exit 2; }
+done
+
+# ---- builds (make's own variables are not inherited from an outer make)
+unset MAKEFLAGS MFLAGS MAKELEVEL
+CUDA_VARS=()
+[ -n "${NVCC:-}" ] && CUDA_VARS+=("NVCC=$NVCC")
+[ -n "${NVCC_CCBIN:-}" ] && CUDA_VARS+=("NVCC_CCBIN=$NVCC_CCBIN")
+[ -n "${CUDA_ARCH:-}" ] && CUDA_VARS+=("CUDA_ARCH=$CUDA_ARCH")
+make -j"$JOBS" all
+A_DUMP=bin/dump_step A_TRAIN=bin/train_serial
+if [ "$EQUIV_B" = cuda ]; then
+    make -j"$JOBS" BACKEND=cuda ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
+    B_DUMP=bin/cuda-float/dump_step B_TRAIN=bin/cuda-float/train_cuda
+else
+    B_DUMP=$A_DUMP B_TRAIN=$A_TRAIN
+fi
+COMPARE=bin/compare_tensors
+
+mkdir -p "$OUT"
+: > "$REPORT"
+say() { echo "$@" | tee -a "$REPORT"; }
+say "equiv.sh: serial (a) vs $EQUIV_B (b), presets: $EQUIV_PRESETS, $EQUIV_STEPS steps"
+say "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)  git: $(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)"
+say "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
+if [ "$EQUIV_B" = cuda ]; then
+    say "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo 'nvidia-smi unavailable')"
+fi
+say "a: $A_DUMP, $A_TRAIN"
+say "b: $B_DUMP, $B_TRAIN"
+
+# Final val_loss (column 4) of the last log.csv row that has one.
+final_val() { awk -F, 'NR > 1 && $4 != "" { v = $4 } END { if (v == "") exit 1; print v }' "$1"; }
+
+ROWS=()
+FAIL=0
+for p in $EQUIV_PRESETS; do
+    # 1. step-0 loss and gradients
+    for side in a b; do
+        dump=$A_DUMP; [ "$side" = b ] && dump=$B_DUMP
+        say "\$ $dump --out $OUT/${p}_$side.tsgd --config configs/$p.cfg"
+        "$dump" --out "$OUT/${p}_$side.tsgd" --config "configs/$p.cfg" 2>&1 | tee -a "$REPORT"
+    done
+    say "\$ $COMPARE $OUT/${p}_a.tsgd $OUT/${p}_b.tsgd"
+    set +e
+    CMP=$("$COMPARE" "$OUT/${p}_a.tsgd" "$OUT/${p}_b.tsgd" --loss_rel $LOSS_REL --grad_rel_l2 $GRAD_REL_L2 2>&1)
+    CMP_RC=$?
+    set -e
+    say "$CMP"
+    LOSS_ERR=$(echo "$CMP" | awk '$1 == "loss" { print $3 }')
+    WORST=$(echo "$CMP" | sed -n 's/.*worst gradient rel-L2 \([^ ;]*\).*/\1/p')
+    [ "$CMP_RC" -eq 0 ] && S0=ok || { S0=FAIL; FAIL=1; }
+    ROWS+=("$(printf '%-6s step-0  loss rel %-10s (< %s)  worst grad rel-L2 %-10s (< %s)  %s' \
+        "$p" "${LOSS_ERR:-?}" "$LOSS_REL" "${WORST:-?}" "$GRAD_REL_L2" "$S0")")
+
+    # 2. EQUIV_STEPS training steps, validation at the end only
+    for side in a b; do
+        train=$A_TRAIN; [ "$side" = b ] && train=$B_TRAIN
+        ARGS=(--config "configs/$p.cfg" --out_dir "$OUT" --run_name "${p}_$side" --max_steps "$EQUIV_STEPS"
+              --eval_every "$EQUIV_STEPS" --ckpt_every 0)
+        say "\$ $train ${ARGS[*]}"
+        "$train" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
+    done
+    VA=$(final_val "$OUT/${p}_a/log.csv") VB=$(final_val "$OUT/${p}_b/log.csv")
+    VREL=$(awk -v a="$VA" -v b="$VB" 'BEGIN { d = b - a; if (d < 0) d = -d; printf "%.3e", d / a }')
+    if awk -v r="$VREL" -v t="$VAL_REL" 'BEGIN { exit !(r < t) }'; then S1=ok; else S1=FAIL; FAIL=1; fi
+    ROWS+=("$(printf '%-6s %d steps  val a %s  b %s  rel %-10s (< %s)  %s' "$p" "$EQUIV_STEPS" "$VA" "$VB" "$VREL" "$VAL_REL" "$S1")")
+done
+
+say ""
+say "== ROADMAP §10 protocol: serial vs $EQUIV_B"
+for r in "${ROWS[@]}"; do say "$r"; done
+if [ "$FAIL" -eq 0 ]; then say "RESULT: PASS"; else say "RESULT: FAIL"; fi
+say "report: $REPORT"
+exit "$FAIL"

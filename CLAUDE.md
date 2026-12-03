@@ -82,7 +82,7 @@ make BACKEND=cuda test               # the whole suite (+ test_equiv_ops from B0
 make BACKEND=cuda REAL=double test   # double kernels -> bin/cuda-double/; runs the gradcheck
 make BACKEND=cuda MODE=debug         # nvcc -O0 -g -G (no -lineinfo: -G overrides it), device sync after every launch; host code without ASan -> bin/cuda-debug-float/
 make BACKEND=cuda sanitize           # every test binary under compute-sanitizer --tool memcheck (racecheck/synccheck on equivalence: B0.4/B5.3)
-make equiv                           # serial vs CUDA, ROADMAP §10 cross-version protocol (B0.5; not implemented yet)
+make equiv                           # serial vs CUDA, ROADMAP §10 cross-version protocol (scripts/equiv.sh; B0.5). EQUIV_B=cpu: serial vs serial, every error 0
 ```
 
 - CUDA apps never share `bin/` with the serial apps: `bin/cuda-<real>/` (release), `bin/cuda-<mode>-<real>/` otherwise.

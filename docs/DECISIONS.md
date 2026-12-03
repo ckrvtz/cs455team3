@@ -1987,3 +1987,105 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
 - **Impact:** a new test and build rule; no library, contract or golden
   change. README: test count (31) and the `test_equiv_ops` note. The
   `make sanitize` racecheck/synccheck runs on `test_equiv_ops` remain B5.3.
+
+## 2026-12-03: B0.5 cross-version protocol tooling (`make equiv`)
+
+- **Change** (ROADMAP_CUDA.md §6.2 item 4, §8 B0.5; ROADMAP §10):
+  - **`dump_step`:** the app is `apps/dump_step.cpp`; the logic is in
+    `src/train/dump_step.cpp`, declared in `include/tslm/dump_step.h`.
+    - It runs exactly train_run's first step without the optimizer: host
+      init, the loader's first batch (rank 0 of 1), zero grads, forward,
+      backward.
+    - It writes a TSGD file: `config`, `seed`, `tokens`, `targets`, `loss`
+      (f64), and `grad.<name>` (f64) for every layout tensor.
+    - Every build has its own copy (`bin/dump_step`,
+      `bin/cuda-float/dump_step`, ...).
+  - **`compare_tensors`:** the app is `apps/compare_tensors.cpp`; the logic
+    is in `src/common/tensor_compare.cpp`, declared in
+    `include/tslm/tensor_compare.h`. The first file is the reference
+    (serial). The rules:
+    - `loss`: rel < `--loss_rel` (default 1e-4);
+    - `grad.*`: rel-L2 < `--grad_rel_l2` (default 1e-3);
+    - every other tensor must be bit-identical, which proves that both runs
+      had the same config, seed and batch;
+    - a missing or extra name, a shape or dtype mismatch, or a NaN/inf
+      fails.
+
+    It prints a table and the worst gradient, and exits 0 only on PASS.
+  - **`scripts/equiv.sh` and `make equiv`:** `EQUIV_B=cuda` (default) or
+    `cpu`; `EQUIV_PRESETS` (default `smoke small`); `EQUIV_STEPS` (default
+    100). For each preset:
+    - the script builds what it needs;
+    - it dumps and compares step 0;
+    - it trains both builds for 100 steps (validation at the last step;
+      run directories `runs/equiv/<preset>_{a,b}/`);
+    - it checks that the final val losses agree within 1%.
+
+    It writes `runs/equiv/report.txt` (date, commit, CPU, GPU and driver
+    with `EQUIV_B=cuda`, every command) and exits non-zero if any row fails.
+    `MAKEFLAGS` is cleared so an outer make's variables cannot change the
+    two builds. `NVCC`, `NVCC_CCBIN` and `CUDA_ARCH` are passed to the CUDA
+    build.
+  - **`EQUIV_B=cpu` (serial vs serial):** the "CPU vs CPU" mode named in
+    the B0.5 DoD. It runs the serial binaries twice, so every error must be
+    exactly 0.
+- **Decisions:**
+  - **Gradients:** compared per layout tensor. The key-bias slice of
+    `qkv_b`, structurally zero (HANDOFF), is part of the whole `qkv_b`
+    tensor, whose norm is set by the Q and V slices, so its rounding noise
+    cannot dominate. No special case is needed at this level.
+  - **Batch:** the step-0 batch is the real loader's first batch, not
+    random tokens. The protocol then runs on the preset's own data, and the
+    dump's loss equals `log.csv` step 1's `train_loss`: smoke, 9.22524185
+    in `log.csv` and 9.225242 in the dump (the same 128 tokens, both
+    builds).
+- **Tests:** `tests/test_equiv_tools.cpp` (7 tests).
+  - The compare rules:
+    - identical files give 0 everywhere;
+    - loss at 0.9e-4 passes and at 1.1e-4 fails;
+    - a gradient scaled by 1 + 0.9e-3 passes and by 1 + 1.1e-3 fails;
+    - a flipped token bit fails;
+    - missing, extra, a shape mismatch and NaN fail;
+    - an empty comparison fails.
+  - `dump_step` on the committed smoke fixture:
+    - two dumps are byte-identical;
+    - the loss is within 0.15 of ln V (9.225242);
+    - the batch, loss and every gradient equal a hand-written
+      forward/backward exactly;
+    - a vocab mismatch aborts.
+- **Verification** (Intel Xeon @ 2.30GHz):
+  - CPU builds from scratch: `make test`, `make test REAL=double` and
+    `make debug` each give 32 passed, 0 failed, with no compiler warnings.
+    Smoke val 5.7445 (double 5.7434) and the params FNVs
+    `0d80323551e3bb51` / `a212a0f0162c37b2` / `3f1add97f2972ba6` are
+    unchanged. `make test` takes 51 s on a built tree.
+  - **`make equiv EQUIV_B=cpu`:** PASS, every error exactly 0, 15 min 19 s
+    wall (`small` runs at about 3.6 s/step here). The cold page cache of
+    the 928 MB `data/train.bin` slowed the first run.
+
+    | preset | check | a | b | error | bound |
+    |---|---|---|---|---|---|
+    | smoke | step-0 loss / worst grad rel-L2 (21 tensors) | | | 0 / 0 | 1e-4 / 1e-3 |
+    | smoke | val after 100 steps | 6.02402437 | 6.02402437 | 0 | 1% |
+    | small | step-0 loss / worst grad rel-L2 (33 tensors) | | | 0 / 0 | 1e-4 / 1e-3 |
+    | small | val after 100 steps | 5.91067939 | 5.91067939 | 0 | 1% |
+
+  - **Negative checks:**
+    - `compare_tensors` on smoke vs small dumps: 32 of 33 rows fail
+      ("missing"/"shape"), exit 1;
+    - smoke seed 1337 vs seed 2: 19 of 21 rows fail (seed, batch, every
+      gradient), exit 1.
+  - **CUDA build:** `make BACKEND=cuda` builds `bin/cuda-float/dump_step`
+    and `compare_tensors`, and all 32 test programs compile warning-free
+    with nvcc 12.0 (compile-only).
+  - **NOT RUN ON A GPU.** The B0.5 DoD asks for the CPU-vs-CPU run "on the
+    GPU machine": that run is still to do there (`make equiv EQUIV_B=cpu`).
+    Serial vs CUDA (`make equiv`) cannot pass before B1–B4; the CUDA
+    `dump_step` stops at the first unimplemented op.
+- **Impact:**
+  - New apps, a script, a make target, two new non-contract headers and a
+    test; no contract, format or golden change. TSGD is reused unchanged.
+  - **README:** the cross-version section, test count 32, and the `make
+    test` time.
+  - **CLAUDE.md §3:** `make equiv` is no longer marked "not implemented
+    yet".

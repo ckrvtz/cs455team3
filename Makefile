@@ -7,6 +7,7 @@
 #   make BACKEND=cuda          CUDA build (Phase B) -> bin/cuda-float/train_cuda, bin/cuda-float/<app>, ...
 #   make BACKEND=cuda MODE=debug   nvcc -G and a device sync after every kernel launch
 #   make BACKEND=cuda sanitize     run the tests under compute-sanitizer --tool memcheck
+#   make equiv                 ROADMAP §10 serial vs CUDA (EQUIV_B=cpu: serial vs serial)
 #   make COMM=mpi              Phase C | BACKEND=cuda COMM=mpi: Phase D (stubs until then)
 #                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
 #                              MPICXX= select the tools
@@ -185,7 +186,7 @@ APP_BINS := $(foreach s,$(APP_SRCS),$(BIN_DIR)/$(if $(filter apps/train.cpp,$(s)
 TEST_SRCS := $(wildcard tests/test_*.cpp)
 TEST_BINS := $(TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 
-.PHONY: all test debug sanitize dist clean
+.PHONY: all test debug sanitize equiv dist clean
 # Keep intermediate objects (e.g. test .o files) so rebuilds stay incremental.
 .SECONDARY:
 .DEFAULT_GOAL := all
@@ -205,6 +206,15 @@ test: $(TEST_BINS)
 
 debug:
 	$(MAKE) MODE=debug all test
+
+# ROADMAP §10 cross-version protocol (B0.5; ROADMAP_CUDA §6.2): serial vs
+# CUDA (EQUIV_B=cuda, the default; run on the GPU machine) or serial vs
+# serial (EQUIV_B=cpu, a tooling check where every error must be 0). Builds
+# what it needs itself; see scripts/equiv.sh. NVCC, NVCC_CCBIN and CUDA_ARCH
+# reach the CUDA build.
+EQUIV_B ?= cuda
+equiv:
+	EQUIV_B=$(EQUIV_B) NVCC=$(NVCC) CUDA_ARCH=$(CUDA_ARCH) NVCC_CCBIN=$(NVCC_CCBIN) scripts/equiv.sh
 
 # CUDA only: every test binary under compute-sanitizer memcheck (ROADMAP_CUDA
 # §4.2; racecheck/synccheck on the equivalence test come with B0.4/B5.3).
