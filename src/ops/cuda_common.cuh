@@ -5,7 +5,8 @@
 // B0.2 provides the launch check, ceil_div and the not-implemented abort used
 // by the per-family stubs; B1.1 adds the element-wise launch shape and the
 // real_t math overloads; B1.2 the fixed-order warp/block reductions and the
-// two-pass reduction to a host double (sum_reduce, sumsq_reduce).
+// two-pass reduction to a host double (sum_reduce, sumsq_reduce); B2.2 the
+// two-stage deterministic column sum (dbias).
 #pragma once
 
 #include <cuda_runtime.h>
@@ -161,6 +162,75 @@ double reduce_to_host(const real_t* x, size_t n) {
     double result = 0.0;
     CUDA_CHECK(cudaMemcpy(&result, scratch + REDUCE_MAX_BLOCKS, sizeof(double), cudaMemcpyDeviceToHost));
     return result;
+}
+
+
+// ---- deterministic two-stage column sum (B2.2, §5.3/§5.4) -------------------
+//
+// column_sum_accumulate(dst, src, N, M): dst[m] += sum_n src[n*M + m] for a
+// row-major src [N,M], m = 0..M-1 (dbias = column sums of dout; LayerNorm's
+// dgamma/dbeta use the same two stages). ACCUMULATES into dst.
+//
+// Rows are split into nc = column_num_chunks(N) chunks of rows_per_chunk =
+// ceil(N / nc) consecutive rows (nc = ceil(N / 128), at most
+// COLUMN_MAX_CHUNKS = 64). Columns are processed in slabs of at most
+// COLUMN_MAX_COLS = 4096 (one slab for every preset), slab after slab.
+//   Stage 1 (column_partials_kernel): grid (ceil(cols/256), nc), 256 threads;
+//     thread m of block (x, chunk) adds rows r0..r1-1 of column m in row
+//     order, in double, and writes partial[chunk, m] to column_scratch().
+//     The 32 threads of a warp read 32 consecutive columns of one row
+//     (coalesced).
+//   Stage 2 (column_final_kernel): one thread per column (256 per block)
+//     adds the nc partials in chunk order, in double, then adds the total to
+//     dst once: dst[m] = real_t(double(dst[m]) + total).
+// No atomics; nc, rows_per_chunk and every summation order depend only on
+// (N, M), so the result is bit-identical across runs and GPUs (D-B3). The
+// sums are in double, so the result is the exact column sum up to the final
+// rounding; it differs from serial (which adds in real_t, in row order,
+// directly into dst) by serial's own rounding (HANDOFF dbias: rel-L2 <= 1e-5).
+constexpr unsigned COLUMN_BLOCK = 256;
+constexpr size_t COLUMN_MIN_ROWS = 128;
+
+inline unsigned column_num_chunks(size_t N) {
+    const size_t nc = ceil_div(N, COLUMN_MIN_ROWS);
+    return static_cast<unsigned>(nc < size_t(COLUMN_MAX_CHUNKS) ? nc : size_t(COLUMN_MAX_CHUNKS));
+}
+
+template <typename T>
+__global__ void column_partials_kernel(const T* src, size_t N, size_t M, size_t col0, size_t ncols,
+                                       size_t rows_per_chunk, double* partials) {
+    const size_t m = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (m >= ncols) return;
+    const size_t r0 = size_t(blockIdx.y) * rows_per_chunk;
+    const size_t r1 = r0 + rows_per_chunk < N ? r0 + rows_per_chunk : N;
+    double acc = 0.0;
+    for (size_t r = r0; r < r1; ++r) acc += static_cast<double>(src[r * M + col0 + m]);
+    partials[size_t(blockIdx.y) * ncols + m] = acc;
+}
+
+template <typename T>
+__global__ void column_final_kernel(T* dst, const double* partials, unsigned nc, size_t col0, size_t ncols) {
+    const size_t m = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (m >= ncols) return;
+    double acc = 0.0;
+    for (unsigned c = 0; c < nc; ++c) acc += partials[size_t(c) * ncols + m];
+    dst[col0 + m] = static_cast<T>(static_cast<double>(dst[col0 + m]) + acc);
+}
+
+inline void column_sum_accumulate(real_t* dst, const real_t* src, size_t N, size_t M) {
+    if (N == 0 || M == 0) return;
+    double* partials = column_scratch();
+    const unsigned nc = column_num_chunks(N);
+    const size_t rows_per_chunk = ceil_div(N, nc);
+    for (size_t col0 = 0; col0 < M; col0 += COLUMN_MAX_COLS) {
+        const size_t ncols = M - col0 < size_t(COLUMN_MAX_COLS) ? M - col0 : size_t(COLUMN_MAX_COLS);
+        const unsigned col_blocks = static_cast<unsigned>(ceil_div(ncols, COLUMN_BLOCK));
+        column_partials_kernel<real_t><<<dim3(col_blocks, nc), COLUMN_BLOCK>>>(src, N, M, col0, ncols,
+                                                                               rows_per_chunk, partials);
+        CUDA_LAUNCH_CHECK();
+        column_final_kernel<real_t><<<col_blocks, COLUMN_BLOCK>>>(dst, partials, nc, col0, ncols);
+        CUDA_LAUNCH_CHECK();
+    }
 }
 
 }  // namespace cuda

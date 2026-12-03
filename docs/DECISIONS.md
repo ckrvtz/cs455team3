@@ -2307,3 +2307,49 @@ validity rules:
 
 This checks the mapping and the test, not cuBLAS itself: the B2.1 DoD needs
 the run on the GPU.
+
+## 2026-12-03: B2.2 matmul on cuBLAS, deterministic dbias, `bench_matmul`
+
+**Change.**
+- **`matmul_forward`:** `gemm_rm` with β = 0 (§5.4 row 1), then a
+  grid-stride bias-add kernel when `bias` is non-null.
+- **`matmul_backward`:** two `gemm_rm` calls with β = 1 (§5.4 rows 2, 3),
+  then `dbias` (when non-null) through
+  `cuda::column_sum_accumulate` (`src/ops/cuda_common.cuh`), a two-stage
+  column sum:
+  - stage 1: `min(ceil(N/128), 64)` row chunks, each column summed over its
+    chunk in row order in double, into a new backend scratch;
+  - stage 2: one thread per column adds the chunks in order, then adds the
+    total to `dbias` once.
+  - No atomics. The order depends on (N, OC) only, so results are
+    bit-identical across runs and GPUs.
+- **Scratch:** `column_scratch()` (`src/backend/cuda_internal.h`) is
+  `COLUMN_MAX_CHUNKS × COLUMN_MAX_COLS` = 64 × 4096 doubles (2 MiB), created
+  at `dev_init` as §5.3 asks.
+  - Wider inputs are reduced in 4096-column slabs, one after another, so
+    there is no hard bound on OC.
+  - The presets' widest bias is 4C = 1024 (base).
+  - LayerNorm's dgamma/dbeta (B3) can reuse the scratch and the stage-2
+    pattern.
+
+**Expected dbias error (host emulation, not a GPU measurement).**
+Emulating the stage-1/stage-2 order on N(0,1) inputs at the sweep's shapes
+(N up to 8192; OC up to 1024, plus 5000 for two slabs):
+- the result is within 2.5e-8 rel-L2 of the exact column sums;
+- it is at most 1.7e-6 from serial (HANDOFF bound 1e-5);
+- that 1.7e-6 is serial's own row-order float rounding.
+
+**New dev tool: `bench_matmul`** (`apps/bench_matmul.cpp`,
+`include/tslm/matmul_bench.h`, `src/train/matmul_bench.cpp`,
+`tests/test_matmul_bench.cpp`).
+- **Why:** the B2.2 DoD asks for cuBLAS GFLOP/s on the W-A head shape, and
+  no existing tool times a single op (`bench` times whole training steps,
+  which need every op).
+- **What it does:** times one shape in any build (3 warmup, median of the
+  repetitions, `dev_sync()` around each call) and appends a CSV row with
+  the device, machine and git hash.
+- **Reuse:** B2.3 (bespoke SGEMM vs cuBLAS) can use it too.
+- **Status:** the GPU number is pending; `docs/PROFILE_CUDA.md` (new) holds
+  the method and the empty result table.
+
+Test count: 33 programs in CPU builds, 34 in CUDA builds.

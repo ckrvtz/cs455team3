@@ -3,10 +3,11 @@
 // backend_cpu.cpp; the pointers it returns are device pointers.
 //
 //   dev_init(r)        cudaSetDevice(r % device_count), creates the CUDA
-//                      context, the cuBLAS handle and the reduction scratch
-//                      (cuda_internal.h). Optional: the first other dev_* call
-//                      initialises device 0 the same way. If called, it must
-//                      come first, once, with r >= 0 (as in the CPU backend).
+//                      context, the cuBLAS handle, the reduction scratch and
+//                      the column scratch (cuda_internal.h). Optional: the
+//                      first other dev_* call initialises device 0 the same
+//                      way. If called, it must come first, once, with r >= 0
+//                      (as in the CPU backend).
 //   dev_malloc         cudaMalloc (256-byte aligned, so DEV_ALIGN holds);
 //                      the requested size is remembered in a host-side table
 //                      for dev_peak_bytes() (allocations happen only at setup,
@@ -48,6 +49,7 @@ bool g_initialised = false;  // device selected and resources created
 int g_device = -1;
 cublasHandle_t g_cublas = nullptr;
 double* g_reduce_scratch = nullptr;
+double* g_column_scratch = nullptr;
 size_t g_current_bytes = 0;  // requested bytes currently allocated
 size_t g_peak_bytes = 0;
 std::unordered_map<const void*, size_t> g_sizes;  // dev_malloc pointer -> requested bytes
@@ -65,6 +67,7 @@ void init_device(int local_rank) {
     CUBLAS_CHECK(cublasSetMathMode(g_cublas, CUBLAS_DEFAULT_MATH));       // no TF32 (D-B4)
     CUBLAS_CHECK(cublasSetPointerMode(g_cublas, CUBLAS_POINTER_MODE_HOST));  // host alpha/beta
     CUDA_CHECK(cudaMalloc(&g_reduce_scratch, cuda::REDUCE_SCRATCH_DOUBLES * sizeof(double)));
+    CUDA_CHECK(cudaMalloc(&g_column_scratch, cuda::COLUMN_SCRATCH_DOUBLES * sizeof(double)));
     g_initialised = true;
 }
 
@@ -109,6 +112,11 @@ cublasHandle_t cublas_handle() {
 double* reduce_scratch() {
     mark_used();
     return g_reduce_scratch;
+}
+
+double* column_scratch() {
+    mark_used();
+    return g_column_scratch;
 }
 
 }  // namespace cuda

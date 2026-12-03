@@ -42,7 +42,7 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 32 test programs in about a minute (51–73 s on
+- **`make test`** runs all 33 test programs in about a minute (51–73 s on
   an already-built tree, of which `test_equiv_ops` is 34–41 s), including the
   gradient check, the PyTorch golden comparisons, the overfit and smoke
   training tests, and `test_equiv_ops` (every op against the serial
@@ -198,15 +198,17 @@ make clean               # remove build/, bin/, dist/
     `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
   - **Kernels in progress:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
-    B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
-    compile-checked and awaiting the GPU run. Every other op aborts with `not implemented: <op>` until
+    B1.2), the embedding (B1.3), `adamw_step` (B1.4) and the matmul (cuBLAS
+    wrappers and matmul ops, B2.1-B2.2) have CUDA kernels, compile-checked
+    and awaiting the GPU run. Every other op aborts with
+    `not implemented: <op>` until
     its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
     On the GPU machine they initialise the device and stop at the first op.
   - The CUDA test suite passes only once the kernels exist (B1–B4); the
     tests are backend-agnostic since B0.3. `test_equiv_ops` prints the
     worst error of each op against the serial kernels; an op that is not
     implemented yet fails only its own row. CUDA builds add one program,
-    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1), for 33 in all.
+    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1), for 34 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
@@ -391,6 +393,18 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
   build, flags, machine and config of the latest run.
 - **Conditions:** run benchmarks on an idle machine, from a clean release
   build (`make clean && make`).
+
+### Op benchmark: matmul (developers)
+
+```bash
+bin/bench_matmul --out runs/matmul_bench.csv   # matmul forward + backward at the W-A head shape (~30 s serial)
+```
+
+- Times `matmul_forward` and `matmul_backward` alone at one shape (default
+  N=8192, C=128, OC=10,000, no bias; `--N --C --OC --bias --warmup --reps`)
+  and appends one row: median ms and GFLOP/s for each, device, machine and
+  git hash. The CUDA build's copy is `bin/cuda-float/bench_matmul`; the
+  cuBLAS result goes in [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md).
 
 ### Profiling (developers)
 
