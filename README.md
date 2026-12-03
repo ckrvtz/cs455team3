@@ -42,7 +42,8 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 32 test programs in under a minute, including the
+- **`make test`** runs all 32 test programs in about a minute (51–73 s on
+  an already-built tree, of which `test_equiv_ops` is 34–41 s), including the
   gradient check, the PyTorch golden comparisons, the overfit and smoke
   training tests, and `test_equiv_ops` (every op against the serial
   reference kernels; trivially exact in the CPU build, CUDA vs serial in

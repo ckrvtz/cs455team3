@@ -2140,3 +2140,50 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
     test` time.
   - **CLAUDE.md §3:** `make equiv` is no longer marked "not implemented
     yet".
+
+## 2026-12-03: B0.4 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`, compute-sanitizer
+  2025.2.1.0. CUDA commands use `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`.
+  Commit measured: `99cb6a8` (B0.4 plus the B0.3 GPU verification).
+- **CPU builds** (`make clean`, then `make test`, `make test REAL=double`,
+  `make debug`): 0 warnings and `31 passed, 0 failed` each.
+  - Every `test_equiv_ops` row is exactly 0 in all three builds (33 rows
+    each, including `att_up`), and every repeat is bit-identical.
+  - Recorded values unchanged: smoke val 5.7445 (double 5.7434); params
+    FNV `0d80323551e3bb51`, double `a212a0f0162c37b2`, debug
+    `3f1add97f2972ba6`.
+  - **Timing on this machine:** `make test` on an already-built release
+    tree takes 73 s, and `test_equiv_ops` alone 40.6 s (the Xeon: 50 s and
+    34 s). The README said "under a minute"; it now gives the measured
+    range.
+  - **After rebasing onto B0.5** (`cb31367`, 32 test programs), the CPU
+    release build was rebuilt from scratch: `32 passed, 0 failed`,
+    0 warnings, every equivalence row 0, smoke val 5.7445, FNV
+    `0d80323551e3bb51`. `make test` on the built tree took 73.3 s and
+    `test_equiv_ops` 40.1 s (B0.5's Xeon figure: 51 s). The README range
+    is 51–73 s. The CUDA runs above predate B0.5 and do not cover
+    `test_equiv_tools` or `make equiv`.
+- **CUDA builds on the GPU** (release, `REAL=double`, `MODE=debug`, each
+  built from an empty `build/*-cuda-*`): 0 warnings. `make test` gives
+  `10 passed, 21 failed` in each.
+  - **`test_equiv_ops`:** `10 tests, 10 failed`. Each family's child
+    process stops at its first stub, and each stops at a different op:
+    gelu_forward B1.1, residual_forward B1.1, sum_reduce B1.2,
+    scale_inplace B1.1, adamw_step B1.4, embedding_forward B1.3,
+    layernorm_forward B3.1, matmul_forward B2.2, attention_forward B4.1,
+    softmax_xent_forward B3.2. One family's abort does not stop the others.
+    This is the B0.4 DoD ("runs in the CUDA build, failing on
+    unimplemented ops").
+  - **The other 20 failures** are the B0.3 set, unchanged. Each suite has
+    exactly 30 `not implemented` aborts (20 programs + 10 families), no
+    other `FAIL` line, no segfault and no child-process error.
+- **`make BACKEND=cuda sanitize`:** `10 passed, 21 failed`, the same set as
+  `make test`, in 188 s with nothing hung. All 22 programs that reached
+  CUDA report `ERROR SUMMARY: 0 errors`.
+- **Tolerances: still HANDOFF's proposed values, not yet confirmed.** No
+  CUDA op exists, so there is no GPU worst-error row to compare against
+  the thresholds. Each B1–B4 task records its op's worst rel-L2 on this
+  GPU and confirms or revises its row (CLAUDE.md §6: no loosening to pass).
+- **Impact:** no code change. README: the `make test` time.
