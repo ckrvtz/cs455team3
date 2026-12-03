@@ -198,8 +198,8 @@ make clean               # remove build/, bin/, dist/
     `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
   - **Kernels in progress:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
-    B1.2) and the embedding (B1.3) have CUDA kernels, compile-checked and
-    awaiting the GPU run. Every other op aborts with `not implemented: <op>` until
+    B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
+    compile-checked and awaiting the GPU run. Every other op aborts with `not implemented: <op>` until
     its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
     On the GPU machine they initialise the device and stop at the first op.
   - The CUDA test suite passes only once the kernels exist (B1–B4); the

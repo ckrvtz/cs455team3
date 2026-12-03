@@ -50,6 +50,8 @@ inline unsigned elementwise_grid(size_t n) {
 // the __expf-style intrinsics; the build has no --use_fast_math).
 __device__ inline float real_exp(float x) { return expf(x); }
 __device__ inline double real_exp(double x) { return exp(x); }
+__device__ inline float real_sqrt(float x) { return sqrtf(x); }  // IEEE correctly rounded (-prec-sqrt=true)
+__device__ inline double real_sqrt(double x) { return sqrt(x); }
 
 // Abort for an ops:: entry point whose CUDA kernel is not written yet. Every
 // stub calls it, so a CUDA binary stops loudly at the first unimplemented op
