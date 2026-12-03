@@ -96,6 +96,16 @@ std::string default_machine_id() {
     return b;
 }
 
+std::string bench_machine_id() {
+    std::string id = default_machine_id();
+#if defined(TSLM_BACKEND_CUDA)
+    std::string dev = dev_name();
+    std::replace(dev.begin(), dev.end(), ',', ';');
+    id += " | " + dev;
+#endif
+    return id;
+}
+
 namespace {
 
 // Read the whole file once so its pages are in the OS page cache.

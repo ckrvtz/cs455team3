@@ -69,6 +69,12 @@ const char* build_version();
 // "Intel(R) Xeon(R) Processor @ 2.10GHz | 4 cores | 16 GB".
 std::string default_machine_id();
 
+// The bench app's default machine_id: default_machine_id(), and in a CUDA
+// build also " | " + dev_name() (GPU, compute capability, driver, runtime;
+// commas replaced), so a CUDA bench row names both CPU and GPU (CLAUDE.md §7;
+// the CSV header is unchanged). dev_init must have been called.
+std::string bench_machine_id();
+
 // Run the workload (cfg.train.max_steps steps) and fill everything except
 // machine_id / git_hash / version. comm_init must have been called.
 BenchRow run_bench(const Config& cfg, BenchOptions* opt);

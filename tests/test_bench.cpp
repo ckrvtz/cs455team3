@@ -4,7 +4,8 @@
 //     commas in string fields abort
 //   - append_bench_row: creates the file with the exact §12 header, appends
 //     without repeating it, refuses a file with a different first line
-//   - default_machine_id has no commas; build_version is "serial" here
+//   - default_machine_id has no commas; bench_machine_id adds dev_name()
+//     in a CUDA build; build_version names the build
 //   - run_bench on a tiny synthetic workload: steps - 3 measured steps,
 //     phases sum to at most the mean step, tok_per_s = tokens / median,
 //     prewarm reads exactly the file size; too few steps abort
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "tslm/backend.h"
 #include "tslm/bench.h"
 #include "tslm/comm.h"
 #include "tslm/token_file.h"
@@ -69,6 +71,17 @@ TEST(row_format_and_header) {
     std::string out;
     EXPECT_TRUE(test::dies_with_abort([&] { format_bench_row(bad); }, &out));
     EXPECT_TRUE(default_machine_id().find(',') == std::string::npos);
+    // bench_machine_id: the CPU id, plus the device in a CUDA build (B5.5).
+    const std::string cpu_id = default_machine_id(), bench_id = bench_machine_id();
+    EXPECT_TRUE(bench_id.find(',') == std::string::npos);
+    EXPECT_TRUE(bench_id.compare(0, cpu_id.size(), cpu_id) == 0);
+#if defined(TSLM_BACKEND_CUDA)
+    std::string dev = dev_name();
+    for (char& c : dev) c = c == ',' ? ';' : c;
+    EXPECT_EQ(bench_id, cpu_id + " | " + dev);
+#else
+    EXPECT_EQ(bench_id, cpu_id);
+#endif
     // The bench CSV's version column names the build (ROADMAP §12; CUDA rows
     // record version=cuda). MPI builds still #error in build_config.h.
 #if defined(TSLM_BACKEND_CUDA)

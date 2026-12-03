@@ -15,7 +15,13 @@
 #      dumps saw the same config and batch;
 #   2. EQUIV_STEPS (default 100) training steps in both builds (run dirs
 #      runs/equiv/<preset>_{a,b}/, validation at the last step only); the
-#      final val losses (log.csv) must agree within 1% relative.
+#      final val losses (log.csv) must agree within 1% relative. Both runs
+#      also checkpoint at step EQUIV_STEPS - 10;
+#   3. cross-build resume (EQUIV_CKPT=1, the default; ROADMAP_CUDA §6.2 item
+#      5): b resumes a's checkpoint and a resumes b's (runs/equiv/<preset>_a2b
+#      and _b2a), each running the last 10 steps. Every resumed step's train
+#      loss must be finite and the final val loss within 1% of BOTH
+#      uninterrupted runs. EQUIV_CKPT=0 skips it.
 # "a" is the serial release build (bin/), "b" the CUDA release build
 # (bin/cuda-float/) or, with EQUIV_B=cpu, the serial build again.
 # Prints a table, writes it to runs/equiv/report.txt (with the machine, the
@@ -30,6 +36,7 @@ set -euo pipefail
 EQUIV_B=${EQUIV_B:-cuda}
 EQUIV_PRESETS=${EQUIV_PRESETS:-smoke small}
 EQUIV_STEPS=${EQUIV_STEPS:-100}
+EQUIV_CKPT=${EQUIV_CKPT:-1}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 OUT=runs/equiv
 REPORT=$OUT/report.txt
@@ -39,6 +46,14 @@ VAL_REL=0.01
 
 case "$EQUIV_B" in cpu|cuda) ;; *) echo "equiv.sh: EQUIV_B must be cpu or cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
 [[ "$EQUIV_STEPS" =~ ^[1-9][0-9]*$ ]] || { echo "equiv.sh: EQUIV_STEPS must be a positive integer" >&2; exit 2; }
+case "$EQUIV_CKPT" in 0|1) ;; *) echo "equiv.sh: EQUIV_CKPT must be 0 or 1 (got '$EQUIV_CKPT')" >&2; exit 2 ;; esac
+RESUME_STEPS=10
+if [ "$EQUIV_CKPT" = 1 ]; then
+    [ "$EQUIV_STEPS" -gt "$RESUME_STEPS" ] || { echo "equiv.sh: EQUIV_STEPS must exceed $RESUME_STEPS for the resume stage (or EQUIV_CKPT=0)" >&2; exit 2; }
+    CKPT_AT=$((EQUIV_STEPS - RESUME_STEPS)) CKPT_EVERY=$((EQUIV_STEPS - RESUME_STEPS))
+else
+    CKPT_AT=0 CKPT_EVERY=0
+fi
 for f in data/train.bin data/val.bin; do
     [ -f "$f" ] || { echo "equiv.sh: $f not found (scripts/download_data.sh, then bin/prepare_data)" >&2; exit 2; }
 done
@@ -76,6 +91,9 @@ say "b: $B_DUMP, $B_TRAIN"
 
 # Final val_loss (column 4) of the last log.csv row that has one.
 final_val() { awk -F, 'NR > 1 && $4 != "" { v = $4 } END { if (v == "") exit 1; print v }' "$1"; }
+# |b - a| / a, and "x < t" as an exit status.
+rel_diff() { awk -v a="$1" -v b="$2" 'BEGIN { d = b - a; if (d < 0) d = -d; printf "%.3e", d / a }'; }
+below() { awk -v r="$1" -v t="$2" 'BEGIN { exit !(r < t) }'; }
 
 ROWS=()
 FAIL=0
@@ -101,15 +119,39 @@ for p in $EQUIV_PRESETS; do
     # 2. EQUIV_STEPS training steps, validation at the end only
     for side in a b; do
         train=$A_TRAIN; [ "$side" = b ] && train=$B_TRAIN
+        # A checkpoint at CKPT_AT feeds stage 3; writing it does not change the run.
         ARGS=(--config "configs/$p.cfg" --out_dir "$OUT" --run_name "${p}_$side" --max_steps "$EQUIV_STEPS"
-              --eval_every "$EQUIV_STEPS" --ckpt_every 0)
+              --eval_every "$EQUIV_STEPS" --ckpt_every "$CKPT_EVERY")
         say "\$ $train ${ARGS[*]}"
         "$train" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
     done
     VA=$(final_val "$OUT/${p}_a/log.csv") VB=$(final_val "$OUT/${p}_b/log.csv")
-    VREL=$(awk -v a="$VA" -v b="$VB" 'BEGIN { d = b - a; if (d < 0) d = -d; printf "%.3e", d / a }')
-    if awk -v r="$VREL" -v t="$VAL_REL" 'BEGIN { exit !(r < t) }'; then S1=ok; else S1=FAIL; FAIL=1; fi
+    VREL=$(rel_diff "$VA" "$VB")
+    if below "$VREL" "$VAL_REL"; then S1=ok; else S1=FAIL; FAIL=1; fi
     ROWS+=("$(printf '%-6s %d steps  val a %s  b %s  rel %-10s (< %s)  %s' "$p" "$EQUIV_STEPS" "$VA" "$VB" "$VREL" "$VAL_REL" "$S1")")
+
+    # 3. cross-build checkpoint resume (ROADMAP_CUDA §6.2 item 5): each build
+    #    resumes the OTHER build's step-CKPT_AT checkpoint and runs the last
+    #    RESUME_STEPS steps. Every resumed step's train loss must be finite and
+    #    the final val loss within VAL_REL of both uninterrupted runs.
+    [ "$EQUIV_CKPT" = 1 ] || continue
+    for pair in a2b b2a; do
+        src=${pair%2*} train=$A_TRAIN; [ "$pair" = a2b ] && train=$B_TRAIN
+        run="${p}_$pair"
+        rm -rf "${OUT:?}/$run"  # a stale log.csv would be kept by --resume
+        ARGS=(--config "configs/$p.cfg" --out_dir "$OUT" --run_name "$run" --max_steps "$EQUIV_STEPS"
+              --eval_every "$EQUIV_STEPS" --ckpt_every 0 --log_every 1 --resume "$OUT/${p}_$src/ckpt_$CKPT_AT.bin")
+        say "\$ $train ${ARGS[*]}"
+        "$train" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
+        VR=$(final_val "$OUT/$run/log.csv")
+        # Rows CKPT_AT+1 .. EQUIV_STEPS, each with a finite train loss (column 3).
+        NFIN=$(awk -F, -v s="$CKPT_AT" 'NR > 1 && $1 > s && $3 + 0 == $3 && $3 != "nan" && $3 != "inf" { n++ } END { print n + 0 }' "$OUT/$run/log.csv")
+        RA=$(rel_diff "$VA" "$VR") RB=$(rel_diff "$VB" "$VR")
+        if [ "$NFIN" -eq "$RESUME_STEPS" ] && below "$RA" "$VAL_REL" && below "$RB" "$VAL_REL"; then S2=ok; else S2=FAIL; FAIL=1; fi
+        LABEL="a->b"; [ "$pair" = b2a ] && LABEL="b->a"
+        ROWS+=("$(printf '%-6s resume %s at %d  %d/%d finite  val %s  rel vs a %-10s vs b %-10s (< %s)  %s' \
+            "$p" "$LABEL" "$CKPT_AT" "$NFIN" "$RESUME_STEPS" "$VR" "$RA" "$RB" "$VAL_REL" "$S2")")
+    done
 done
 
 say ""

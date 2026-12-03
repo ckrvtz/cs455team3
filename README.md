@@ -249,15 +249,18 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
   - `dump_step` in both builds, compared by `compare_tensors`: loss rel
     < 1e-4, every gradient rel-L2 < 1e-3, same config and batch;
   - 100 training steps in both builds (`EQUIV_STEPS`), with final val
-    losses within 1%.
+    losses within 1%; both runs also checkpoint at step 90;
+  - cross-build resume (B5.4; `EQUIV_CKPT=0` skips it): each build resumes
+    the other's step-90 checkpoint for the last 10 steps. Every resumed
+    loss must be finite and the final val loss within 1% of both
+    uninterrupted runs.
 - **Output:** a table on stdout, and `runs/equiv/report.txt` with the
   machine, commit and commands. It needs `data/train.bin` and
   `data/val.bin`, and takes 15–17 minutes (cloud Xeon; the i7-6820HQ GPU
   machine), mostly the two 100-step `small` runs.
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
-  It cannot pass until the CUDA kernels exist (B1–B4); the CUDA
-  `dump_step` stops at the first unimplemented op.
+  It has not been run on the GPU yet.
 
 ## Data
 
