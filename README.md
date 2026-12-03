@@ -189,11 +189,15 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
   ```
 
-  - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`).
+  - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`),
+    `NVCC_CCBIN=` (nvcc's host compiler; needed when the system g++ is
+    newer than 14, e.g. on the GPU machine:
+    `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
   - **No kernels yet:** every op aborts with `not implemented: <op>` until
     its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
-  - These builds have been compiled only so far (on a machine without a
-    GPU); the CUDA tests come with the kernels.
+    On the GPU machine they initialise the device and stop at the first op.
+  - The CUDA test suite passes only once the tests are backend-agnostic
+    (B0.3) and the kernels exist (B1–B4).
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
