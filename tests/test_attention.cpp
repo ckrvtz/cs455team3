@@ -9,6 +9,8 @@
 // att*|v|). Both are well above float rounding of a 64-term dot product
 // followed by exp/normalize (observed maxima are printed), and far below
 // any indexing/masking error (which is O(att) or O(|v|)).
+// Op arguments are device buffers (tests/devbuf.h).
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -40,10 +42,13 @@ struct Result {
 };
 
 Result run(const Dims& d, const std::vector<real_t>& qkv) {
+    const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
+    test::DevBuf<real_t> d_out(std::vector<real_t>(size_t(d.B) * d.T * d.C, nan));
+    test::DevBuf<real_t> d_att(std::vector<real_t>(size_t(d.B) * d.NH * d.T * d.T, nan));
+    ops::attention_forward(d_out.ptr(), d_att.ptr(), test::DevBuf<real_t>(qkv).ptr(), d.B, d.T, d.C, d.NH);
     Result r;
-    r.out.assign(size_t(d.B) * d.T * d.C, std::numeric_limits<real_t>::quiet_NaN());
-    r.att.assign(size_t(d.B) * d.NH * d.T * d.T, std::numeric_limits<real_t>::quiet_NaN());
-    ops::attention_forward(r.out.data(), r.att.data(), qkv.data(), d.B, d.T, d.C, d.NH);
+    r.out = d_out.to_host();
+    r.att = d_att.to_host();
     return r;
 }
 

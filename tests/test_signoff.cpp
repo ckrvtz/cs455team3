@@ -25,7 +25,9 @@
 // Debug (-O0 + sanitizers) builds shorten determinism to 2 x 6 steps and
 // resume to 6 = 3 + 3 (a smoke step there takes ~1.2 s); causality is
 // unchanged. Each test prints the sizes it ran.
+#include "devbuf.h"
 #include "test.h"
+#include "test_util.h"
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -44,36 +46,13 @@
 #include "tslm/train.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
 
 bool debug_build() { return std::strcmp(TSLM_BUILD_MODE, "debug") == 0; }
-
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
-
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
-}
 
 Config smoke_config(const std::string& run_name, int steps, int ckpt_every) {
     Config c;
@@ -212,14 +191,15 @@ TEST(causality_full_model) {
         Rng rng(5, 0);
         std::vector<int32_t> tok(B * T);
         for (int32_t& t : tok) t = static_cast<int32_t>(rng.uniform_int(uint64_t(V)));
-        model_forward(m, tok.data(), nullptr, B, T);
+        model_forward(m, test::DevBuf<int32_t>(tok).ptr(), nullptr, B, T);
         const size_t n = size_t(B) * T * V;
-        const std::vector<real_t> base(model_logits(m), model_logits(m) + n);
+        const std::vector<real_t> base = test::to_host(model_logits(m), n);
         for (int t : {0, 1, 7, T - 1}) {
             std::vector<int32_t> pert = tok;
             pert[t] = (pert[t] + 1 + t) % V;  // batch row 0 only
-            model_forward(m, pert.data(), nullptr, B, T);
-            const real_t* lg = model_logits(m);
+            model_forward(m, test::DevBuf<int32_t>(pert).ptr(), nullptr, B, T);
+            const std::vector<real_t> logits = test::to_host(model_logits(m), n);
+            const real_t* lg = logits.data();
             const size_t row = size_t(V);
             // Row 0, positions < t: bit-identical.
             EXPECT_TRUE(t == 0 || std::memcmp(lg, base.data(), size_t(t) * row * sizeof(real_t)) == 0);

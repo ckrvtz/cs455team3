@@ -12,6 +12,7 @@
 //   3. Backward: every parameter gradient vs PyTorch autograd (grad.<name>),
 //      per-tensor relative L2 error < 1e-4 (§10 criterion).
 //   4. AdamW: 5 training steps vs torch.optim.AdamW (P4.1), see check_adamw.
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/backend.h"
@@ -99,7 +100,8 @@ void check_case(const std::string& name) {
         tok[i] = static_cast<int32_t>(c.init.get("tokens").i(i));
         tgt[i] = static_cast<int32_t>(c.init.get("targets").i(i));
     }
-    const double loss = model_forward(m, tok.data(), tgt.data(), c.B, c.T);
+    const test::DevBuf<int32_t> d_tok(tok), d_tgt(tgt);  // model_forward takes device batches
+    const double loss = model_forward(m, d_tok.ptr(), d_tgt.ptr(), c.B, c.T);
     const double gold = c.fwd.get("loss").f(0);
     const double loss_rel = std::fabs(loss - gold) / std::fabs(gold);
 
@@ -134,7 +136,7 @@ void check_case(const std::string& name) {
     //    per-tensor relative L2 error < 1e-4 (§10). Tied cases: wte's golden
     //    gradient includes both the embedding and the output-head paths.
     dev_memset(m->grads, 0, model_param_bytes(m));
-    model_forward(m, tok.data(), tgt.data(), c.B, c.T);
+    model_forward(m, d_tok.ptr(), d_tgt.ptr(), c.B, c.T);
     model_backward(m);
     std::vector<real_t> grads(L.num_params_padded);
     copy_d2h(grads.data(), m->grads, grads.size() * sizeof(real_t));
@@ -202,11 +204,12 @@ void check_adamw(const std::string& name) {
         tok[i] = static_cast<int32_t>(c.init.get("tokens").i(i));
         tgt[i] = static_cast<int32_t>(c.init.get("targets").i(i));
     }
+    const test::DevBuf<int32_t> d_tok(tok), d_tgt(tgt);  // model_forward takes device batches
 
     double worst_loss = 0, worst_norm = 0, worst_lr = 0;
     for (int s = 1; s <= steps; ++s) {
         dev_memset(m->grads, 0, model_param_bytes(m));
-        const double loss = model_forward(m, tok.data(), tgt.data(), c.B, c.T);
+        const double loss = model_forward(m, d_tok.ptr(), d_tgt.ptr(), c.B, c.T);
         model_backward(m);
         const double norm = clip_grad_norm(m, tc.grad_clip);
         const double lr = lr_at(tc, s);

@@ -26,6 +26,7 @@
 // are asserted in the release and REAL=double builds. Each test prints which
 // mode it ran in.
 #include "test.h"
+#include "test_util.h"
 
 #include <cmath>
 #include <cstdio>
@@ -40,6 +41,9 @@
 #include "tslm/train.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
 
@@ -58,21 +62,6 @@ void shorten_for_debug(Config* c) {
 const char* const FIXTURE_TRAIN = "tests/fixtures/smoke_train.bin";
 const char* const FIXTURE_VAL = "tests/fixtures/smoke_val.bin";
 
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
-
 Config smoke_config(const std::string& run_name) {
     Config c;
     std::string err;
@@ -82,17 +71,6 @@ Config smoke_config(const std::string& run_name) {
     c.train.out_dir = tmp_dir() + "/smokeruns";
     c.train.run_name = run_name;
     return c;
-}
-
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
 }
 
 // The first n_tokens of a token file as a new token file.

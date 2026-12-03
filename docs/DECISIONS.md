@@ -1611,3 +1611,74 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
   (`-G` without `-lineinfo`), the `bin/cuda-*` directories, the profile
   refusal, the stamp and `COMPUTE_SANITIZER`. It marks `make equiv` as not
   implemented yet (B0.5).
+
+## 2026-12-03: B0.3 backend-agnostic tests
+
+- **Change** (ROADMAP_CUDA.md §6.1, B0.3): tests no longer pass host memory
+  to `ops::` and no longer read or write model buffers on the host.
+  - **`tests/devbuf.h`:**
+    - `DevBuf<T>`: `dev_malloc` plus `copy_h2d`, with `ptr()`, `size()`,
+      `to_host()` and `upload()`; movable, freed in its destructor.
+    - Free helpers for model buffers: `to_host(dev, n)`, `read_at`,
+      `write_at`, `upload`.
+  - **`tests/host_ops.h`:** host-array wrappers for `softmax_xent_*`,
+    `sum_reduce`, `sumsq_reduce`, `scale_inplace` and `adamw_step`. Each
+    copies every argument to device buffers, including the outputs' current
+    contents, so NaN pre-fills and `+=` seeds reach the op. It then calls the
+    op and copies the outputs back. They are used where the tests' hand
+    cases and FD loops are written on host arrays.
+  - **Migrated (17 files):**
+    - op tests: `test_ops_forward`, `test_ops_backward`, `test_matmul`,
+      `test_matmul_backward`, `test_attention`, `test_attention_backward`,
+      `test_softmax_xent`, `test_softmax_xent_backward`, `test_optim`;
+    - model and training tests: `test_model`, `test_model_backward`,
+      `test_golden`, `test_checkpoint`, `test_eval`, `test_generate`,
+      `test_signoff`, `test_train`.
+  - **How the migrated tests use device memory:**
+    - Token batches passed to `model_forward` are device buffers.
+    - In `test_model_backward`, the batch outlives every `model_backward`
+      call that reads it (`DevBatch`).
+    - FD loops keep the perturbed values on the host and upload them for
+      each forward. Single-parameter perturbations use `read_at`/`write_at`.
+  - **Not migrated:** `test_tokenizer`, listed in ROADMAP_CUDA §2, touches
+    no tensor memory, so it needed no change.
+  - **Shared helpers:** `tests/test_util.h` holds the identical `tmp_dir`,
+    `ensure_comm` and `read_file` that were copied in 4–6 test files (the
+    2026-11-18 cleanup deferred this to B0.3). The `write_tokens` variants
+    differ between files and stay local.
+- **Verification** (Intel Xeon @ 2.30GHz, CPU builds rebuilt from scratch):
+  - `make test`, `make test REAL=double` and `make debug`: 30 passed,
+    0 failed each.
+  - **Printed values match the previous commit:** every line of test
+    output, apart from timings, matches the output of the previous commit
+    (`71d8334`), built in a separate worktree. The only differences are the
+    real-data checks, which that worktree skipped because it has no
+    `data/`.
+  - **Recorded values unchanged:**
+    - smoke val 5.7445 (double 5.7434);
+    - params FNV `0d80323551e3bb51` (double `a212a0f0162c37b2`, debug
+      `3f1add97f2972ba6`).
+  - **Audit grep:** `tests/` passes no host array to `ops::` and does not
+    dereference, `memcmp` or `memcpy` `params`, `grads`, `m`, `v`, `acts`
+    or `model_logits`. The one remaining direct op call,
+    `ops::sumsq_reduce(m->grads, …)` in `test_optim`, already gets a device
+    pointer.
+  - **Mutation check:** making `DevBuf::to_host` skip its copy fails 5/5
+    tests in both `test_ops_forward` and `test_attention`. The file was
+    then restored and touched.
+  - **CUDA build:** all 30 test programs compile warning-free with nvcc
+    12.0 (compile-only). **NOT RUN ON A GPU.**
+- **Open issue for the GPU run (fork after CUDA init):**
+  - `test::dies_with_abort` and `test_signoff`'s determinism check run code
+    in a `fork()`ed child.
+  - A CUDA context created in the parent cannot be used in a child. A child
+    that calls `dev_*` after the parent has touched the device will fail
+    with a CUDA error rather than the expected CHECK message. Examples: the
+    `misuse_aborts` children in `test_model_backward`, `test_runtime`
+    `backend_misuse_aborts`, and the signoff determinism children.
+  - Whether, and where, this happens is to be measured on the GPU. Possible
+    fixes are to run those children via exec, or to check before the first
+    device call. Any fix comes with a DECISIONS entry. No test is skipped
+    (D-B7).
+- **Impact:** tests only; no library, contract or golden change. README:
+  no user-facing change.

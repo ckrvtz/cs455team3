@@ -1,6 +1,9 @@
 // test_softmax_xent.cpp: softmax_xent_forward and sum_reduce (ROADMAP P2.4).
 // DoD: loss on uniform logits = ln(V). Expected values for the hand cases
 // were computed independently in double precision from the §6.3 formulas.
+// Ops run on device copies of the host arrays (tests/host_ops.h), so this
+// runs in every build with bit-identical CPU results.
+#include "host_ops.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -33,11 +36,11 @@ TEST(uniform_logits_give_ln_V) {
         for (real_t value : {real_t(0), real_t(3.7), real_t(-120)}) {
             std::vector<real_t> logits(size_t(N) * V, value), probs = nans(size_t(N) * V), losses = nans(N);
             std::vector<int32_t> targets = {0, 1, V - 1, V / 2, 3};
-            ops::softmax_xent_forward(probs.data(), losses.data(), logits.data(), targets.data(), N, V);
+            test::host::softmax_xent_forward(probs.data(), losses.data(), logits.data(), targets.data(), N, V);
             const double lnV = std::log(double(V));
             for (int n = 0; n < N; ++n) EXPECT_TRUE(close(losses[size_t(n)], lnV));
             for (real_t p : probs) ASSERT_TRUE(close(p, 1.0 / V));
-            const double mean = ops::sum_reduce(losses.data(), size_t(N)) / N;
+            const double mean = test::host::sum_reduce(losses.data(), size_t(N)) / N;
             EXPECT_TRUE(close(mean, lnV));
             if (V == 10000 && value == real_t(0))
                 std::printf("    V=10000 uniform: mean loss %.9f, ln(10000) = %.9f\n", mean, lnV);
@@ -49,7 +52,7 @@ TEST(hand_cases) {
     const real_t logits[2 * 3] = {1, 2, 3,   5, 5, 5};
     const int32_t targets[2] = {2, 0};
     std::vector<real_t> probs = nans(6), losses = nans(2);
-    ops::softmax_xent_forward(probs.data(), losses.data(), logits, targets, 2, 3);
+    test::host::softmax_xent_forward(probs.data(), losses.data(), logits, targets, 2, 3);
     const double want_p[6] = {0.09003057317038046, 0.24472847105479764, 0.6652409557748218,
                               1.0 / 3, 1.0 / 3, 1.0 / 3};
     for (int i = 0; i < 6; ++i) EXPECT_TRUE(close(probs[size_t(i)], want_p[i]));
@@ -59,7 +62,7 @@ TEST(hand_cases) {
     const real_t l2[4] = {0.5f, -1.25f, 2.0f, 0.0f};
     const int32_t t2 = 1;
     real_t p2[4], loss2;
-    ops::softmax_xent_forward(p2, &loss2, l2, &t2, 1, 4);
+    test::host::softmax_xent_forward(p2, &loss2, l2, &t2, 1, 4);
     EXPECT_TRUE(close(loss2, 3.584498612603663));
     const double want2[4] = {0.1596935500321082, 0.0277505779326804, 0.7156968377823842, 0.09685903425282703};
     for (int i = 0; i < 4; ++i) EXPECT_TRUE(close(p2[i], want2[i]));
@@ -74,7 +77,7 @@ TEST(random_rows_vs_reference) {
     std::vector<int32_t> targets(N);
     for (auto& t : targets) t = static_cast<int32_t>(rng.uniform_int(V));
     std::vector<real_t> probs = nans(logits.size()), losses = nans(N);
-    ops::softmax_xent_forward(probs.data(), losses.data(), logits.data(), targets.data(), N, V);
+    test::host::softmax_xent_forward(probs.data(), losses.data(), logits.data(), targets.data(), N, V);
     double worst_sum = 0;
     for (int n = 0; n < N; ++n) {
         const real_t* l = &logits[size_t(n) * V];
@@ -104,7 +107,7 @@ TEST(extreme_values) {
     const real_t logits[2 * 5] = {1e4f, 1e4f - 1, -1e4f, 0, 1e4f,   0, 0, 0, 0, -1000};
     const int32_t targets[2] = {2, 4};
     std::vector<real_t> probs = nans(10), losses = nans(2);
-    ops::softmax_xent_forward(probs.data(), losses.data(), logits, targets, 2, V);
+    test::host::softmax_xent_forward(probs.data(), losses.data(), logits, targets, 2, V);
     for (real_t p : probs) EXPECT_TRUE(std::isfinite(p));
     EXPECT_EQ(probs[2], real_t(0));  // e^-20000 underflows
     // Row 0: m = 1e4, S = 2 + e^-1 (+ ~0); loss = log(S) - (-1e4 - 1e4).
@@ -115,9 +118,9 @@ TEST(extreme_values) {
 }
 
 TEST(sum_reduce_accumulates_in_double) {
-    EXPECT_EQ(ops::sum_reduce(nullptr, 0), 0.0);
+    EXPECT_EQ(test::host::sum_reduce(nullptr, 0), 0.0);
     const real_t ints[5] = {1, 2, 3, 4, -10};
-    EXPECT_EQ(ops::sum_reduce(ints, 5), 0.0);
+    EXPECT_EQ(test::host::sum_reduce(ints, 5), 0.0);
     // 1e6 copies of 0.1f (a 24-bit-mantissa value, widened to real_t). A
     // double accumulator adds these EXACTLY (every partial sum fits in 53
     // bits), so the result must equal n * 0.1f to within 1e-6 in both builds.
@@ -129,7 +132,7 @@ TEST(sum_reduce_accumulates_in_double) {
     const real_t v = static_cast<real_t>(0.1f);
     std::vector<real_t> x(n, v);
     const double want = double(n) * double(v);
-    const double got = ops::sum_reduce(x.data(), n);
+    const double got = test::host::sum_reduce(x.data(), n);
     EXPECT_NEAR(got, want, 1e-6);
     std::printf("    sum_reduce(1e6 x 0.1f) = %.9f (exact for these inputs: %.9f)\n", got, want);
 }

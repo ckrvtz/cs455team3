@@ -9,7 +9,9 @@
 //     byte and the same log.csv loss / lr / grad_norm values. The data file
 //     has 15 steps per epoch, so the resumed segment crosses an epoch boundary.
 //   - resume with a different seed / model, or with nothing left to run, aborts
+#include "devbuf.h"
 #include "test.h"
+#include "test_util.h"
 
 #include <cmath>
 #include <cstdio>
@@ -28,34 +30,11 @@
 #include "tslm/train.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
-
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
-
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
-}
 
 void write_file(const std::string& path, const std::string& s) {
     std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -136,9 +115,9 @@ Model* trained_model() {
 }
 
 bool same_buffers(const Model* a, const Model* b) {
-    const size_t bytes = model_param_bytes(a);
-    return std::memcmp(a->params, b->params, bytes) == 0 && std::memcmp(a->m, b->m, bytes) == 0 &&
-           std::memcmp(a->v, b->v, bytes) == 0;
+    const size_t n = a->params_layout.num_params_padded;
+    return test::to_host(a->params, n) == test::to_host(b->params, n) && test::to_host(a->m, n) == test::to_host(b->m, n) &&
+           test::to_host(a->v, n) == test::to_host(b->v, n);
 }
 
 std::string ck_path(const std::string& name) { return tmp_dir() + "/" + name; }
@@ -299,11 +278,12 @@ TEST(other_precision_converts) {
     EXPECT_EQ(r.real_bytes, uint32_t(to_double ? 8 : 4));
     // float -> double -> float is exact; in the double build the values are
     // rounded to float, so compare against that rounding.
-    const real_t* src[3] = {a->params, a->m, a->v};
-    const real_t* dst[3] = {b->params, b->m, b->v};
+    const size_t np = a->params_layout.num_params_padded;
+    const std::vector<real_t> src[3] = {test::to_host(a->params, np), test::to_host(a->m, np), test::to_host(a->v, np)};
+    const std::vector<real_t> dst[3] = {test::to_host(b->params, np), test::to_host(b->m, np), test::to_host(b->v, np)};
     bool all = true;
     for (int k = 0; k < 3; ++k)
-        for (size_t i = 0; i < a->params_layout.num_params_padded; ++i)
+        for (size_t i = 0; i < np; ++i)
             all = all && dst[k][i] == static_cast<real_t>(static_cast<float>(src[k][i]));
     EXPECT_TRUE(all);
     model_free(a);

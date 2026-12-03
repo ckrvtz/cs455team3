@@ -9,6 +9,9 @@
 // with reporting is P3.6.
 //   REAL=double: h = 1e-3, rel err < 1e-6 (floor 1e-8), as §10.
 //   float: smoke check, h = 1e-2, tol 2e-2 (floor 1e-2).
+// Model buffers are read and written with copy_d2h/copy_h2d and token
+// batches live in device buffers (tests/devbuf.h), so this runs in every build.
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/backend.h"
@@ -24,6 +27,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -50,13 +54,25 @@ std::vector<int32_t> tokens(size_t n, int vmax, uint64_t seed) {
 }
 
 void scale_params(Model* m, double s) {
-    for (size_t i = 0; i < m->params_layout.num_params_padded; ++i) m->params[i] *= static_cast<real_t>(s);
+    std::vector<real_t> p = test::to_host(m->params, m->params_layout.num_params_padded);
+    for (real_t& v : p) v *= static_cast<real_t>(s);
+    test::upload(m->params, p);
 }
 
+std::vector<real_t> grads_host(const Model* m) { return test::to_host(m->grads, m->params_layout.num_params_padded); }
+std::vector<real_t> params_host(const Model* m) { return test::to_host(m->params, m->params_layout.num_params_padded); }
+
+// Token batch in device memory. model_backward reads the batch of the last
+// forward, so it must outlive every backward call that uses it.
+struct DevBatch {
+    DevBuf<int32_t> x, y;
+    DevBatch(const std::vector<int32_t>& hx, const std::vector<int32_t>& hy) : x(hx), y(hy) {}
+};
+
 // Forward + backward from zeroed grads; returns the loss.
-double fwd_bwd(Model* m, const std::vector<int32_t>& x, const std::vector<int32_t>& y, int B, int T) {
+double fwd_bwd(Model* m, const DevBatch& b, int B, int T) {
     dev_memset(m->grads, 0, model_param_bytes(m));
-    const double loss = model_forward(m, x.data(), y.data(), B, T);
+    const double loss = model_forward(m, b.x.ptr(), b.y.ptr(), B, T);
     model_backward(m);
     return loss;
 }
@@ -73,13 +89,14 @@ TEST(sampled_finite_differences) {
         model_init_weights(m, 11);
         scale_params(m, cs.scale);
         const auto x = tokens(size_t(B) * T, c.vocab_size, 1), y = tokens(size_t(B) * T, c.vocab_size, 2);
-        fwd_bwd(m, x, y, B, T);
-        const std::vector<real_t> g(m->grads, m->grads + m->params_layout.num_params_padded);
+        const DevBatch b(x, y);
+        fwd_bwd(m, b, B, T);
+        const std::vector<real_t> g = grads_host(m);
         auto loss_at = [&](size_t i, double d) {
-            const real_t orig = m->params[i];
-            m->params[i] = static_cast<real_t>(double(orig) + d);
-            const double l = model_forward(m, x.data(), y.data(), B, T);
-            m->params[i] = orig;
+            const real_t orig = test::read_at(m->params, i);
+            test::write_at(m->params, i, static_cast<real_t>(double(orig) + d));
+            const double l = model_forward(m, b.x.ptr(), b.y.ptr(), B, T);
+            test::write_at(m->params, i, orig);
             return l;
         };
         Rng pick(5, 0);
@@ -132,7 +149,8 @@ TEST(padding_and_unused_entries_are_zero) {
         const ParamLayout& L = m->params_layout;
         ASSERT_TRUE(L.num_params_padded > L.num_params);
         const auto x = tokens(size_t(B) * T, used_vocab, 4), y = tokens(size_t(B) * T, c.vocab_size, 5);
-        fwd_bwd(m, x, y, B, T);
+        fwd_bwd(m, DevBatch(x, y), B, T);
+        const std::vector<real_t> grads = grads_host(m);
         const std::set<int32_t> present(x.begin(), x.end());
 
         // Padding: every element not covered by a tensor is exactly zero.
@@ -143,13 +161,13 @@ TEST(padding_and_unused_entries_are_zero) {
         for (size_t i = 0; i < L.num_params_padded; ++i)
             if (!covered[i]) {
                 ++pad_count;
-                pad_nonzero += m->grads[i] != real_t(0);
+                pad_nonzero += grads[i] != real_t(0);
             }
         EXPECT_TRUE(pad_count > 0);
         EXPECT_EQ(pad_nonzero, 0);
 
         // wpe rows >= T are never used.
-        const real_t* gwpe = m->grad(L.wpe);
+        const real_t* gwpe = grads.data() + L[L.wpe].offset;
         for (int t = T; t < c.max_seq_len; ++t)
             for (int k = 0; k < c.n_embd; ++k) ASSERT_EQ(gwpe[size_t(t) * c.n_embd + k], real_t(0));
         // Used wpe rows do get gradient.
@@ -159,7 +177,7 @@ TEST(padding_and_unused_entries_are_zero) {
 
         // wte rows of tokens absent from the batch: zero when untied (embedding
         // is the only path); nonzero when tied (the head reaches every row).
-        const real_t* gwte = m->grad(L.wte);
+        const real_t* gwte = grads.data() + L[L.wte].offset;
         int absent_zero_rows = 0, absent_rows = 0;
         for (int v = 0; v < c.vocab_size; ++v) {
             if (present.count(v)) continue;
@@ -189,9 +207,10 @@ TEST(structurally_zero_gradients) {
         model_init_weights(m, 13);
         scale_params(m, 3.0);  // non-trivial attention
         const auto x = tokens(size_t(B) * T, 32, 14), y = tokens(size_t(B) * T, 32, 15);
-        fwd_bwd(m, x, y, B, T);
+        fwd_bwd(m, DevBatch(x, y), B, T);
+        const std::vector<real_t> grads = grads_host(m);
         for (const LayerParamIdx& p : m->params_layout.layers) {
-            const real_t* g = m->grad(p.qkv_b);
+            const real_t* g = grads.data() + m->params_layout[p.qkv_b].offset;
             double kmax = 0, qvmax = 0;
             for (int k = 0; k < 3 * c.n_embd; ++k) {
                 const double v = std::fabs(double(g[k]));
@@ -219,16 +238,19 @@ TEST(tied_gradient_sums_both_paths) {
     const ParamLayout& Pu = untied->params_layout;
     // Make the untied model compute exactly the tied function: head_w := wte.
     const size_t wte_n = Pt[Pt.wte].numel;
-    std::memcpy(untied->param(Pu.head_w), untied->param(Pu.wte), wte_n * sizeof(real_t));
+    copy_d2d(untied->param(Pu.head_w), untied->param(Pu.wte), wte_n * sizeof(real_t));
+    const std::vector<real_t> pt = params_host(tied), pu = params_host(untied);
     for (const TensorDesc& t : Pt.tensors)  // other tensors identical by construction
-        ASSERT_TRUE(std::memcmp(tied->param(Pt.find(t.name)), untied->param(Pu.find(t.name)),
+        ASSERT_TRUE(std::memcmp(pt.data() + Pt[Pt.find(t.name)].offset, pu.data() + Pu[Pu.find(t.name)].offset,
                                 t.numel * sizeof(real_t)) == 0);
     const auto x = tokens(size_t(B) * T, 32, 6), y = tokens(size_t(B) * T, 32, 7);
-    const double lt = fwd_bwd(tied, x, y, B, T), lu = fwd_bwd(untied, x, y, B, T);
+    const DevBatch b(x, y);
+    const double lt = fwd_bwd(tied, b, B, T), lu = fwd_bwd(untied, b, B, T);
     EXPECT_EQ(lt, lu);  // identical forward
-    const real_t* gt = tied->grad(Pt.wte);
-    const real_t* ge = untied->grad(Pu.wte);
-    const real_t* gh = untied->grad(Pu.head_w);
+    const std::vector<real_t> gtied = grads_host(tied), guntied = grads_host(untied);
+    const real_t* gt = gtied.data() + Pt[Pt.wte].offset;
+    const real_t* ge = guntied.data() + Pu[Pu.wte].offset;
+    const real_t* gh = guntied.data() + Pu[Pu.head_w].offset;
     double worst = 0;
     for (size_t i = 0; i < wte_n; ++i) {
         const double want = double(ge[i]) + double(gh[i]);
@@ -240,8 +262,8 @@ TEST(tied_gradient_sums_both_paths) {
     // Every other tensor's gradient is bit-identical between the two models.
     for (const TensorDesc& t : Pt.tensors) {
         if (t.name == "wte") continue;
-        ASSERT_TRUE(std::memcmp(tied->grad(Pt.find(t.name)), untied->grad(Pu.find(t.name)), t.numel * sizeof(real_t)) ==
-                    0);
+        ASSERT_TRUE(std::memcmp(gtied.data() + Pt[Pt.find(t.name)].offset, guntied.data() + Pu[Pu.find(t.name)].offset,
+                                t.numel * sizeof(real_t)) == 0);
     }
     model_free(tied);
     model_free(untied);
@@ -253,13 +275,15 @@ TEST(accumulates_and_leaves_params_unchanged) {
     model_init_weights(m, 8);
     const auto x = tokens(size_t(B) * T, 32, 8), y = tokens(size_t(B) * T, 32, 9);
     const size_t n = m->params_layout.num_params_padded;
-    const std::vector<real_t> p0(m->params, m->params + n);
-    fwd_bwd(m, x, y, B, T);
-    const std::vector<real_t> once(m->grads, m->grads + n);
+    const std::vector<real_t> p0 = params_host(m);
+    const DevBatch b(x, y);
+    fwd_bwd(m, b, B, T);
+    const std::vector<real_t> once = grads_host(m);
     model_backward(m);  // no zeroing in between: gradients add up
+    const std::vector<real_t> twice = grads_host(m);
     for (size_t i = 0; i < n; ++i)
-        ASSERT_NEAR(double(m->grads[i]), 2.0 * double(once[i]), 1e-5 * std::fmax(1e-3, std::fabs(2.0 * double(once[i]))));
-    EXPECT_TRUE(std::memcmp(p0.data(), m->params, n * sizeof(real_t)) == 0);
+        ASSERT_NEAR(double(twice[i]), 2.0 * double(once[i]), 1e-5 * std::fmax(1e-3, std::fabs(2.0 * double(once[i]))));
+    EXPECT_TRUE(p0 == params_host(m));
     model_free(m);
 }
 
@@ -271,9 +295,10 @@ TEST(runtime_shape_below_capacity) {
     model_init_weights(big, 4);
     model_init_weights(exact, 4);
     const auto x = tokens(10, 32, 10), y = tokens(10, 32, 11);
-    fwd_bwd(big, x, y, 2, 5);
-    fwd_bwd(exact, x, y, 2, 5);
-    EXPECT_TRUE(std::memcmp(big->grads, exact->grads, model_param_bytes(big)) == 0);
+    const DevBatch b(x, y);
+    fwd_bwd(big, b, 2, 5);
+    fwd_bwd(exact, b, 2, 5);
+    EXPECT_TRUE(grads_host(big) == grads_host(exact));
     model_free(big);
     model_free(exact);
 }
@@ -292,7 +317,8 @@ TEST(misuse_aborts) {
         [] {
             Model* m = model_create(cfg(32, 8, 1, 16, 2, 1), 1, 4);
             const int32_t x[4] = {1, 2, 3, 4};
-            model_forward(m, x, nullptr, 1, 4);
+            const DevBuf<int32_t> d_x(x, 4);
+            model_forward(m, d_x.ptr(), nullptr, 1, 4);
             model_backward(m);
         },
         &out));

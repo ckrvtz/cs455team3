@@ -10,7 +10,10 @@
 //   float build (smoke check only; float central differences cannot reach
 //     1e-6): eps = 1e-2, tolerance 2e-2, FLOOR = 1e-2.
 // Also checks accumulate (+=) semantics: a second call on the same buffers
-// doubles the gradient.
+// doubles the gradient. The FD loops keep the perturbed inputs on the host
+// and upload them for each forward; ops only ever see device buffers
+// (tests/devbuf.h), so this runs in every build.
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -24,6 +27,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -95,21 +99,22 @@ TEST(embedding_backward_fd) {
     std::vector<real_t> wte = randn(size_t(V) * C, rng), wpe = randn(size_t(T) * C, rng);
     const int32_t tok[B * T] = {1, 3, 1,  4, 1, 0};  // token 1 repeats; token 2 unused
     const std::vector<real_t> w = randn(size_t(B) * T * C, rng);
-    std::vector<real_t> out(w.size());
+    DevBuf<real_t> d_out(w.size()), d_w(w);
+    DevBuf<int32_t> d_tok(tok, B * T);
     auto loss = [&](size_t) {
-        ops::embedding_forward(out.data(), tok, wte.data(), wpe.data(), B, T, C);
-        return dot(w, out);
+        ops::embedding_forward(d_out.ptr(), d_tok.ptr(), DevBuf<real_t>(wte).ptr(), DevBuf<real_t>(wpe).ptr(), B, T, C);
+        return dot(w, d_out.to_host());
     };
-    std::vector<real_t> dwte(wte.size(), 0), dwpe(wpe.size(), 0);
-    ops::embedding_backward(dwte.data(), dwpe.data(), w.data(), tok, B, T, C);
+    DevBuf<real_t> d_dwte(std::vector<real_t>(wte.size(), 0)), d_dwpe(std::vector<real_t>(wpe.size(), 0));
+    ops::embedding_backward(d_dwte.ptr(), d_dwpe.ptr(), d_w.ptr(), d_tok.ptr(), B, T, C);
+    const std::vector<real_t> dwte = d_dwte.to_host(), dwpe = d_dwpe.to_host();
     fd_check("emb dwte", wte, dwte, loss);
     fd_check("emb dwpe", wpe, dwpe, loss);
     for (int c = 0; c < C; ++c) EXPECT_EQ(dwte[size_t(2) * C + c], real_t(0));  // unused token: no gradient
 
-    std::vector<real_t> dwte2 = dwte, dwpe2 = dwpe;
-    ops::embedding_backward(dwte2.data(), dwpe2.data(), w.data(), tok, B, T, C);
-    expect_doubled("emb dwte", dwte, dwte2);
-    expect_doubled("emb dwpe", dwpe, dwpe2);
+    ops::embedding_backward(d_dwte.ptr(), d_dwpe.ptr(), d_w.ptr(), d_tok.ptr(), B, T, C);  // second call: +=
+    expect_doubled("emb dwte", dwte, d_dwte.to_host());
+    expect_doubled("emb dwpe", dwpe, d_dwpe.to_host());
 }
 
 TEST(layernorm_backward_fd) {
@@ -118,26 +123,29 @@ TEST(layernorm_backward_fd) {
     std::vector<real_t> x = randn(size_t(N) * C, rng, 2.0), gamma = randn(C, rng), beta = randn(C, rng);
     for (int c = 0; c < C; ++c) x[size_t(3) * C + c] = static_cast<real_t>(5.0 + 0.1 * c);  // offset, small spread
     const std::vector<real_t> w = randn(size_t(N) * C, rng);
-    std::vector<real_t> out(w.size()), mean(N), rstd(N);
+    DevBuf<real_t> d_out(w.size()), d_mean(N), d_rstd(N), d_w(w);
     auto loss = [&](size_t) {
-        ops::layernorm_forward(out.data(), mean.data(), rstd.data(), x.data(), gamma.data(), beta.data(), N, C);
-        return dot(w, out);
+        ops::layernorm_forward(d_out.ptr(), d_mean.ptr(), d_rstd.ptr(), DevBuf<real_t>(x).ptr(),
+                               DevBuf<real_t>(gamma).ptr(), DevBuf<real_t>(beta).ptr(), N, C);
+        return dot(w, d_out.to_host());
     };
     loss(0);  // saved mean/rstd at the base point
-    std::vector<real_t> dx(x.size(), 0), dg(C, 0), db(C, 0);
-    ops::layernorm_backward(dx.data(), dg.data(), db.data(), w.data(), x.data(), gamma.data(), mean.data(),
-                            rstd.data(), N, C);
-    const std::vector<real_t> m0 = mean, r0 = rstd;
+    // The FD loop below overwrites d_mean/d_rstd, so keep the base-point copies.
+    const DevBuf<real_t> d_m0(d_mean.to_host()), d_r0(d_rstd.to_host()), d_x0(x), d_g0(gamma);
+    DevBuf<real_t> d_dx(std::vector<real_t>(x.size(), 0)), d_dg(std::vector<real_t>(C, 0)),
+        d_db(std::vector<real_t>(C, 0));
+    ops::layernorm_backward(d_dx.ptr(), d_dg.ptr(), d_db.ptr(), d_w.ptr(), d_x0.ptr(), d_g0.ptr(), d_m0.ptr(),
+                            d_r0.ptr(), N, C);
+    const std::vector<real_t> dx = d_dx.to_host(), dg = d_dg.to_host(), db = d_db.to_host();
     fd_check("ln dinp", x, dx, loss);
     fd_check("ln dgamma", gamma, dg, loss);
     fd_check("ln dbeta", beta, db, loss);
 
-    std::vector<real_t> dx2 = dx, dg2 = dg, db2 = db;
-    ops::layernorm_backward(dx2.data(), dg2.data(), db2.data(), w.data(), x.data(), gamma.data(), m0.data(),
-                            r0.data(), N, C);
-    expect_doubled("ln dinp", dx, dx2);
-    expect_doubled("ln dgamma", dg, dg2);
-    expect_doubled("ln dbeta", db, db2);
+    ops::layernorm_backward(d_dx.ptr(), d_dg.ptr(), d_db.ptr(), d_w.ptr(), d_x0.ptr(), d_g0.ptr(), d_m0.ptr(),
+                            d_r0.ptr(), N, C);  // second call: +=
+    expect_doubled("ln dinp", dx, d_dx.to_host());
+    expect_doubled("ln dgamma", dg, d_dg.to_host());
+    expect_doubled("ln dbeta", db, d_db.to_host());
 }
 
 TEST(gelu_backward_fd) {
@@ -146,31 +154,33 @@ TEST(gelu_backward_fd) {
     for (size_t i = 0; i < n; ++i) x[i] = static_cast<real_t>(-6.0 + 0.2 * double(i) + 0.013);  // avoid exact 0
     Rng rng(3, 0);
     const std::vector<real_t> w = randn(n, rng);
-    std::vector<real_t> out(n);
+    DevBuf<real_t> d_out(n), d_w(w);
     // Elementwise op: perturbing x[i] changes only out[i], so L's dependence
     // on x[i] is exactly w[i]*out[i]. Evaluating only that term keeps the
     // other 60 terms' rounding noise (~1e-10 after dividing by 2 eps) out
     // of the tail entries, where gelu' is ~1e-9.
     auto loss = [&](size_t i) {
-        ops::gelu_forward(out.data(), x.data(), n);
-        return double(w[i]) * double(out[i]);
+        ops::gelu_forward(d_out.ptr(), DevBuf<real_t>(x).ptr(), n);
+        return double(w[i]) * double(test::read_at(d_out.ptr(), i));
     };
-    std::vector<real_t> dx(n, 0);
-    ops::gelu_backward(dx.data(), x.data(), w.data(), n);
+    const DevBuf<real_t> d_x0(x);
+    DevBuf<real_t> d_dx(std::vector<real_t>(n, 0));
+    ops::gelu_backward(d_dx.ptr(), d_x0.ptr(), d_w.ptr(), n);
+    const std::vector<real_t> dx = d_dx.to_host();
     fd_check("gelu dinp", x, dx, loss);
 
     // Hand values: gelu'(0) = 0.5; gelu'(x) -> 1 for large x, -> 0 for very negative x.
     const real_t pts[3] = {0, 20, -20};
     const real_t ones[3] = {1, 1, 1};
-    real_t d[3] = {0, 0, 0};
-    ops::gelu_backward(d, pts, ones, 3);
+    DevBuf<real_t> d_d(std::vector<real_t>(3, 0));
+    ops::gelu_backward(d_d.ptr(), DevBuf<real_t>(pts, 3).ptr(), DevBuf<real_t>(ones, 3).ptr(), 3);
+    const std::vector<real_t> d = d_d.to_host();
     EXPECT_NEAR(d[0], 0.5, 1e-7);
     EXPECT_NEAR(d[1], 1.0, 1e-7);
     EXPECT_NEAR(d[2], 0.0, 1e-7);
 
-    std::vector<real_t> dx2 = dx;
-    ops::gelu_backward(dx2.data(), x.data(), w.data(), n);
-    expect_doubled("gelu dinp", dx, dx2);
+    ops::gelu_backward(d_dx.ptr(), d_x0.ptr(), d_w.ptr(), n);  // second call: +=
+    expect_doubled("gelu dinp", dx, d_dx.to_host());
 }
 
 TEST(residual_backward_fd) {
@@ -178,18 +188,19 @@ TEST(residual_backward_fd) {
     Rng rng(4, 0);
     std::vector<real_t> a = randn(n, rng), b = randn(n, rng);
     const std::vector<real_t> w = randn(n, rng);
-    std::vector<real_t> out(n);
+    DevBuf<real_t> d_out(n), d_w(w);
     auto loss = [&](size_t) {
-        ops::residual_forward(out.data(), a.data(), b.data(), n);
-        return dot(w, out);
+        ops::residual_forward(d_out.ptr(), DevBuf<real_t>(a).ptr(), DevBuf<real_t>(b).ptr(), n);
+        return dot(w, d_out.to_host());
     };
-    std::vector<real_t> da(n, 0), db(n, 0);
-    ops::residual_backward(da.data(), db.data(), w.data(), n);
+    DevBuf<real_t> d_da(std::vector<real_t>(n, 0)), d_db(std::vector<real_t>(n, 0));
+    ops::residual_backward(d_da.ptr(), d_db.ptr(), d_w.ptr(), n);
+    const std::vector<real_t> da = d_da.to_host(), db = d_db.to_host();
     for (size_t i = 0; i < n; ++i) EXPECT_EQ(da[i], w[i]);  // exactly dout
     fd_check("res da", a, da, loss);
     fd_check("res db", b, db, loss);
-    std::vector<real_t> da2 = da, db2 = db;
-    ops::residual_backward(da2.data(), db2.data(), w.data(), n);
+    ops::residual_backward(d_da.ptr(), d_db.ptr(), d_w.ptr(), n);  // second call: +=
+    const std::vector<real_t> da2 = d_da.to_host();
     for (size_t i = 0; i < n; ++i) EXPECT_EQ(da2[i], real_t(2) * w[i]);
 }
 

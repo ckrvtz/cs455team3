@@ -8,6 +8,9 @@
 // differencing L, and keeps the other rows' rounding noise out.
 //   REAL=double build: §10 criterion (eps 1e-5, rel err < 1e-6, floor 1e-8).
 //   float build: smoke check (eps 1e-2, tol 2e-2, floor 1e-2).
+// Ops run on device copies of the host arrays (tests/host_ops.h), so this
+// runs in every build with bit-identical CPU results.
+#include "host_ops.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -42,8 +45,8 @@ Case make(int N, int V, uint64_t seed, double sd) {
 
 std::vector<real_t> grad(const Case& c, std::vector<real_t>* probs_out = nullptr) {
     std::vector<real_t> probs(c.logits.size()), losses(size_t(c.N)), d(c.logits.size(), 0);
-    ops::softmax_xent_forward(probs.data(), losses.data(), c.logits.data(), c.targets.data(), c.N, c.V);
-    ops::softmax_xent_backward(d.data(), probs.data(), c.targets.data(), c.N, c.V);
+    test::host::softmax_xent_forward(probs.data(), losses.data(), c.logits.data(), c.targets.data(), c.N, c.V);
+    test::host::softmax_xent_backward(d.data(), probs.data(), c.targets.data(), c.N, c.V);
     if (probs_out) *probs_out = probs;
     return d;
 }
@@ -67,7 +70,7 @@ TEST(finite_differences) {
         for (int n = 0; n < s.N; ++n) {
             real_t* row = &c.logits[size_t(n) * s.V];
             auto row_loss = [&] {  // losses[n] / N
-                ops::softmax_xent_forward(probs.data(), loss1.data(), row, &c.targets[size_t(n)], 1, s.V);
+                test::host::softmax_xent_forward(probs.data(), loss1.data(), row, &c.targets[size_t(n)], 1, s.V);
                 return double(loss1[0]) / s.N;
             };
             for (int v = 0; v < s.V; ++v) {
@@ -135,8 +138,8 @@ TEST(hand_case) {
     const real_t logits[2 * 3] = {1, 2, 3,   1, 2, 3};
     const int32_t targets[2] = {2, 0};
     real_t probs[6], losses[2], d[6] = {0, 0, 0, 0, 0, 0};
-    ops::softmax_xent_forward(probs, losses, logits, targets, 2, 3);
-    ops::softmax_xent_backward(d, probs, targets, 2, 3);
+    test::host::softmax_xent_forward(probs, losses, logits, targets, 2, 3);
+    test::host::softmax_xent_backward(d, probs, targets, 2, 3);
     const double p0 = 0.09003057317038046, p1 = 0.24472847105479764, p2 = 0.6652409557748218;
     const double want[6] = {p0 / 2, p1 / 2, (p2 - 1) / 2,   (p0 - 1) / 2, p1 / 2, p2 / 2};  // N = 2
     for (int i = 0; i < 6; ++i) EXPECT_NEAR(d[i], want[i], 1e-7);
@@ -175,8 +178,8 @@ TEST(confident_target_accuracy) {
     const real_t logits[3] = {0, -12, -12};  // p_target ~ 1 - 1.2e-5
     const int32_t target = 0;
     real_t probs[3], loss, d[3] = {0, 0, 0};
-    ops::softmax_xent_forward(probs, &loss, logits, &target, 1, 3);
-    ops::softmax_xent_backward(d, probs, &target, 1, 3);
+    test::host::softmax_xent_forward(probs, &loss, logits, &target, 1, 3);
+    test::host::softmax_xent_backward(d, probs, &target, 1, 3);
     const double e = std::exp(-12.0), want = -2 * e / (1 + 2 * e);  // p_t - 1, exact
     // Relative accuracy of the small gradient is limited only by how
     // accurately p_t itself is stored (rounding of real_t near 1).
@@ -190,7 +193,7 @@ TEST(accumulates_exactly) {
     std::vector<real_t> probs;
     const std::vector<real_t> once = grad(c, &probs);
     std::vector<real_t> twice = once;
-    ops::softmax_xent_backward(twice.data(), probs.data(), c.targets.data(), c.N, c.V);
+    test::host::softmax_xent_backward(twice.data(), probs.data(), c.targets.data(), c.N, c.V);
     // Each element is a single += per call, so x + x == 2x exactly.
     for (size_t i = 0; i < once.size(); ++i) ASSERT_EQ(twice[i], real_t(2) * once[i]);
 }

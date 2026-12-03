@@ -9,6 +9,7 @@
 //     phases sum to at most the mean step, tok_per_s = tokens / median,
 //     prewarm reads exactly the file size; too few steps abort
 #include "test.h"
+#include "test_util.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -20,22 +21,11 @@
 #include "tslm/token_file.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
-}
 BenchRow sample_row() {
     BenchRow r;
     r.version = "serial";
