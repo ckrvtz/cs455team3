@@ -2559,3 +2559,73 @@ cover the op. The latter includes finite differences, the naive reference,
 accumulation, NaN-filled scratch, and a zero query gradient at position 0.
 That last check holds exactly here: `att[0,0] = 1`, so `ds = datt` and
 `dpre = 0`.
+
+## 2026-12-03: B2.1–B2.2 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`, cuBLAS 12.9.2.10,
+  compute-sanitizer 2025.2.1.0. CUDA commands use
+  `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`. Commit measured: `8697242` (B2.1,
+  B2.2 and the B1 GPU verification). No code change was needed.
+- **B2.1 DoD (`test_blas_cuda` on the GPU): passes**, 5/5 in release,
+  `REAL=double`, `MODE=debug` and under memcheck.
+  - Worst rel-L2: `gemm_rm` 7.55e-8 and the strided batch 1.23e-7 (tol
+    1e-6); double 2.7e-16 / 2.9e-16 (tol 1e-13).
+  - The three §5.4 matmul products: 6.3e-8, 6.6e-8, 4.2e-8.
+  - The bit-identical repeat and the bad-`lda` abort pass.
+- **B2.2 DoD:**
+  - **Equivalence over the full sweep** (58 cases, with N = 1 and
+    OC = 10,000), every repeat bit-identical:
+
+    | output | release float | double | debug float (47 cases) | tol |
+    |---|---|---|---|---|
+    | out | 5.86e-07 | 1.11e-15 | 3.10e-07 | 1e-5 |
+    | dinp | 2.29e-06 (N=1, C=32, OC=10000) | 3.44e-15 | 2.08e-06 | 1e-5 |
+    | dW | 1.72e-06 | 3.14e-15 | 1.75e-06 | 1e-5 |
+    | dbias | 1.82e-06 | 3.78e-15 | 1.68e-06 | 1e-5 |
+
+    HANDOFF's 1e-5 for matmul is confirmed. `dbias` measured 1.82e-6. The
+    B2.2 entry's host emulation predicted "at most 1.7e-6", on N(0,1)
+    inputs rather than the test's; the bound still has a 5× margin.
+  - **`test_matmul*` in the CUDA build:** `test_matmul` 5/5 (125-shape grid:
+    0 bad elements), `test_matmul_backward` 4/4 (FD worst 5.8e-4 float,
+    6.2e-9 double), `test_matmul_bench` 2/2. Same in all four
+    configurations.
+  - **cuBLAS GFLOP/s at the W-A head shape:** in `docs/PROFILE_CUDA.md`,
+    from `bench/matmul_cuda.csv` (three runs after `make clean`, committed).
+    Forward 19.071 ms = 1,099.6 GFLOP/s (75.6% of the derived 1,455 GFLOP/s
+    peak); backward 47.213 ms = 888.4 GFLOP/s (61.1%). The three runs agree
+    within 0.4%.
+- **Bit-identical across processes (D-B3):** a scratch program (not
+  committed) ran forward and backward with seeded `+=` outputs and hashed
+  every output. Shapes:
+  - both heads (C = 128 and 256, OC = 10,000);
+  - base fc and fcproj with bias;
+  - OC = 10,000 with bias, which takes `dbias` through three 4096-column
+    slabs;
+  - N = 1, and N = 7 × C = 300 × OC = 33.
+
+  Three separate processes gave identical hashes, float and double (28 each).
+- **Sanitizers:**
+  - memcheck (`make BACKEND=cuda sanitize`): failing set equal to `make
+    test`'s, 0 errors in all 25 programs that reached CUDA (213 s).
+  - synccheck and initcheck on the scratch program: 0 errors; the hashes
+    under each tool equal the plain runs'.
+  - **racecheck:** at full size it did not finish in 25 minutes. cuBLAS's
+    GEMMs are shared-memory-heavy, so this is a tool limit, not a hang in
+    the code. On small shapes covering the same paths, it reports
+    1 error + 3 warnings, **all inside cuBLAS's `sgemm_128x128x8_NT_vec`**.
+    This project cannot change cuBLAS code; the outputs under racecheck
+    still match the plain runs bit for bit. With `--kernel-name-exclude
+    kns=sgemm`, our kernels (`bias_add_kernel`, `column_partials_kernel`,
+    `column_final_kernel`) have 0 hazards. When B5.3 runs racecheck on
+    `test_equiv_ops`, it will need the same exclusion, or it will flag
+    cuBLAS.
+- **Suites:** `make BACKEND=cuda test`: `15 passed, 19 failed` in release,
+  double and debug, the same set each time. Every failure stops at
+  layernorm (B3.1), softmax_xent (B3.2) or attention (B4.1), with no other
+  `FAIL`. CPU `make clean && make test`: `33 passed, 0 failed`, 0 warnings,
+  smoke val 5.7445, FNV `0d80323551e3bb51`.
+- **README:** B2 kernels verified on the GPU (status lines); the matmul
+  benchmark section gains the CUDA command (measured: about 4 s) and the
+  result.

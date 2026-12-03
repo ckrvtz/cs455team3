@@ -23,8 +23,8 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the Serial Complete review (P5.3).
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
   place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
-  pass on it. The matmul (B2.1–B2.2) awaits its GPU run; the rest are not
-  written yet.
+  and the matmul (B2.1–B2.2) pass on it. LayerNorm, softmax + cross-entropy
+  and attention (B3.1–B4.2) are written and await their GPU run.
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -200,9 +200,9 @@ make clean               # remove build/, bin/, dist/
     `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
   - **Kernels in progress:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
-    B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
-    verified on the M2000M. The matmul (cuBLAS wrappers and matmul ops,
-    B2.1-B2.2), LayerNorm (B3.1), softmax + cross-entropy (B3.2) and
+    B1.2), the embedding (B1.3), `adamw_step` (B1.4) and the matmul (cuBLAS
+    wrappers and matmul ops, B2.1-B2.2) have CUDA kernels, verified on the
+    M2000M. LayerNorm (B3.1), softmax + cross-entropy (B3.2) and
     attention (B4.1-B4.2, full-tile cuBLAS) are compile-checked and
     awaiting the GPU run. Every op now has a CUDA kernel, but CUDA training
     has not been run yet (B5).
@@ -400,13 +400,15 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
 
 ```bash
 bin/bench_matmul --out runs/matmul_bench.csv   # matmul forward + backward at the W-A head shape (~30 s serial)
+bin/cuda-float/bench_matmul --out bench/matmul_cuda.csv   # the same on the GPU (cuBLAS; about 4 s on the M2000M)
 ```
 
 - Times `matmul_forward` and `matmul_backward` alone at one shape (default
   N=8192, C=128, OC=10,000, no bias; `--N --C --OC --bias --warmup --reps`)
   and appends one row: median ms and GFLOP/s for each, device, machine and
   git hash. The CUDA build's copy is `bin/cuda-float/bench_matmul`; the
-  cuBLAS result goes in [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md).
+  cuBLAS result (M2000M: forward 1,100 GFLOP/s, backward 888 GFLOP/s) is in
+  [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md) and `bench/matmul_cuda.csv`.
 
 ### Profiling (developers)
 
