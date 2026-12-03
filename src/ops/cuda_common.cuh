@@ -53,6 +53,13 @@ __device__ inline float real_exp(float x) { return expf(x); }
 __device__ inline double real_exp(double x) { return exp(x); }
 __device__ inline float real_sqrt(float x) { return sqrtf(x); }  // IEEE correctly rounded (-prec-sqrt=true)
 __device__ inline double real_sqrt(double x) { return sqrt(x); }
+// IEEE round-to-nearest multiply that nvcc never contracts into an FMA with a
+// following add (CUDA Math API: __fmul_rn / __dmul_rn). Not an approximate
+// fast-math intrinsic: the product is correctly rounded, exactly as serial
+// (g++ -std=c++17 does not contract). Used where a test or serial match needs
+// the product rounded on its own (softmax_xent_backward, B3.2).
+__device__ inline float real_mul_rn(float a, float b) { return __fmul_rn(a, b); }
+__device__ inline double real_mul_rn(double a, double b) { return __dmul_rn(a, b); }
 
 // Abort for an ops:: entry point whose CUDA kernel is not written yet. Every
 // stub calls it, so a CUDA binary stops loudly at the first unimplemented op

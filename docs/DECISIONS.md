@@ -2462,3 +2462,33 @@ C = 300 and the two-slab C = 3000):
 
 On the GPU, nvcc's default FMA contraction (B1 verification entry) will
 add last-bit differences to out and dinp.
+
+## 2026-12-03: B3.2 softmax + cross-entropy on CUDA; no FMA in its backward
+
+**Change.** `src/ops/softmax_xent_cuda.cu` (ROADMAP_CUDA §5.5):
+- **Forward:** one 256-thread block per row.
+  - Pass 1: the row max, a block max-reduce (exact).
+  - Pass 2: `e = expf(l − m)`, stored in `probs` and summed per thread in
+    double, then reduced by the fixed `block_reduce_sum` tree.
+  - Pass 3: `p = real_t(e / S)`, and the log-sum-exp loss in double.
+  - Only the order of S differs from serial.
+- **Backward:** one thread per element, as serial: `q = p` (or `p − 1` at
+  the target), then `dlogits += q·(1/N)`.
+
+**Decision: the backward product uses `__fmul_rn` / `__dmul_rn`**
+(`cuda::real_mul_rn`, `cuda_common.cuh`).
+- **Why:** nvcc contracts `d += q*invN` into `fma(q, invN, d)` by default
+  (B1 verification entry). `test_softmax_xent_backward`'s
+  `accumulates_exactly` asserts that two calls from zero give exactly twice
+  one call. With an FMA the second call adds the unrounded product to the
+  rounded one, which can differ from `2·once` in the last bit.
+- **Why it is allowed:** `__fmul_rn` is the IEEE correctly-rounded multiply
+  that CUDA documents as never merged into an FMA. It is not an approximate
+  fast-math intrinsic like `__expf`/`__fdividef` (D-B4), and the build
+  still has no `--use_fast_math`.
+- **Effect:** with it, every backward update is serial's one rounded
+  multiply and one rounded add, so backward is bit-exact against serial.
+  The release SASS of the backward kernel is `FADD` (p − 1), `FMUL`,
+  `FADD`, with no `FFMA`.
+- **Scope:** used only here. Other kernels keep nvcc's default contraction
+  within their tolerances.
