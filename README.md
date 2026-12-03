@@ -23,8 +23,10 @@ are in [`CLAUDE.md`](CLAUDE.md).
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
   place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
   and the matmul (B2.1–B2.2) pass on it, as do LayerNorm, softmax +
-  cross-entropy and attention (B3.1–B4.2): the whole CUDA test suite passes on
-  the M2000M. CUDA training runs and the serial-vs-CUDA protocol are B5.
+  cross-entropy and attention (B3.1–B4.2). B5 passes on the M2000M: the whole
+  CUDA suite, sanitizers, the serial-vs-CUDA protocol (`make equiv`, with
+  cross-build resume) and the CUDA apps. B5.4's sign-off still waits on P5.3
+  (D-B9). Next are the CUDA benchmarks and profile (B6).
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -192,11 +194,25 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
-  make BACKEND=cuda test            # all 35 test programs on the GPU (34 run on the M2000M, about 4 min; B2.3 added one)
+  make BACKEND=cuda test            # all 35 test programs on the GPU (about 4 min on the M2000M)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
-  make BACKEND=cuda sanitize        # memcheck over every test (about 5.5 min), then synccheck and
-                                    # racecheck on test_equiv_ops (B5.3; not yet run on the GPU)
+  make BACKEND=cuda sanitize        # memcheck over every test, then synccheck and racecheck
+                                    # on test_equiv_ops (about 7.5 min)
   ```
+
+  The CUDA apps take the same options as the serial ones (run on the
+  M2000M in B5.5):
+
+  ```bash
+  bin/cuda-float/train_cuda --config configs/smoke.cfg     # 200 smoke steps in about 1.5 s
+  bin/cuda-float/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --greedy 1 --max_new 40
+  bin/cuda-float/eval --ckpt runs/smoke/ckpt_latest.bin
+  bin/cuda-float/bench --config configs/small.cfg --max_steps 13 --out runs/bench_cuda_small.csv
+  bin/cuda-double/gradcheck                                # needs make BACKEND=cuda REAL=double
+  ```
+
+  A checkpoint written by one build resumes in the other (`--resume`).
+  CUDA timings use full-tile attention (cuBLAS; B4.1).
 
   - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`),
     `NVCC_CCBIN=` (nvcc's host compiler; needed when the system g++ is
@@ -210,13 +226,12 @@ make clean               # remove build/, bin/, dist/
     have CUDA kernels, verified on the M2000M.
   - The whole CUDA test suite passes on the M2000M (release, `REAL=double`,
     `MODE=debug` and memcheck), including the golden files, the gradient
-    check and the overfit, smoke, determinism and resume tests. Full CUDA
-    training runs and the serial-vs-CUDA protocol (`make equiv`) are B5.
+    check and the overfit, smoke, determinism and resume tests, and so does
+    the serial-vs-CUDA protocol (`make equiv`, B5.4).
     `test_equiv_ops` prints the worst error of each op against the serial
-    kernels. CUDA builds add one program,
+    kernels. CUDA builds add two programs,
     `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1) and
-    `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3; not yet run on
-    the GPU), for 35 in all.
+    `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3), for 35 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
@@ -263,11 +278,13 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
   measured while other builds ran in parallel.
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
-  It has not been run on the GPU yet.
+  On the M2000M machine it passes in about 10 minutes, mostly the serial
+  `small` runs. The table is in `docs/DECISIONS.md`.
 
 ### Phase B sign-off runner (B5)
 
 ```bash
+NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/b5_check.sh   # on the M2000M machine: all of B5 (about 26 min)
 B5_BACKEND=cpu EQUIV_PRESETS=smoke scripts/b5_check.sh   # tooling check without a GPU (3.5 min, cloud Xeon)
 ```
 
@@ -285,9 +302,8 @@ status is 0 only if all pass. Variables: `B5_BACKEND` (`cuda`, the
 default, or `cpu`: the serial builds, B5.3 skipped, `EQUIV_B=cpu`),
 `B5_STAGES` (default `1 2 3 4 5`), and `NVCC`, `NVCC_CCBIN`, `CUDA_ARCH`,
 `COMPUTE_SANITIZER`, which are passed to make. In a CUDA build, `bench`'s
-default `machine_id` also names the GPU and driver (`dev_name()`). The GPU
-run (`NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/b5_check.sh` on the
-M2000M) has not been made yet.
+default `machine_id` also names the GPU and driver (`dev_name()`). On the
+M2000M every stage passes (`docs/DECISIONS.md`).
 
 ## Data
 

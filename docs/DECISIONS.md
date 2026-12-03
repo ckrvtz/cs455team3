@@ -3001,3 +3001,100 @@ the lr may need retuning with it.
   Initial loss is above ln V = 9.2103 by a margin that grows with width;
   the likely cause is wider initial logits under N(0, 0.02) init with a
   tied head (not investigated). No GPU run yet.
+
+## 2026-12-03: B5.1–B5.5 run on the M2000M machine: "CUDA matches serial"
+
+**Machine:**
+- GPU: Quadro M2000M (sm_50, 4096 MiB), driver 580.178.04 (CUDA 13.0);
+- toolkit: nvcc 12.9 (V12.9.86) with `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`;
+- compute-sanitizer 2025.2.1.0;
+- host: Intel Core i7-6820HQ @ 2.70GHz.
+
+**Run:** code commit `2d9f89b`, after `make clean`, with
+`NVCC_CCBIN=/opt/gcc-14/bin/g++-14 JOBS=8 scripts/b5_check.sh`.
+- Every stage passed, `RESULT: PASS`, in 1,549 s in all.
+- The report is in `runs/b5/report.txt` and the protocol report in
+  `runs/equiv/report.txt` (gitignored).
+- CPU suite first, same commit: `make test` 33/33, smoke val 5.7445, final
+  params FNV-1a `0d80323551e3bb51` (unchanged).
+
+| Stage | Command | Result | Wall time |
+|---|---|---|---|
+| B5.1 | `make BACKEND=cuda test` | 35 passed, 0 failed | 225 s |
+| B5.2 | `make BACKEND=cuda REAL=double test` | 35 passed, 0 failed (gradcheck PASS) | 271 s |
+| B5.3 | `make BACKEND=cuda sanitize` | memcheck 35/35; synccheck and racecheck on `test_equiv_ops` 0 errors, 0 hazards | 446 s |
+| B5.4 | `make equiv` (serial vs CUDA) | PASS (table below) | 597 s |
+| B5.5 | the CUDA apps | all ran, exit 0 | 10 s |
+
+**B5.1–B5.2 notes:**
+- `test_matmul_tiled_cuda` (B2.3) now runs on the GPU and passes.
+  - Float: 216 cases, worst rel-L2 3.50e-7 (tolerance 1e-5); repeat
+    bit-identical.
+  - `test_equiv_ops` tiled rows, float: fwd out 6.39e-7, bwd dinp 5.17e-7,
+    dW 3.75e-7, dbias 1.82e-6 (tolerance 1e-5). Double: ≤ 3.78e-15.
+  - Its GFLOP/s table (B2.3, `docs/PROFILE_CUDA.md`) is still not measured.
+- The other worst errors are unchanged from the B3.1–B4.2 entry. The
+  tightest margin is still golden `tiny_untied_x10`: gradient rel-L2
+  4.00e-5 against a tolerance of 1e-4.
+- CUDA smoke test: val 5.7430 (release float) and 5.7434 (double). Both
+  determinism runs are bit-identical (FNV-1a `ad04449c45aa4963` float,
+  `378c7e5114568668` double).
+
+**B5.3:** the first GPU run of the B5.3 target. Every run printed a `SUMMARY:
+0` line. racecheck ran the capped sweep (`TSLM_EQUIV_WORK_CAP=33554432`) with
+cuBLAS's GEMM kernels excluded (`kns=gemm`), as decided in the B5.3 entry.
+
+**B5.4: the ROADMAP §10 protocol, serial (a) vs CUDA (b).** The table as
+`scripts/equiv.sh` printed it:
+
+| Preset | Check | Result | Bound |
+|---|---|---|---|
+| smoke | step-0 loss rel | 8.08e-10 | < 1e-4 |
+| smoke | step-0 worst grad rel-L2 | 2.43e-6 (`h0.ln2_g`) | < 1e-3 |
+| smoke | 100-step val: a 6.02402437, b 5.99991223 | rel 4.00e-3 | < 0.01 |
+| smoke | resume a→b at step 90 (10/10 finite) | val 6.02402437; rel 0 vs a, 4.02e-3 vs b | < 0.01 |
+| smoke | resume b→a at step 90 (10/10 finite) | val 5.99991222; rel 4.00e-3 vs a, 1.7e-9 vs b | < 0.01 |
+| small | step-0 loss rel | 8.56e-10 | < 1e-4 |
+| small | step-0 worst grad rel-L2 | 1.79e-6 (`h0.fc_w`) | < 1e-3 |
+| small | 100-step val: a 5.91067939, b 5.91067939 | rel 0 (at the 9 digits logged) | < 0.01 |
+| small | resume a→b at step 90 (10/10 finite) | val 5.91067939; rel 0 vs both | < 0.01 |
+| small | resume b→a at step 90 (10/10 finite) | val 5.91067939; rel 0 vs both | < 0.01 |
+
+- **The `small` val agreement is real agreement, not a copied run.** I
+  checked it because smoke differs by 0.4%.
+  - The CUDA run's manifest names the GPU.
+  - It ran at 210 ms/step against serial's 3,961 ms.
+  - Its log differs from serial's in the last digits: step-100 train loss
+    5.98572737 vs 5.98572743, grad norm 1.16775179 vs 1.16775404.
+  - The step-90 and step-100 checkpoints differ.
+  - The val losses happen to agree to all 9 logged digits.
+- **Why smoke drifts and small does not:** smoke peaks at lr 1e-2 (small:
+  5e-4), and the CUDA 200-step run's train loss jumps to 9.39 at step 30. Its
+  trajectory therefore amplifies the last-bit differences between the
+  builds, while small's does not.
+- The two builds' arithmetic differs only in the last bits: FMA placement
+  (B3.1–B4.2 entry), cuBLAS summation order and the reduction trees.
+- **Cross-build checkpoints work both ways** (ROADMAP_CUDA §6.2 item 5).
+- **D-B9:** the P5.3 Serial Complete review is still not signed off. These
+  are the B5.4 numbers; per D-B9, B5.4 is signed off ("CUDA matches serial")
+  only after P5.3. If anything changes the serial build in P5.3, `make equiv`
+  must be rerun.
+
+**B5.5 apps** (B5.5 run, and the README commands rerun as written):
+- `train_cuda` smoke preset: 200 steps in 1.4–1.6 s, 3.0 ms/step, val
+  5.7166. Both runs gave the same value, as D-B3 requires (the serial
+  200-step smoke app run: 5.7445).
+- `generate`, greedy and sampled (`--temperature 0.8 --top_k 50`), and
+  `eval` (10 prompts, `samples_200.txt`).
+- `bench --config configs/small.cfg --max_steps 13`: two runs, median
+  210.6 and 214.9 ms/step (≈ 38,900 and 38,100 tok/s), peak 1,268 MB. The
+  `machine_id` names the GPU and driver.
+  - **Full-tile attention.**
+  - These are tooling checks, not B6 benchmarks: not ≥ 3 runs, and no CSV
+    committed.
+- `bin/cuda-double/gradcheck`: PASS, worst rel 1.08e-8 (`h1.ln1_g`).
+- The run manifest records the device line.
+
+**README:** CUDA sanitize time and stage list, the CUDA app commands,
+`make equiv` serial-vs-CUDA result and time, the GPU command for
+`b5_check.sh`, and the Status/Next line.
