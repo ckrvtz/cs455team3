@@ -2786,6 +2786,9 @@ memcheck gains the non-zero-summary check as well.
   - The exclusion is a name substring. None of the project's kernels has
     "gemm" in its name, so every kernel written for this project is still
     checked, including every kernel that uses shared memory (§4 item 6).
+    **[Corrected in the B2.3 GPU entry below: B2.3's `gemm_tiled_kernel`
+    matches the exclusion; `make sanitize` now racechecks it separately, in
+    `test_matmul_tiled_cuda`.]**
   - `RACECHECK_EXCLUDE=` (empty) checks cuBLAS too, for the record.
 - **Cap** (`RACECHECK_WORK_CAP ?= 33554432`, i.e. 2^25, the debug build's
   cap): racecheck at full size did not finish in 25 minutes in B2.
@@ -3098,3 +3101,76 @@ cuBLAS's GEMM kernels excluded (`kns=gemm`), as decided in the B5.3 entry.
 **README:** CUDA sanitize time and stage list, the CUDA app commands,
 `make equiv` serial-vs-CUDA result and time, the GPU command for
 `b5_check.sh`, and the Status/Next line.
+
+## 2026-12-03: B2.3 verified on the M2000M machine; tiled GEMM speed recorded
+
+**Machine:**
+- GPU: Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0);
+- toolkit: nvcc 12.9 (V12.9.86) with `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`,
+  cuBLAS 12.9.2.10;
+- host: Intel Core i7-6820HQ.
+
+The code was at commit `f7bd6e4`; the tiled GEMM is unchanged since
+`1907fa8`.
+
+**Correctness** (DoD: equivalence against `ops_ref`). After `make clean`,
+`make BACKEND=cuda test` passes 35/35.
+- `test_matmul_tiled_cuda`: 216 cases, worst rel-L2 3.50e-7 (tolerance
+  1e-5); repeats bit-identical; a bad leading dimension aborts.
+- `test_equiv_ops`, worst rel-L2 (tolerance 1e-5), every row repeat
+  bit-identical:
+  - `tiled_matmul_fwd` out 6.39e-7;
+  - `tiled_matmul_bwd` dinp 5.17e-7, dW 3.75e-7, dbias 1.82e-6.
+- The double build (B5.2 run, same code): ≤ 3.78e-15.
+- Under the sanitizers, B5.3 run, same code:
+  - memcheck is clean on `test_matmul_tiled_cuda`;
+  - synccheck on `test_equiv_ops` (no exclusion) reports 0 errors.
+- **Racecheck gap found.** `make sanitize`'s racecheck exclusion
+  (`RACECHECK_EXCLUDE ?= kns=gemm`, B5.3 entry) is a substring match, so it
+  also skips the tiled kernel, `gemm_tiled_kernel`. The B5.3 entry
+  predates B2.3; its statement that no project kernel has "gemm" in its
+  name is no longer true.
+  - I checked the tiled kernel directly instead:
+    `compute-sanitizer --tool racecheck --racecheck-report all
+    --error-exitcode 99 build/release-cuda-serial-float/tests/test_matmul_tiled_cuda`.
+  - No exclusion was needed: this test does not call cuBLAS.
+  - Result: `RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0
+    warnings)`, all 3 tests passed, in 24 s.
+  - **Fix (B5.3 follow-up, on the user's request):** `make sanitize` gains a
+    fourth stage, racecheck on `test_matmul_tiled_cuda` with no kernel
+    excluded and `--racecheck-report all`. It fails on the same conditions
+    as stages 2–3.
+  - **Rejected alternative: narrowing the exclusion to cuBLAS's kernel
+    names.** That would mean listing cuBLAS's internal kernel names, which
+    depend on the cuBLAS version and its heuristics. They could not be
+    listed here: this nsys is not installed with toolkit 12.9. Stage 3's
+    `kns=gemm` is unchanged.
+  - **Checks:**
+    - **Stand-in sanitizer:** a hazard reported only for the new stage
+      fails the target (`FAILED: .../test_matmul_tiled_cuda(racecheck)`);
+      with none, the target passes.
+    - **Positive control:** with the tiled kernel's second
+      `__syncthreads()` removed, the real racecheck reports WAR hazards on
+      its shared tiles. The file was then restored and touched.
+    - **Real run** (`make BACKEND=cuda sanitize`, M2000M): exit 0; memcheck
+      35/35; synccheck clean on `test_equiv_ops`; racecheck 0 hazards on
+      both `test_equiv_ops` and `test_matmul_tiled_cuda`.
+    - **Duration:** the total wall time of this run was not captured (a
+      shell alias broke the timer). It is about 7.8 min: the B5 run's 446 s
+      plus the new stage's 24 s, measured on its own above.
+- CPU `make test`: 33/33, smoke val 5.7445, FNV-1a `0d80323551e3bb51`.
+
+**ptxas with nvcc 12.9:** float 112–116 registers, double 214–220, 0
+spills. This is close to the nvcc 12.0 figures, and the occupancy is
+unchanged: 2 blocks/SM in float, 1 in double.
+
+**Speed:** `bench_matmul`, tiled and cuBLAS interleaved, 3 runs each, at
+the W-A head shape. The rows are in `bench/matmul_tiled_cuda.csv`, and the
+table is in `docs/PROFILE_CUDA.md` (B2.3).
+- **Forward:** tiled 29.031 ms (722 GFLOP/s), cuBLAS 19.061 ms
+  (1,100 GFLOP/s): **0.66×**.
+- **Backward:** tiled 45.597 ms (920 GFLOP/s), cuBLAS 47.219 ms
+  (888 GFLOP/s): **1.04×**. Every tiled run beat every cuBLAS run.
+  - Which of the two GEMMs gives the gain is not measured (B6.1).
+- **No change to D-B2:** the model keeps cuBLAS. Over forward + backward
+  the tiled GEMM is slower (74.6 vs 66.3 ms).

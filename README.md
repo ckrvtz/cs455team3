@@ -196,8 +196,8 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
   make BACKEND=cuda test            # all 35 test programs on the GPU (about 4 min on the M2000M)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
-  make BACKEND=cuda sanitize        # memcheck over every test, then synccheck and racecheck
-                                    # on test_equiv_ops (about 7.5 min)
+  make BACKEND=cuda sanitize        # memcheck over every test, synccheck and racecheck on
+                                    # test_equiv_ops, racecheck on test_matmul_tiled_cuda (about 8 min)
   ```
 
   The CUDA apps take the same options as the serial ones (run on the
@@ -471,6 +471,7 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
 ```bash
 bin/bench_matmul --out runs/matmul_bench.csv   # matmul forward + backward at the W-A head shape (~30 s serial)
 bin/cuda-float/bench_matmul --out bench/matmul_cuda.csv   # the same on the GPU (cuBLAS; about 4 s on the M2000M)
+bin/cuda-float/bench_matmul --impl tiled --out bench/matmul_tiled_cuda.csv   # the bespoke tiled GEMM (B2.3)
 ```
 
 - Times `matmul_forward` and `matmul_backward` alone at one shape (default
@@ -482,7 +483,9 @@ bin/cuda-float/bench_matmul --out bench/matmul_cuda.csv   # the same on the GPU 
 - `--impl tiled` (CUDA build only; optional task B2.3) times the bespoke
   tiled GEMM (`include/tslm/matmul_tiled.h`) instead of cuBLAS; its rows
   have `version=cuda_tiled`. It is a comparison for the report, not used by
-  the model, and not yet run on the GPU. Other builds refuse it
+  the model. On the M2000M it reaches 722 GFLOP/s forward (0.66× cuBLAS)
+  and 920 GFLOP/s backward (1.04×; `docs/PROFILE_CUDA.md`,
+  `bench/matmul_tiled_cuda.csv`). Other builds refuse it
   (`bin/bench_matmul --impl tiled` aborts with "exists only in the CUDA
   build").
 

@@ -82,13 +82,13 @@ model never calls it: it keeps `ops::matmul_*` on cuBLAS (D-B2).
 - `tiled::matmul_forward/backward` run the same products as the cuBLAS ops
   (`matmul_cuda.cu`), so the two are timed on identical work.
 
-**Registers** (`nvcc 12.0 -O3 -arch=sm_50 -Xptxas -v`, the cloud dev
-container; nvcc 12.9 on the GPU machine may differ):
+**Registers** (`-O3 -arch=sm_50 -Xptxas -v`, over the four transpose
+variants of the kernel):
 
-| Build | Registers / thread | Shared memory / block | Spills |
-|---|---|---|---|
-| float | 115–116 | 8,448 B | 0 |
-| double | 214 | 16,896 B | 0 |
+| Build | nvcc 12.0 (cloud dev container) | nvcc 12.9 (M2000M machine) | Shared memory / block | Spills |
+|---|---|---|---|---|
+| float | 115–116 | 112–116 | 8,448 B | 0 |
+| double | 214 | 214–220 | 16,896 B | 0 |
 
 At 256 threads and sm_50's 64 K registers per SM, this allows 2 resident
 blocks per SM in float and 1 in double.
@@ -122,13 +122,44 @@ done
   `version=cuda`.
 - Commit `bench/matmul_tiled_cuda.csv` and fill in the table from it.
 
-**Result:** NOT RUN ON A GPU yet. The table stays empty until the CSV is
-committed.
+**Result** (2026-12-03, code at commit `f7bd6e4`; the tiled GEMM is
+unchanged since `1907fa8`; after `make clean`):
+- **Machine:** Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), CUDA
+  runtime 12.9, cuBLAS 12.9.2.10; host Intel Core i7-6820HQ @ 2.70GHz.
+- **GPU state:** idle before the run (0 %, 5 MiB, no compute process).
+  After the run the SM clock was at its 1,137 MHz maximum, P0, 54 °C, with
+  no active throttle reasons.
+- **Runs:** three of each, interleaved, each 3 warmup + median of 10, in
+  [`bench/matmul_tiled_cuda.csv`](../bench/matmul_tiled_cuda.csv). The
+  table shows the median of the three.
+  - tiled forward 29.034 / 29.024 / 29.031 ms;
+  - tiled backward 45.597 / 45.914 / 45.320 ms;
+  - cuBLAS forward 19.061 / 19.055 / 19.061 ms;
+  - cuBLAS backward 47.203 / 47.219 / 47.230 ms.
+- **Agreement with B2.2:** the cuBLAS rows agree with the B2.2 rows in
+  `bench/matmul_cuda.csv` (19.071 / 47.213 ms) to within 0.06 %.
+- **Peak:** % of FP32 peak is relative to the derived 1,455 GFLOP/s
+  (B2.2).
 
 | Machine | Op | cuBLAS ms | cuBLAS GFLOP/s | Tiled ms | Tiled GFLOP/s | Tiled / cuBLAS | CSV |
 |---|---|---|---|---|---|---|---|
-| M2000M, driver 580.178.04 | forward (21.0 GFLOP) | | | | | | `bench/matmul_tiled_cuda.csv` |
-| M2000M, driver 580.178.04 | backward (42.0 GFLOP) | | | | | | `bench/matmul_tiled_cuda.csv` |
+| M2000M, driver 580.178.04 | forward (21.0 GFLOP) | 19.061 | 1,100.2 (75.6 %) | 29.031 | 722.4 (49.6 %) | 0.66× | `bench/matmul_tiled_cuda.csv` |
+| M2000M, driver 580.178.04 | backward (42.0 GFLOP) | 47.219 | 888.3 (61.0 %) | 45.597 | 919.9 (63.2 %) | 1.04× | `bench/matmul_tiled_cuda.csv` |
+
+- **Forward:** cuBLAS is 1.52× faster. A likely reason, not profiled: the
+  shape has K = 128 (only 16 k-steps of 8 per tile), so the tiled kernel's
+  prologue and epilogue weigh more. Which kernel cuBLAS picks is not
+  visible without a profile.
+- **Backward:** the tiled ops are 3.5 % faster than cuBLAS. That is larger
+  than the tiled runs' 1.3 % spread, and every tiled run beat every cuBLAS
+  run.
+  - The tiled ops run the same two GEMMs as the cuBLAS ops: dinp with
+    K = 10,000, and dW with K = 8192.
+  - Which of the two accounts for the gain was not measured; a per-GEMM
+    profile is B6.1.
+- **The model stays on cuBLAS (D-B2)**, as decided. The tiled GEMM is a
+  comparison for the report. Its whole-backward lead is small, and it loses
+  the forward by more than it gains there.
 
 ## B4.1: attention forward is full-tile
 

@@ -127,10 +127,12 @@ endif
 COMPUTE_SANITIZER ?= compute-sanitizer
 # make sanitize, racecheck run on test_equiv_ops (B5.3, docs/DECISIONS.md):
 # cuBLAS's GEMM kernels are excluded by name (racecheck flags hazards inside
-# cuBLAS sgemm, which this project cannot change; none of our kernels has
-# "gemm" in its name), and the sweep is capped at the debug work cap, 2^25
-# (racecheck at full size is impractically slow). RACECHECK_EXCLUDE= (empty)
-# checks every kernel; RACECHECK_WORK_CAP=1e18 runs the full sweep.
+# cuBLAS sgemm, which this project cannot change), and the sweep is capped at
+# the debug work cap, 2^25 (racecheck at full size is impractically slow).
+# RACECHECK_EXCLUDE= (empty) checks every kernel; RACECHECK_WORK_CAP=1e18 runs
+# the full sweep. The exclusion is a substring match, so it also skips our
+# own gemm_tiled_kernel (B2.3); sanitize stage 4 racechecks that kernel with
+# no exclusion in test_matmul_tiled_cuda, which calls no cuBLAS.
 RACECHECK_EXCLUDE  ?= kns=gemm
 RACECHECK_WORK_CAP ?= 33554432
 
@@ -233,8 +235,10 @@ equiv:
 #   1. every test binary under compute-sanitizer memcheck;
 #   2. test_equiv_ops under synccheck (full sweep);
 #   3. test_equiv_ops under racecheck (RACECHECK_EXCLUDE, RACECHECK_WORK_CAP
-#      above; warnings count as failures too: --racecheck-report all).
-# All three run; the target fails at the end if any failed.
+#      above; warnings count as failures too: --racecheck-report all);
+#   4. test_matmul_tiled_cuda under racecheck with no exclusion: the B2.3
+#      tiled GEMM, which stage 3's "gemm" exclusion skips.
+# All four run; the target fails at the end if any failed.
 # --require-cuda-init no: host-only tests (tokenizer, rng, config, ...) never
 # call CUDA, and compute-sanitizer would otherwise fail them with exit 255.
 # With that flag, compute-sanitizer 2025.2 exits 0 when a test aborts before
@@ -266,6 +270,11 @@ sanitize: $(TEST_BINS)
 	  $(if $(RACECHECK_EXCLUDE),--kernel-name-exclude $(RACECHECK_EXCLUDE)) --error-exitcode 99 ./$$eq > $$log 2>&1; rc=$$?; cat $$log; \
 	if [ $$rc -eq 0 ] && clean_log && grep -q '^=========.*SUMMARY: 0' $$log; then res=passed; else res=FAILED; fail=$$((fail+1)); failed="$$failed $$eq(racecheck)"; fi; \
 	echo "== [$(CFG_TAG) racecheck] test_equiv_ops $$res"; \
+	tl=$(BUILD_DIR)/tests/test_matmul_tiled_cuda; \
+	echo "== $$tl (racecheck, no kernels excluded)"; \
+	$(COMPUTE_SANITIZER) --tool racecheck --racecheck-report all --error-exitcode 99 ./$$tl > $$log 2>&1; rc=$$?; cat $$log; \
+	if [ $$rc -eq 0 ] && clean_log && grep -q '^=========.*SUMMARY: 0' $$log; then res=passed; else res=FAILED; fail=$$((fail+1)); failed="$$failed $$tl(racecheck)"; fi; \
+	echo "== [$(CFG_TAG) racecheck] test_matmul_tiled_cuda $$res"; \
 	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
 
 # ---- build rules
