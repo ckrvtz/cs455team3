@@ -77,6 +77,13 @@ TEST(param_counts_match_roadmap) {
         // smoke is not tabulated in §2.2; hand-computed from the formula:
         // 10000*32 + 32*32 + 1*(12*32^2 + 13*32) + 2*32 = 333,792 (+320,000 untied).
         {"configs/smoke.cfg", 1, 333792},  {"configs/smoke.cfg", 0, 653792},
+        // Cluster presets (not in §2.2), hand-computed from the same formula:
+        // large: 3,840,000 + 98,304 + 6*(12*384^2 + 13*384) + 768 = 14,585,856 (+3,840,000 untied)
+        // huge:  5,120,000 + 131,072 + 8*(12*512^2 + 13*512) + 1,024 = 30,471,168 (+5,120,000)
+        // full:  6,400,000 + 163,840 + 10*(12*640^2 + 13*640) + 1,280 = 55,800,320 (+6,400,000)
+        {"configs/large.cfg", 1, 14585856}, {"configs/large.cfg", 0, 18425856},
+        {"configs/huge.cfg", 1, 30471168},  {"configs/huge.cfg", 0, 35591168},
+        {"configs/full.cfg", 1, 55800320},  {"configs/full.cfg", 0, 62200320},
     };
     for (const Case& c : cases) {
         const ModelConfig m = preset(c.path, c.tie);
@@ -92,7 +99,8 @@ TEST(param_counts_match_roadmap) {
 }
 
 TEST(param_structure_all_presets) {
-    const char* paths[] = {"configs/smoke.cfg", "configs/small.cfg", "configs/base.cfg"};
+    const char* paths[] = {"configs/smoke.cfg", "configs/small.cfg", "configs/base.cfg",
+                           "configs/large.cfg", "configs/huge.cfg", "configs/full.cfg"};
     for (const char* p : paths) {
         for (int tie = 0; tie <= 1; ++tie) {
             const ParamLayout L = make_param_layout(preset(p, tie));
@@ -193,7 +201,8 @@ TEST(layouts_are_deterministic) {
 }
 
 TEST(act_layout_structure_and_sizes) {
-    const char* paths[] = {"configs/smoke.cfg", "configs/small.cfg", "configs/base.cfg"};
+    const char* paths[] = {"configs/smoke.cfg", "configs/small.cfg", "configs/base.cfg",
+                           "configs/large.cfg", "configs/huge.cfg", "configs/full.cfg"};
     for (const char* p : paths) {
         Config c;
         std::string err;

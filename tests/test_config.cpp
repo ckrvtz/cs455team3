@@ -43,6 +43,10 @@ TEST(presets) {
         {"configs/smoke.cfg", 1, 32, 2, 32, 4, 1e-2},  // tuned in P4.5
         {"configs/small.cfg", 2, 128, 4, 256, 32, 1e-3},
         {"configs/base.cfg", 4, 256, 8, 256, 32, 6e-4},
+        // Cluster presets (DECISIONS 2026-12-03): head_dim 32, lr untuned starting points.
+        {"configs/large.cfg", 6, 384, 12, 256, 32, 5e-4},
+        {"configs/huge.cfg", 8, 512, 16, 256, 32, 4e-4},
+        {"configs/full.cfg", 10, 640, 20, 256, 32, 3e-4},
     };
     for (const Want& w : wants) {
         Config c;

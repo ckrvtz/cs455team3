@@ -2945,3 +2945,59 @@ compile only) in release, `REAL=double` and `MODE=debug`. `ptxas -v` there
 reports 0 spills (float: 115–116 registers; double: 214). The CPU `make test`
 passes (33/33). NOT RUN ON A GPU: equivalence, the new test and the GFLOP/s
 table wait for the M2000M run.
+
+## 2026-12-03: cluster presets `large`, `huge`, `full` (6, 8 and 10 layers)
+
+**Change.** Three new configs for future cluster runs (Phases C and D):
+`configs/large.cfg`, `configs/huge.cfg` and `configs/full.cfg`. They are
+not yet used in any evaluation. ROADMAP §2.1 keeps its three locked
+presets; these are additions on the user's request, not changes to them.
+
+| Preset | L | C | NH | head size | Tied params | Untied params | Peak lr |
+|---|---|---|---|---|---|---|---|
+| `large` | 6 | 384 | 12 | 32 | 14,585,856 | 18,425,856 | 5e-4 |
+| `huge` | 8 | 512 | 16 | 32 | 30,471,168 | 35,591,168 | 4e-4 |
+| `full` | 10 | 640 | 20 | 32 | 55,800,320 | 62,200,320 | 3e-4 |
+
+**Scaling choices:**
+- **Width grows with depth**, by 128 per two layers, continuing
+  small → base (2L/128d → 4L/256d).
+- **Head size stays 32**, as in `small` and `base` (ROADMAP §2.1 chose 32
+  for both), so NH = C / 32.
+- **Unchanged:** MLP hidden 4C, V = 10,000, T = 256, tied head,
+  B = 32 per rank (8,192 tokens per rank per step), and the §2.3 optimizer
+  settings.
+- **Peak lr** falls with width: 1e-3 (`small`), 6e-4 (`base`), then 5e-4,
+  4e-4 and 3e-4. These are untuned starting points.
+- **Placeholders:** `max_steps=10000`, `warmup_steps=500`,
+  `eval_every=250`, `ckpt_every=500`, as base's header notes for its own
+  values. They are to be set for a real run, which depends on the token
+  budget and world size.
+
+**Memory** (float, B = 32, T = 256, from `make_act_layout` as printed by
+`test_layout`; details in `docs/HANDOFF.md`):
+- arena 3,098.3 / 4,650.6 / 6,618.8 MB;
+- device totals 3,320.9 / 5,115.6 / 7,470.2 MB (tied).
+
+`huge` and `full` do not fit the 4 GB M2000M at B = 32. The configs keep
+B = 32 so that every preset has the same per-rank batch; a smaller GPU uses
+`--batch_size`. A change of B or world size changes the global batch, so
+the lr may need retuning with it.
+
+**Tests:**
+- `test_config` `presets` checks each new file's L, C, NH, T, B and lr.
+- `test_layout` checks the exact parameter counts (hand-computed from the
+  §2.2 formula, both tied and untied) and the param and activation layout
+  structure for the three presets.
+
+**Checked:**
+- `make test` passes.
+- A 2-step serial run of each preset at B = 2 on `data/p52` (cloud
+  container, Xeon @ 2.30GHz):
+  - `large`: val at init 9.2733, loss 9.3105 → 8.6106;
+  - `huge`: 9.3123, loss 9.2937 → 8.4560;
+  - `full`: 9.3724, loss 9.3448 → 8.2316.
+
+  Initial loss is above ln V = 9.2103 by a margin that grows with width;
+  the likely cause is wider initial logits under N(0, 0.02) init with a
+  tied head (not investigated). No GPU run yet.

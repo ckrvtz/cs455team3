@@ -319,14 +319,33 @@ bin/inspect_data --n 3       # print random decoded training sequences ([EOS] = 
 ## Configuration
 
 Model and training settings are `key=value` files in `configs/`: `smoke.cfg`
-(tiny, for tests), `small.cfg` and `base.cfg`. Apps take `--config <file>`
+(tiny, for tests), `small.cfg` and `base.cfg`, plus the cluster presets
+`large.cfg`, `huge.cfg` and `full.cfg`. Apps take `--config <file>`
 plus `--key value` overrides. Unknown keys are errors.
 
-| Preset | Layers | Width | Heads | Context | Parameters (tied head) |
-|---|---|---|---|---|---|
-| `smoke` | 1 | 32 | 2 | 32 | 333,792 |
-| `small` | 2 | 128 | 4 | 256 | 1,709,568 |
-| `base` | 4 | 256 | 8 | 256 | 5,785,088 |
+| Preset | Layers | Width | Heads | Context | Parameters (tied head) | Peak lr | Device memory, B=32 (float) |
+|---|---|---|---|---|---|---|---|
+| `smoke` | 1 | 32 | 2 | 32 | 333,792 | 1e-2 | 20 MB (B=4) |
+| `small` | 2 | 128 | 4 | 256 | 1,709,568 | 1e-3 | 1,268 MB |
+| `base` | 4 | 256 | 8 | 256 | 5,785,088 | 6e-4 | 2,050 MB |
+| `large` | 6 | 384 | 12 | 256 | 14,585,856 | 5e-4 | 3,321 MB |
+| `huge` | 8 | 512 | 16 | 256 | 30,471,168 | 4e-4 | 5,116 MB |
+| `full` | 10 | 640 | 20 | 256 | 55,800,320 | 3e-4 | 7,470 MB |
+
+- **Cluster presets** (`large`, `huge`, `full`) are for future runs on the
+  cluster (Phases C and D) and are not trained yet.
+  - Every preset keeps head size 32, an MLP of 4 × width, V = 10,000 and
+    T = 256.
+  - Their peak lr values and step counts are untuned starting points.
+  - `batch_size` is per rank. Lower it (`--batch_size 16`) on a GPU that
+    cannot hold the arena: `huge` and `full` do not fit the 4 GB M2000M at
+    B = 32.
+  - Memory figures are in `docs/HANDOFF.md` ("Memory per preset"). Each
+    preset was checked with a 2-step serial run at B = 2:
+
+    ```bash
+    bin/train_serial --config configs/full.cfg --train_data data/p52/train.bin --val_data data/p52/val.bin --run_name try_full --max_steps 2 --warmup_steps 1 --batch_size 2 --eval_every 2 --val_batches 1 --ckpt_every 0
+    ```
 
 ## Training
 

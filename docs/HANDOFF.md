@@ -238,12 +238,25 @@ arena includes the backward buffers and `att_scratch`.
 | `small` (32 × 256) | untied | 2,989,568 | 45.6 MB | 1,241.8 MB | 1,287.5 MB |
 | `base` (32 × 256) | tied | 5,785,088 | 88.3 MB | 1,962.1 MB | 2,050.4 MB |
 | `base` (32 × 256) | untied | 8,345,088 | 127.3 MB | 1,962.1 MB | 2,089.4 MB |
+| `large` (32 × 256) | tied | 14,585,856 | 222.6 MB | 3,098.3 MB | 3,320.9 MB |
+| `large` (32 × 256) | untied | 18,425,856 | 281.2 MB | 3,098.3 MB | 3,379.5 MB |
+| `huge` (32 × 256) | tied | 30,471,168 | 465.0 MB | 4,650.6 MB | 5,115.6 MB |
+| `huge` (32 × 256) | untied | 35,591,168 | 543.1 MB | 4,650.6 MB | 5,193.7 MB |
+| `full` (32 × 256) | tied | 55,800,320 | 851.4 MB | 6,618.8 MB | 7,470.2 MB |
+| `full` (32 × 256) | untied | 62,200,320 | 949.1 MB | 6,618.8 MB | 7,567.9 MB |
 
 - **Largest arena entries** (`small` and `base` alike): `logits`, `probs`
   and `d_logits`, at 81,920,000 elements = 312.5 MB each, so 937.5 MB of
   the arena is the V = 10,000 output.
 - **Attention:** each layer's `att` is `B·NH·T·T`: 32.0 MB per layer for
   `small` and 64.0 MB for `base`, plus one `att_scratch` of the same size.
+  The cluster presets: 96.0 MB per layer for `large`, 128.0 MB for `huge` and
+  160.0 MB for `full` (B·NH·T·T × 4 B).
+- **Cluster presets on the M2000M (4 GB):** `huge` and `full` do not fit at
+  B = 32, and `large` leaves little room once the CUDA context and cuBLAS
+  workspace are added (they are not in the table). At fixed T the arena is
+  proportional to B, so `full` at B = 16 needs 3,309.4 MB of arena (half of
+  6,618.8 MB), plus its 851.4 MB of params, grads, m and v.
 - **Sizing a smaller GPU:** reduce B; the arena scales linearly in B·T,
   except `att`, which scales in B·T².
 - **Host side:** the serial process's peak RSS on W-A was 2,023.8 MB
