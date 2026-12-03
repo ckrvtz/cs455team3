@@ -2353,3 +2353,84 @@ Emulating the stage-1/stage-2 order on N(0,1) inputs at the sweep's shapes
   the method and the empty result table.
 
 Test count: 33 programs in CPU builds, 34 in CUDA builds.
+
+## 2026-12-03: B1.1–B1.4 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (CUDA 13.0), nvcc `release 12.9, V12.9.86`, compute-sanitizer
+  2025.2.1.0. CUDA commands use `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`.
+  Commit measured: `90e3f9b` (B1.1–B1.4 plus the B0.5 GPU verification).
+  No code change was needed.
+- **Builds:** release, `REAL=double` and `MODE=debug`, each from an empty
+  `build/*-cuda-*`: 0 warnings.
+- **`test_equiv_ops` on the GPU: the six B1 families pass**, and every
+  repeat is bit-identical. Worst error over the shape sweep:
+
+  | op | output | release float | double | debug float | tol |
+  |---|---|---|---|---|---|
+  | `gelu_forward` | out | 4.44e-09 | 3.72e-18 | 4.44e-09 | rel-L2 1e-6 |
+  | `gelu_backward` | dinp | 1.57e-08 | 1.30e-17 | 1.74e-08 | rel-L2 1e-6 |
+  | `residual_forward/backward` | out, da, db | 0 | 0 | 0 | exact |
+  | `sum_reduce` | value | 3.57e-15 | 7.42e-14 | 3.57e-15 | rel 1e-12 |
+  | `sumsq_reduce` | value | 6.62e-13 | 9.62e-14 | 6.62e-13 | rel 1e-12 |
+  | `scale_inplace` | x | 0 | 0 | 0 | exact |
+  | `adamw_step` | p / m / v | 6.55e-09 / 6.44e-08 / 7.30e-08 | 1.22e-17 / 1.46e-16 / 1.20e-16 | 0 / 0 / 0 | rel-L2 1e-6 |
+  | `embedding_forward` | out | 0 | 0 | 0 | exact |
+  | `embedding_backward` | dwte, dwpe | 0 | 0 | 0 | rel-L2 1e-6 |
+
+  - **HANDOFF's tolerances for these ops are confirmed**, unchanged. The
+    tightest margin is `sumsq_reduce`: 6.62e-13 against 1e-12. That is the
+    value the B1.2 entry's host emulation predicted (6.6e-13), almost all of
+    it serial's own index-order rounding.
+  - **Why release adamw is not 0 but debug is:** nvcc contracts `a*b + c`
+    into FMAs by default (`-fmad=true`), and `-G` disables that. g++ in
+    ISO C++17 mode does not contract (`-ffp-contract=off`), so serial has
+    no FMAs. FMA contraction is not a fast-math mode and D-B4 does not
+    forbid it. It is noted here because bit-exact serial matches need it
+    off. gelu differs in debug too, because CUDA's `expf`/`exp` and glibc's
+    differ in the last bit.
+- **DoD per task:**
+  - **B1.1 (op unit tests in the CUDA build):** `test_ops_forward` and
+    `test_ops_backward` abort at `layernorm_forward` (B3.1) before their
+    gelu/residual cases run. To run those cases on the GPU, a scratch
+    driver (not committed) included each test file unchanged with a
+    `TEST_MAIN` that skips the cases named `layernorm`. It was compiled
+    with the CUDA build's exact test flags, warning-free. Results, float
+    and double:
+    - `embedding_hand_case`, `gelu_hand_cases`, `residual_hand_case`: ok;
+    - `embedding_backward_fd`, `gelu_backward_fd`, `residual_backward_fd`:
+      ok. Worst FD rel err: float 4.96e-4 (gelu dinp, tol 2e-2); double
+      1.04e-9 (tol 1e-6).
+  - **B1.2:** rel ≤ 1e-12 (table), repeat bit-identical.
+  - **B1.3:** in `test_equiv_ops`, V = 32 forces repeated tokens, and
+    `dwte` is seeded with non-zero values (the tied head's gradient).
+    Forward and both gradients are exactly 0 from serial in all three
+    builds.
+  - **B1.4:** `test_optim` passes in full in release, double and debug
+    (5 tests, 0 failed). The equivalence row passes (table).
+- **Bit-identical across processes (D-B3):** a scratch program (not
+  committed) ran every B1 op on fixed inputs at base scale:
+  - n = 8,345,088 for the element-wise ops, reductions and 5 AdamW steps;
+  - the embedding with B = 32, T = 256, C = 256, V = 32, and a seeded
+    `dwte`.
+
+  It hashed every output (FNV-1a over the bits). Three separate processes
+  gave identical hashes in float and in double, 13 hashes each.
+- **Sanitizers:**
+  - `make BACKEND=cuda sanitize` (memcheck): the failing set equals
+    `make test`'s. All 23 programs that reached CUDA report 0 errors
+    (188 s).
+  - On the scratch program, a single process covering all B1 kernels:
+    racecheck found 0 hazards, and synccheck and initcheck found 0 errors.
+    Under each tool the output hashes equal the plain runs'.
+- **Suites:** `make BACKEND=cuda test` gives `11 passed, 21 failed` in
+  release, double and debug, and the failing set is the same in all three.
+  - 11 passed: B0.5's 10, plus `test_optim`.
+  - The 21 failures all stop at an unimplemented op: layernorm B3.1,
+    matmul B2.2, softmax_xent B3.2, attention B4.1. There is no other
+    `FAIL`, segfault or child error.
+- **CPU:** `make test` from a fresh release build: `32 passed, 0 failed`,
+  0 warnings, smoke val 5.7445, FNV `0d80323551e3bb51`.
+- **README:** the B1 kernels are "verified on the M2000M" (was "awaiting
+  the GPU run"), and the **Next** line no longer says the kernels are not
+  written.

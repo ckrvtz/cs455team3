@@ -22,7 +22,9 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the two-rater scoring pilot (P6.3);
   - the Serial Complete review (P5.3).
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
-  place (B0.2); the kernels are not written yet.
+  place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
+  pass on it. The matmul (B2.1–B2.2) awaits its GPU run; the rest are not
+  written yet.
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -198,10 +200,10 @@ make clean               # remove build/, bin/, dist/
     `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14`).
   - **Kernels in progress:** the element-wise ops (GELU, residual,
     `scale_inplace`; B1.1), the reductions (`sum_reduce`, `sumsq_reduce`;
-    B1.2), the embedding (B1.3), `adamw_step` (B1.4) and the matmul (cuBLAS
-    wrappers and matmul ops, B2.1-B2.2) have CUDA kernels, compile-checked
-    and awaiting the GPU run. Every other op aborts with
-    `not implemented: <op>` until
+    B1.2), the embedding (B1.3) and `adamw_step` (B1.4) have CUDA kernels,
+    verified on the M2000M; the matmul (cuBLAS wrappers and matmul ops,
+    B2.1-B2.2) is compile-checked and awaiting the GPU run. Every other op
+    aborts with `not implemented: <op>` until
     its ROADMAP_CUDA task lands, so the CUDA binaries do not train yet.
     On the GPU machine they initialise the device and stop at the first op.
   - The CUDA test suite passes only once the kernels exist (B1–B4); the
