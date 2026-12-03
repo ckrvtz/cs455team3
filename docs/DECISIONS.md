@@ -1762,3 +1762,5 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
 - **Impact:** CPU builds unchanged. Teammates on gcc > 14 build CUDA with
   `NVCC_CCBIN=`. The B0.2 code itself (backend, stubs, flags) needed no
   change on the GPU.
+- **CLAUDE.md §3 updated** (on request, same day): the variables line
+  lists `NVCC_CCBIN` and the value the M2000M machine needs.
