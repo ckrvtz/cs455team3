@@ -89,7 +89,7 @@ make equiv                           # serial vs CUDA, ROADMAP §10 cross-versio
 - `MODE=profile` is serial-only (gprof); CUDA profiling uses nsys/ncu (`docs/PROFILE_CUDA.md`).
 - The target stamp includes the nvcc version, `CUDA_ARCH` and the nvcc flags, so a toolkit or target change rebuilds everything.
 
-Variables: `CUDA_ARCH` (default `sm_50`), `NVCC` (nvcc 12.9; a missing one stops make with one message), `COMPUTE_SANITIZER` (default `compute-sanitizer`), `MPICXX`.
+Variables: `CUDA_ARCH` (default `sm_50`), `NVCC` (nvcc 12.9; a missing one stops make with one message), `NVCC_CCBIN` (nvcc's host compiler, default empty; nvcc 12.9 rejects gcc > 14, so the M2000M machine needs `NVCC_CCBIN=/opt/gcc-14/bin/g++-14` on every CUDA command), `COMPUTE_SANITIZER` (default `compute-sanitizer`), `MPICXX`.
 
 Release flags: `-O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic`. CUDA compiles `src/*/*_cuda.cu` with `nvcc -std=c++17 -O3 -arch=$(CUDA_ARCH) -lineinfo -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra`; host `.cpp` files keep `$(CXX)` and the flags above; the link (by `$(CXX)`) adds `-lcublas -lcudart` with an rpath to the toolkit's `lib64`. Code must compile **warning-free**. If a command above is not yet implemented, say so; do not invent a substitute silently.
 

@@ -1612,6 +1612,159 @@ Format: date, change, reason, impact on other builds (CUDA / MPI / CUDA+MPI).
   refusal, the stamp and `COMPUTE_SANITIZER`. It marks `make equiv` as not
   implemented yet (B0.5).
 
+## 2026-11-23: B0.1 GPU machine verification (D-B1)
+
+- **Command** (fresh `build/gpu_check`, commit 1e591df plus the
+  `NVCC_CCBIN` change below):
+  `NVCC_CCBIN=/opt/gcc-14/bin/g++-14 scripts/gpu_check.sh`, exit 0,
+  `RESULT: PASS`. The build line, with no compiler output:
+  `nvcc -ccbin /opt/gcc-14/bin/g++-14 -std=c++17 -O3 -arch=sm_50 -lineinfo -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra scripts/gpu_check.cu -o build/gpu_check/gpu_check -lcublas`.
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz (4C/8T, the P5.2 machine),
+  16 GB RAM, Fedora Linux 44 (kernel 7.2.7, glibc 2.43), system g++ 16.2.1.
+- **D-B1 rows, as measured:**
+
+  | Item | D-B1 | Measured | |
+  |---|---|---|---|
+  | GPU | Quadro M2000M, cc 5.0 | Quadro M2000M, `compute_capability: 5.0` | ✓ |
+  | Driver | 580.178.04 (CUDA 13.0) | 580.178.04; `nvidia-smi` CUDA 13.0; `cuda_driver_max_runtime: 13.0` | ✓ |
+  | Toolkit | nvcc 12.9 | `release 12.9, V12.9.86` (12.9 Update 1); `cuda_runtime_version: 12.9` | ✓ |
+  | SMs | 5 | `multiprocessors: 5` | ✓ |
+  | Memory | 4 GB | `global_memory_MiB: 4035`, `free_memory_MiB: 3989`; `nvidia-smi` 4096 MiB total, 5 MiB used | ✓ |
+  | Shared memory | 48 KB per block | `shared_memory_per_block_KiB: 48` | ✓ |
+  | Bandwidth | ≈ 80 GB/s | `derived_peak_bandwidth_GBps: 80.2` (2,505 MHz × 128 bit, derived) | ✓ |
+  | FP32 peak | ≈ 1.4 TFLOP/s | `derived_fp32_peak_GFLOPs: 1455` (1,137 MHz, derived) | ✓ |
+  | cuBLAS | (to record) | `cublas_version: 120902`; `libcublas.so.12.9.2.10` | recorded in THIRD_PARTY |
+
+- **Display and watchdog:** the GPU drives the desktop (`nvidia-smi` lists
+  `/usr/bin/gnome-shell`, 1 MiB), but `kernel_exec_timeout: no`. Only
+  5 MiB were in use, so the D-B1 memory budget (`base` B=32 ≈ 2,050 MB) has
+  room.
+- **Functional checks:** the 1M-element grid-stride kernel matches the host
+  exactly (0 mismatches). `cublasSgemm` with the ROADMAP_CUDA §5.4
+  forward mapping matches exactly on 37×19×23 (0 mismatches). The
+  8192×128×10000 head GEMM is bit-wise identical across repeated runs
+  (D-B3). Its time, 19.3–19.5 ms (≈ 1,080 GFLOP/s), is informational and
+  not a benchmark.
+- **CPU suite on this machine** (`make clean && make test`, system g++
+  16.2.1): 0 compiler warnings, `30 passed, 0 failed` (155 cases).
+- **Toolchain workarounds needed on this machine** (system setup, not
+  repo code):
+  1. **Host compiler.** nvcc 12.9 rejects gcc > 14 (`host_config.h`:
+     "gcc versions later than 14 are not supported"). With
+     `-allow-unsupported-compiler`, nvcc cannot parse gcc 16's
+     `<type_traits>` either (`identifier "__is_pointer" is undefined`).
+     Fedora 44 has no gcc 14 package, so GCC 14.3.0 was built from the GNU
+     release tarball (signature checked against `gnu-keyring.gpg`) into
+     `/opt/gcc-14`. Configure options: `--prefix=/opt/gcc-14
+     --program-suffix=-14 --enable-languages=c,c++ --disable-multilib
+     --disable-bootstrap --disable-libsanitizer CXXFLAGS="-O2 -std=gnu++11"
+     CXXFLAGS_FOR_TARGET="-g -O2"`.
+     - `-std=gnu++11` for the host tools: gcc 16 defaults to C++20, where
+       `u8""` literals break `libcody`, and `libcody`'s configure accepts
+       only C++11.
+     - The target libraries keep their default flags.
+     - `--disable-libsanitizer`: kernel 7.x headers no longer have
+       `linux/scc.h`. The sanitizers stay available through the system
+       gcc 16 for `make debug`.
+  2. **glibc 2.43 vs CUDA 12.9 headers.** glibc ≥ 2.41 declares the C23
+     functions `rsqrt`, `sinpi` and `cospi` (and their `f` variants)
+     `noexcept(true)`. CUDA 12.9's `crt/math_functions.h` declares them
+     without it, and nvcc fails with "exception specification is
+     incompatible". The teammate patched the toolkit header, keeping
+     `math_functions.h.orig`:
+
+     ```
+     F=/usr/local/cuda-12.9/targets/x86_64-linux/include/crt/math_functions.h
+     sudo cp -p $F $F.orig && sudo sed -i -E 's/^(extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(rsqrt|rsqrtf|sinpi|sinpif|cospi|cospif)\((double|float) x\));/\1 noexcept (true);/' $F
+     ```
+
+     This changes only host-side declarations, not device code.
+- **Change:** `scripts/gpu_check.sh` takes `NVCC_CCBIN`, passed to nvcc as
+  `-ccbin` and recorded in the report.
+- **Impact:**
+  - B0.2's Makefile needs the same host-compiler variable (proposed name
+    `NVCC_CCBIN`, default empty). It is not added here.
+  - Every teammate building CUDA on a distribution with gcc > 14 or
+    glibc ≥ 2.41 needs both workarounds.
+  - The serial build is unaffected.
+
+## 2026-12-02: B0.2 verified on the M2000M machine
+
+- **Machine:** Intel Core i7-6820HQ @ 2.70GHz, Quadro M2000M (sm_50), driver
+  580.178.04 (`nvidia-smi` CUDA 13.0), nvcc `release 12.9, V12.9.86`,
+  compute-sanitizer 2025.2.1.0. Host compilers: system g++ 16.2.1 for the
+  `.cpp` files and the link, GCC 14.3.0 (`/opt/gcc-14`) for nvcc (B0.1).
+- **Change 1: `NVCC_CCBIN`** (proposed in the B0.1 entry). Without it,
+  `make BACKEND=cuda` stops on this machine with nvcc's "gcc versions later
+  than 14 are not supported". The new Makefile variable (default empty)
+  becomes `-ccbin <path>` at the front of `NVCCFLAGS`, so it also reaches
+  the target stamp, `build_info.txt` and the manifest's `# nvccflags:` line.
+  Host `.cpp` objects and the link keep `$(CXX)`.
+- **Change 2: `make sanitize` fixes.** Both bugs made the target unusable:
+  - compute-sanitizer exits 255 for any program that makes no CUDA call
+    ("Target application terminated before first instrumented API call").
+    The first run failed all 30 tests, including the host-only ones that
+    pass (`test_rng`: `9 tests, 0 failed`). The target now passes
+    `--require-cuda-init no`.
+  - With that flag, a test that aborts *before* its first CUDA call (for
+    example `test_matmul` at `not implemented: matmul_forward`) makes
+    compute-sanitizer exit **0**: it only prints `========= Error: process
+    didn't terminate successfully`. That run reported 18 passed, 9 of them
+    falsely. The target now writes each test's output to
+    `build/<tag>/tests/memcheck.log`, prints it, and fails the test on a
+    non-zero exit or any `========= Error` line.
+- **Commands and results** (`NVCC_CCBIN=/opt/gcc-14/bin/g++-14` on every
+  CUDA command):
+  - `make BACKEND=cuda`, `make BACKEND=cuda REAL=double` and
+    `make BACKEND=cuda MODE=debug`, each from an empty `build/*-cuda-*`:
+    exit 0, 0 compiler warnings, all 9 apps in `bin/cuda-float/`,
+    `bin/cuda-double/` and `bin/cuda-debug-float/`.
+  - `bin/cuda-float/train_cuda --config configs/smoke.cfg --train_data
+    tests/fixtures/smoke_train.bin --val_data tests/fixtures/smoke_val.bin`
+    (same for the double and debug builds): the device initialises and the
+    manifest records `device: Quadro M2000M (sm_50), driver 580.178.04
+    (CUDA 13.0), CUDA runtime 12.9`. Then it aborts (exit 134) at the
+    first op with `not implemented: embedding_forward (CUDA build;
+    ROADMAP_CUDA.md task B1.3)`. This is the B0.2 DoD.
+  - `make BACKEND=cuda test`: `9 passed, 21 failed`. The failures are
+    expected until B0.3 and B1–B4:
+    - 16 abort at `not implemented: <op>`;
+    - `test_eval`, `test_generate`, `test_model` and `test_model_backward`
+      segfault (exit 139), reading device buffers from the host (B0.3);
+    - `test_runtime` (2 of 8 cases), see the open issue below.
+  - `make BACKEND=cuda sanitize` (fixed target): `9 passed, 21 failed`, the
+    same tests as `make test`. Every one of the 12 tests that reached CUDA
+    reports `ERROR SUMMARY: 0 errors`.
+  - `make clean && make test` (CPU): 0 warnings, `30 passed, 0 failed`.
+    Smoke val at steps 50/100/150/200 is 6.2771 / 6.0214 / 5.7996 /
+    5.7445 and the tiny golden loss rel err is 8.43e-09, as recorded
+    before. The CPU build is unchanged.
+  - Not exercised: `bench` printing `dev_peak_bytes()`. `bench` stops at the
+    first op until the kernels exist.
+- **Open issue for B0.3: fork-based death tests after CUDA init.** A child
+  forked from a process that has initialised CUDA cannot use CUDA.
+  - Plain run: the child's first valid CUDA call fails with
+    `initialization error` before the check under test fires.
+  - Under compute-sanitizer: the child hangs in a futex. `make sanitize`
+    then never finishes. The runs above killed those children after 90 s
+    with a watchdog outside the repo.
+  - **Affected now:** `test_runtime` `backend_misuse_aborts`
+    (`dev_malloc` in the child) and `phase_timer_misuse_aborts` (the first
+    `begin()` calls `dev_sync`).
+  - **Later:** `dies_with_abort` is used in 17 test files, and the
+    determinism test's second run is a forked child (ROADMAP_CUDA §10.3).
+    Any of them that touches the device after the parent's `dev_init` will
+    hit the same problem.
+  - The code under test already checks before its CUDA call. The fix
+    belongs to the harness (`tests/test.h`), for example fork+exec of the
+    test binary into a single named case. It is a B0.3 design decision and
+    is not made here.
+- **Impact:** CPU builds unchanged. Teammates on gcc > 14 build CUDA with
+  `NVCC_CCBIN=`. The B0.2 code itself (backend, stubs, flags) needed no
+  change on the GPU.
+- **CLAUDE.md §3 updated** (on request, same day): the variables line
+  lists `NVCC_CCBIN` and the value the M2000M machine needs.
+
 ## 2026-12-03: B0.3 backend-agnostic tests
 
 - **Change** (ROADMAP_CUDA.md §6.1, B0.3): tests no longer pass host memory

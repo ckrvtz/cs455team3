@@ -8,7 +8,8 @@
 #   make BACKEND=cuda MODE=debug   nvcc -G and a device sync after every kernel launch
 #   make BACKEND=cuda sanitize     run the tests under compute-sanitizer --tool memcheck
 #   make COMM=mpi              Phase C | BACKEND=cuda COMM=mpi: Phase D (stubs until then)
-#                              NVCC=, CUDA_ARCH= (default sm_50), MPICXX= select the tools
+#                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
+#                              MPICXX= select the tools
 #   make dist                  submission tarball (fails if Python files remain)
 #   make MODE=profile          dev-only gprof build (release flags + -pg) -> bin/profile-float/
 #   make clean
@@ -100,13 +101,18 @@ LDLIBS   :=
 # launch check synchronise (src/ops/cuda_common.cuh). Apps and tests are
 # linked by $(CXX) against the toolkit's shared cuBLAS and runtime, with an
 # rpath to the toolkit's lib64 so the binaries run without LD_LIBRARY_PATH.
-CUDA_ARCH ?= sm_50
-comma     := ,
+# NVCC_CCBIN (default empty) is nvcc's host compiler (-ccbin): nvcc 12.9
+# rejects gcc > 14, so a machine whose system gcc is newer points it at a
+# gcc 14 (docs/DECISIONS.md, B0.1). It is part of NVCCFLAGS, so it reaches
+# the target stamp and the manifest.
+CUDA_ARCH  ?= sm_50
+NVCC_CCBIN ?=
+comma      := ,
 ifeq ($(BACKEND),cuda)
 ifeq ($(MODE),profile)
 $(error MODE=profile is the serial gprof build; profile CUDA builds with nsys/ncu (docs/PROFILE_CUDA.md))
 endif
-NVCCFLAGS := -std=c++17 -arch=$(CUDA_ARCH) -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra
+NVCCFLAGS := $(if $(NVCC_CCBIN),-ccbin $(NVCC_CCBIN) )-std=c++17 -arch=$(CUDA_ARCH) -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra
 ifeq ($(MODE),debug)
 NVCCFLAGS += -O0 -g -G -DTSLM_CUDA_DEBUG_SYNC
 else
@@ -202,14 +208,21 @@ debug:
 
 # CUDA only: every test binary under compute-sanitizer memcheck (ROADMAP_CUDA
 # §4.2; racecheck/synccheck on the equivalence test come with B0.4/B5.3).
+# --require-cuda-init no: host-only tests (tokenizer, rng, config, ...) never
+# call CUDA, and compute-sanitizer would otherwise fail them with exit 255.
+# With that flag, compute-sanitizer 2025.2 exits 0 when a test aborts before
+# its first CUDA call (it only prints "========= Error: process didn't
+# terminate successfully"), so a test also fails on any "========= Error"
+# line in its output, not only on a non-zero exit (docs/DECISIONS.md, B0.2).
 sanitize: $(TEST_BINS)
 	@if [ "$(BACKEND)" != cuda ]; then echo "make sanitize needs BACKEND=cuda (CPU builds: make debug)"; exit 1; fi
 	@command -v $(COMPUTE_SANITIZER) >/dev/null || { echo "make sanitize: '$(COMPUTE_SANITIZER)' not found (set COMPUTE_SANITIZER=)"; exit 1; }
 	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp; \
-	pass=0; fail=0; failed=""; \
+	log=$(BUILD_DIR)/tests/memcheck.log; pass=0; fail=0; failed=""; \
 	for t in $(TEST_BINS); do \
 	  echo "== $$t (memcheck)"; \
-	  if $(COMPUTE_SANITIZER) --tool memcheck --error-exitcode 99 ./$$t; then pass=$$((pass+1)); else fail=$$((fail+1)); failed="$$failed $$t"; fi; \
+	  $(COMPUTE_SANITIZER) --tool memcheck --require-cuda-init no --error-exitcode 99 ./$$t > $$log 2>&1; rc=$$?; cat $$log; \
+	  if [ $$rc -eq 0 ] && ! grep -q '^========= Error' $$log; then pass=$$((pass+1)); else fail=$$((fail+1)); failed="$$failed $$t"; fi; \
 	done; \
 	echo "== [$(CFG_TAG) memcheck] $$pass passed, $$fail failed"; \
 	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
