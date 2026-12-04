@@ -295,7 +295,7 @@ These exist so CUDA and MPI versions can be added without rewriting the model. S
 ## 13. Phases
 
 - **Phase A (serial):** complete; Serial Complete gate signed off in P5.3 (2026-12-03). `ROADMAP.md`.
-- **Phase B (CUDA, single GPU):** implemented; the remaining GPU runs (B6.x, B7.1) are tracked in `ROADMAP_CUDA.md` and DECISIONS.
+- **Phase B (CUDA, single GPU):** implemented, and every GPU run is done (B6.1–B6.5, B7.1; the last full `b5_check.sh` PASS at `3f588c8`). Before the CUDA Complete gate: the two-rater scoring of the B6.5 samples, the README update and the sign-off (`ROADMAP_CUDA.md`, "Pending before sign-off").
   - The CUDA implementation of the identical `ops.h` signatures, one `.cu` per family, with cuBLAS for the matrix products.
   - The device backend shim (`dev_init`, `dev_peak_bytes`).
   - Batched-GEMM attention.
