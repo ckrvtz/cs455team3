@@ -6,7 +6,11 @@
 // M1.1: comm_local_rank (§4.4: within [0, ranks on the node), distinct per
 // node, ordered by world rank, equal to the world rank when every rank is on
 // one node) and comm_barrier (no rank leaves before every rank has entered).
-// Later tasks add broadcast and allreduce_avg (M1.2).
+// M1.2: comm_broadcast from root 0 and from the last rank (bit-exact),
+// comm_allreduce_avg of rank-dependent values with hand-computed results that
+// are exact in float at np 2 and 4, n = 0 no-ops, a buffer of base's
+// num_params_padded through both, and bit-identical results on every rank
+// for inexact sums (hashes compared, as the §4.5 sync check will).
 //
 // Nodes are told apart by gethostname() (POSIX, not MPI), hashed to a
 // 52-bit integer so it travels exactly in a double. No host name is printed.
@@ -27,6 +31,8 @@
 #include <vector>
 
 #include "../test_util.h"
+#include "tslm/config.h"
+#include "tslm/layout.h"
 
 using namespace tslm;
 
@@ -73,16 +79,30 @@ std::vector<double> gather_world(double mine) {
     return v;
 }
 
-// FNV-1a of this node's host name, masked to 52 bits (exact in a double).
-double host_id() {
-    char name[256] = {0};
-    CHECK(gethostname(name, sizeof(name) - 1) == 0, "gethostname failed: %s", std::strerror(errno));
+// FNV-1a of n bytes, masked to 52 bits (exact in a double).
+double hash52(const void* p, size_t n) {
+    const unsigned char* b = static_cast<const unsigned char*>(p);
     uint64_t h = 1469598103934665603ull;
-    for (const char* c = name; *c; ++c) {
-        h ^= static_cast<unsigned char>(*c);
+    for (size_t i = 0; i < n; ++i) {
+        h ^= b[i];
         h *= 1099511628211ull;
     }
     return static_cast<double>(h & ((uint64_t(1) << 52) - 1));
+}
+
+// This node's host name, hashed.
+double host_id() {
+    char name[256] = {0};
+    CHECK(gethostname(name, sizeof(name) - 1) == 0, "gethostname failed: %s", std::strerror(errno));
+    return hash52(name, std::strlen(name));
+}
+
+// True when every rank's hash of its n reals equals rank 0's.
+bool same_bits_on_every_rank(const real_t* p, size_t n) {
+    const std::vector<double> h = gather_world(hash52(p, n * sizeof(real_t)));
+    for (double x : h)
+        if (x != h[0]) return false;
+    return true;
 }
 
 }  // namespace
@@ -200,6 +220,124 @@ MPI_TEST_CASE(sum_double_n0_is_a_noop) {
     comm_allreduce_sum_double(&sentinel, 0);
     MPI_EXPECT(sentinel == 42.0 + comm_rank(), "n=0 changed the buffer to %.17g", sentinel);
     comm_allreduce_sum_double(nullptr, 0);  // allowed: nothing to read or write
+}
+
+// ---- comm_broadcast (M1.2) -------------------------------------------------
+
+namespace {
+
+// Rank-dependent data; every value is exact in float.
+real_t bcast_value(int rank, size_t i) { return static_cast<real_t>(100 * rank + static_cast<int>(i)) + real_t(0.25); }
+
+void check_broadcast_from(int root) {
+    const int rank = comm_rank();
+    const size_t n = 37;
+    std::vector<real_t> v(n), want(n);
+    for (size_t i = 0; i < n; ++i) {
+        v[i] = bcast_value(rank, i);
+        want[i] = bcast_value(root, i);
+    }
+    comm_broadcast(v.data(), n, root);
+    MPI_EXPECT(std::memcmp(v.data(), want.data(), n * sizeof(real_t)) == 0,
+               "after broadcast from root %d, rank %d holds v[0]=%.9g (want %.9g), v[%zu]=%.9g (want %.9g)", root,
+               rank, double(v[0]), double(want[0]), n - 1, double(v[n - 1]), double(want[n - 1]));
+}
+
+}  // namespace
+
+MPI_TEST_CASE(broadcast_from_root_0) { check_broadcast_from(0); }
+
+MPI_TEST_CASE(broadcast_from_last_rank) { check_broadcast_from(comm_size() - 1); }
+
+MPI_TEST_CASE(broadcast_n0_is_a_noop) {
+    real_t sentinel = real_t(7) + static_cast<real_t>(comm_rank());
+    comm_broadcast(&sentinel, 0, 0);
+    MPI_EXPECT(sentinel == real_t(7) + static_cast<real_t>(comm_rank()), "n=0 changed the buffer to %.9g",
+               double(sentinel));
+    comm_broadcast(nullptr, 0, comm_size() - 1);
+}
+
+// ---- comm_allreduce_avg (M1.2) ---------------------------------------------
+
+MPI_TEST_CASE(allreduce_avg_exact) {
+    // v[i] = (rank + 1) * a_i with a_i = (i + 1) / 2, alternating sign. Sum
+    // over ranks: a_i * world (world + 1) / 2; average: a_i * (world + 1) / 2,
+    // which is exact in float (0.75 a_i at np 2, 1.25 a_i at np 4). A missing
+    // division gives world times this; MPI_MAX in place of MPI_SUM gives
+    // world * a_i / world = a_i for positive a_i.
+    const int world = comm_size(), rank = comm_rank();
+    const size_t n = 11;
+    std::vector<real_t> v(n);
+    for (size_t i = 0; i < n; ++i) {
+        const real_t a = static_cast<real_t>(i + 1) * real_t(0.5) * (i % 2 ? real_t(-1) : real_t(1));
+        v[i] = static_cast<real_t>(rank + 1) * a;
+    }
+    comm_allreduce_avg(v.data(), n);
+    for (size_t i = 0; i < n; ++i) {
+        const real_t a = static_cast<real_t>(i + 1) * real_t(0.5) * (i % 2 ? real_t(-1) : real_t(1));
+        const real_t want = a * static_cast<real_t>(world + 1) / real_t(2);
+        MPI_EXPECT(v[i] == want, "v[%zu] = %.9g, expected %.9g", i, double(v[i]), double(want));
+    }
+}
+
+MPI_TEST_CASE(allreduce_avg_n0_is_a_noop) {
+    real_t sentinel = real_t(3) + static_cast<real_t>(comm_rank());
+    comm_allreduce_avg(&sentinel, 0);
+    MPI_EXPECT(sentinel == real_t(3) + static_cast<real_t>(comm_rank()), "n=0 changed the buffer to %.9g",
+               double(sentinel));
+    comm_allreduce_avg(nullptr, 0);
+}
+
+MPI_TEST_CASE(allreduce_avg_inexact_is_identical_on_every_rank) {
+    // Values whose sums round: the result must still be the same bits on
+    // every rank (D-M11 relies on it).
+    const int rank = comm_rank();
+    const size_t n = 4099;
+    std::vector<real_t> v(n);
+    for (size_t i = 0; i < n; ++i)
+        v[i] = real_t(0.1) * static_cast<real_t>(rank + 1) + real_t(1e-3) * static_cast<real_t>((i * 37) % 101) /
+                                                                  static_cast<real_t>(rank + 3);
+    comm_allreduce_avg(v.data(), n);
+    MPI_EXPECT(same_bits_on_every_rank(v.data(), n), "ranks disagree on the averaged bits");
+}
+
+// ---- base-sized buffers (M1.2) ---------------------------------------------
+
+MPI_TEST_CASE(base_sized_buffers_round_trip) {
+    // The buffer the training loop broadcasts and averages: base's flat
+    // params (tied), num_params_padded reals.
+    Config cfg;
+    std::string err;
+    CHECK(config_load_file("configs/base.cfg", &cfg, &err), "%s", err.c_str());
+    const size_t n = make_param_layout(cfg.model).num_params_padded;
+    const int world = comm_size(), rank = comm_rank();
+    std::vector<real_t> v(n);
+
+    // allreduce_avg: v[i] = (i % 97) + rank; average (i % 97) + (world - 1) / 2,
+    // exact in float for these small values.
+    for (size_t i = 0; i < n; ++i) v[i] = static_cast<real_t>(i % 97) + static_cast<real_t>(rank);
+    comm_allreduce_avg(v.data(), n);
+    size_t bad = 0, first_bad = n;
+    for (size_t i = 0; i < n; ++i)
+        if (v[i] != static_cast<real_t>(i % 97) + static_cast<real_t>(world - 1) / real_t(2)) {
+            if (bad++ == 0) first_bad = i;
+        }
+    MPI_EXPECT(bad == 0, "allreduce_avg of %zu reals: %zu wrong, first at %zu (%.9g)", n, bad, first_bad,
+               bad ? double(v[first_bad]) : 0.0);
+
+    // broadcast from the last rank: its values everywhere, bit-exact.
+    const int root = world - 1;
+    for (size_t i = 0; i < n; ++i) v[i] = static_cast<real_t>((i * 13 + static_cast<size_t>(rank)) % 89) * real_t(0.5);
+    comm_broadcast(v.data(), n, root);
+    bad = 0;
+    first_bad = n;
+    for (size_t i = 0; i < n; ++i)
+        if (v[i] != static_cast<real_t>((i * 13 + static_cast<size_t>(root)) % 89) * real_t(0.5)) {
+            if (bad++ == 0) first_bad = i;
+        }
+    MPI_EXPECT(bad == 0, "broadcast of %zu reals from rank %d: %zu wrong, first at %zu", n, root, bad, first_bad);
+    MPI_EXPECT(same_bits_on_every_rank(v.data(), n), "ranks disagree after the broadcast");
+    MPI_EXPECT(n >= 5785088, "num_params_padded %zu is below base's parameter count 5785088", n);
 }
 
 MPI_TEST_MAIN()

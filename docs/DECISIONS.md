@@ -4572,3 +4572,39 @@ there and records its output here.
   through `MPI_CHECK` cannot be triggered through `comm.h` (every bad
   argument is CHECKed before MPI is called); M2.2's `test_mpi_abort` covers
   the abort path. NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M1.2 comm_broadcast and comm_allreduce_avg for host memory
+
+- **Change:** `src/comm/comm_mpi.cpp` implements, with more than one rank,
+  `comm_broadcast` as one `MPI_Bcast` and `comm_allreduce_avg` as one
+  in-place `MPI_Allreduce(MPI_SUM)` followed by `p[i] = p[i] / real_t(world)`
+  on the host in index order (D-M4). The datatype comes from `mpi_real_t()`:
+  `if constexpr` on `std::is_same<real_t, double>`, with a `static_assert` that
+  `real_t` is float or double. A function, not the `constexpr` variable §4.3
+  describes, because OpenMPI's `MPI_FLOAT`/`MPI_DOUBLE` are casts of object
+  addresses and not constant expressions. `n == 0` returns without an MPI call
+  (as `comm_allreduce_sum_double` already did). In `BACKEND=cuda` builds both
+  collectives still abort with "not implemented ... (host staging, M3.1)" at
+  world > 1, since their pointers are device memory; `mpi_real_t` is
+  `[[maybe_unused]]` there until M3.1.
+- **Tests:** `tests/mpi/test_mpi_comm.cpp` gains seven cases (18 in all):
+  broadcast from root 0 and from the last rank of rank-dependent data
+  (bit-exact); `n = 0` no-ops for both collectives (including `nullptr`);
+  `allreduce_avg_exact` (values `(rank + 1) * a_i` whose average
+  `a_i (world + 1) / 2` is exact in float at np 2 and 4); bit-identical
+  results on every rank for inexact sums (FNV hashes compared through
+  `comm_allreduce_sum_double`); base's `num_params_padded` (5,785,088 reals)
+  through both collectives, with exact expectations and a hash check.
+- **Checks (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6, mpirun
+  with --oversubscribe; one node):** after removing
+  `build/release-cpu-mpi-{float,double}`: `make COMM=mpi test` and `make
+  COMM=mpi REAL=double test` 35 passed each (V1); `make COMM=mpi test-mpi` and
+  `make COMM=mpi REAL=double test-mpi` "18 cases, 0 failed" at world 2 and 4
+  (V2); `make COMM=mpi MODE=debug test-mpi` the same, no sanitizer reports;
+  serial `make test` 35 passed; `make BACKEND=cuda COMM=mpi` in float and
+  double compiles warning-free (V0, nvcc 12.0, no GPU). Mutation checks, each
+  restored and touched: broadcast root forced to 0 (caught by
+  `broadcast_from_last_rank` and the base-sized case), division removed and
+  `MPI_MAX` for `MPI_SUM` (each caught by `allreduce_avg_exact` and the
+  base-sized case), at np 2 and 4. NOT RUN ON THE CLUSTER; CUDA + MPI NOT RUN
+  ON A GPU (staging is M3.1).

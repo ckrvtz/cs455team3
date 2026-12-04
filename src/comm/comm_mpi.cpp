@@ -28,19 +28,20 @@
 //   comm_finalize()                  MPI_Finalize.
 // Size-1 short-circuit: with one rank every collective and the barrier
 // return after their argument CHECKs without calling MPI (no copy, no
-// division), so a singleton run is bit-identical to the serial build.
+// division), so a singleton run is bit-identical to the serial build. An
+// empty buffer (n == 0, the same on every rank) likewise returns without an
+// MPI call.
 // MPI counts are int: CHECK(n <= INT_MAX) before any MPI call; chunking is
 // not implemented. The datatype follows real_t (MPI_FLOAT / MPI_DOUBLE).
 // Device buffers (BACKEND=cuda) are staged through one host buffer of
 // num_params_padded reals, allocated on the first device collective and
 // never reallocated (B7.1, D-M12).
 //
-// Status: init, rank, size, local rank, barrier, finalize and the size-1
-// short-circuit are real (M0.3; multi-rank tests of local rank and barrier
-// in M1.1); comm_allreduce_sum_double is real at any size (M0.4: the
-// multi-rank test harness agrees on pass/fail through it).
-// comm_broadcast and comm_allreduce_avg with more than one rank abort with
-// "not implemented" until M1.2 (host memory) and M3.1 (CUDA staging).
+// Status: everything above is real for host memory (init ... finalize: M0.3,
+// tested across ranks in M1.1; comm_allreduce_sum_double: M0.4;
+// comm_broadcast and comm_allreduce_avg: M1.2). In BACKEND=cuda builds the
+// two real_t collectives with more than one rank abort with "not
+// implemented" until the device staging of M3.1.
 
 // Only the C API is used. OpenMPI's deprecated C++ bindings (pulled in by
 // <mpi.h> otherwise) do not compile warning-free under -Wextra
@@ -51,6 +52,7 @@
 #include <mpi.h>
 
 #include <climits>
+#include <type_traits>
 
 #include "tslm/comm.h"
 
@@ -82,6 +84,19 @@ int g_local_size = 1;
                                tslm_mpi_msg_);                                             \
         }                                                                                  \
     } while (0)
+
+// MPI datatype of real_t (D-M4). OpenMPI's MPI_FLOAT/MPI_DOUBLE are casts of
+// object addresses, not constant expressions, so the choice is made with
+// if constexpr inside a function rather than as a constexpr variable.
+static_assert(std::is_same<real_t, float>::value || std::is_same<real_t, double>::value,
+              "real_t must be float or double for the MPI datatype mapping");
+// [[maybe_unused]]: BACKEND=cuda builds call it only once M3.1 adds staging.
+[[maybe_unused]] MPI_Datatype mpi_real_t() {
+    if constexpr (std::is_same<real_t, double>::value)
+        return MPI_DOUBLE;
+    else
+        return MPI_FLOAT;
+}
 
 void require_active(const char* fn) {
     CHECK(g_state == State::Active, "%s called %s", fn,
@@ -138,14 +153,26 @@ int comm_local_rank() {
 void comm_broadcast(real_t* data, size_t n, int root) {
     check_real_args("comm_broadcast", data, n);
     CHECK(root >= 0 && root < g_size, "comm_broadcast: root %d out of range for size %d", root, g_size);
-    if (g_size == 1) return;
-    CHECK(false, "not implemented: comm_broadcast with %d ranks (M1.2)", g_size);
+    if (g_size == 1 || n == 0) return;
+#if defined(TSLM_BACKEND_CUDA)
+    CHECK(false, "not implemented: comm_broadcast of device memory with %d ranks (host staging, M3.1)", g_size);
+#else
+    MPI_CHECK(MPI_Bcast(data, static_cast<int>(n), mpi_real_t(), root, MPI_COMM_WORLD));
+#endif
 }
 
 void comm_allreduce_avg(real_t* data, size_t n) {
     check_real_args("comm_allreduce_avg", data, n);
-    if (g_size == 1) return;
-    CHECK(false, "not implemented: comm_allreduce_avg with %d ranks (M1.2)", g_size);
+    if (g_size == 1 || n == 0) return;
+#if defined(TSLM_BACKEND_CUDA)
+    CHECK(false, "not implemented: comm_allreduce_avg of device memory with %d ranks (host staging, M3.1)", g_size);
+#else
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, data, static_cast<int>(n), mpi_real_t(), MPI_SUM, MPI_COMM_WORLD));
+    // D-M4: divide on the host, in index order, by the world size (a true
+    // division, not a multiplication by 1/size), identically on every rank.
+    const real_t world = static_cast<real_t>(g_size);
+    for (size_t i = 0; i < n; ++i) data[i] = data[i] / world;
+#endif
 }
 
 void comm_allreduce_sum_double(double* data, int n) {

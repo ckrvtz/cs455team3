@@ -252,6 +252,7 @@ make clean               # remove build/, bin/, dist/
   make COMM=mpi                     # apps in bin/mpi-float/ (trainer: train_mpi)
   make COMM=mpi test                # the whole suite as singletons (an MPI world of size 1, no mpirun)
   make COMM=mpi test-mpi            # multi-rank programs (tests/mpi/) at np 2 and 4, each under a timeout
+  make COMM=mpi REAL=double test test-mpi   # both suites in the REAL=double build
   make COMM=mpi debug               # ASan/UBSan suite; OpenMPI's own leaks suppressed (tests/mpi/lsan.supp)
   make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); compile only so far
   ```
