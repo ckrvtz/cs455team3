@@ -86,6 +86,14 @@
 // zero; model-level tests bound it, they do not compare it relatively.
 // Determinism (D-B3): cuBLAS is bit-reproducible on one GPU and stream, and
 // every reduction in the row kernels has a fixed order.
+//
+// ATTENTION=causal (ROADMAP_MPI.md D-M17, M3.6): the build defines
+// TSLM_ATTENTION_CAUSAL and ops::attention_forward/backward forward to the
+// B6.3 causal-tile implementation (causal::attention_*, attention_causal_cuda.cu:
+// the same masked-softmax kernels, the four products on the bespoke batched
+// GEMM that skips the tiles above the diagonal). Same arguments, shapes and
+// overwrite/accumulate semantics; selected at compile time only (CLAUDE.md
+// §4.10). The cuBLAS bodies below are compiled only in the default build.
 #include "tslm/ops.h"
 
 #include <cmath>
@@ -93,6 +101,10 @@
 #include "blas_cuda.cuh"
 #include "cuda_common.cuh"
 #include "attention_softmax.cuh"
+
+#if defined(TSLM_ATTENTION_CAUSAL)
+#include "tslm/attention_causal.h"
+#endif
 
 namespace tslm {
 namespace ops {
@@ -175,6 +187,9 @@ void causal_softmax_backward(real_t* d, const real_t* att, size_t rows, size_t T
 }  // namespace detail
 
 void attention_forward(real_t* out, real_t* att, const real_t* qkv, int B, int T, int C, int NH) {
+#if defined(TSLM_ATTENTION_CAUSAL)
+    causal::attention_forward(out, att, qkv, B, T, C, NH);
+#else
     if (B <= 0 || T <= 0 || C <= 0) return;
     CHECK(NH > 0 && C % NH == 0, "attention_forward: C=%d not divisible by NH=%d", C, NH);
     const int hs = C / NH, C3 = 3 * C;
@@ -198,10 +213,14 @@ void attention_forward(real_t* out, real_t* att, const real_t* qkv, int B, int T
         real_t* out_b = out + size_t(b) * Ts * Cs;
         cuda::gemm_rm_strided_batched(false, false, T, hs, T, one, att_b, T, TT, v, C3, hs, zero, out_b, C, hs, NH);
     }
+#endif
 }
 
 void attention_backward(real_t* dqkv, real_t* scratch, const real_t* dout, const real_t* qkv, const real_t* att, int B,
                         int T, int C, int NH) {
+#if defined(TSLM_ATTENTION_CAUSAL)
+    causal::attention_backward(dqkv, scratch, dout, qkv, att, B, T, C, NH);
+#else
     if (B <= 0 || T <= 0 || C <= 0) return;
     CHECK(NH > 0 && C % NH == 0, "attention_backward: C=%d not divisible by NH=%d", C, NH);
     const int hs = C / NH, C3 = 3 * C;
@@ -235,6 +254,7 @@ void attention_backward(real_t* dqkv, real_t* scratch, const real_t* dout, const
         cuda::gemm_rm_strided_batched(false, false, T, hs, T, scale, d_b, T, TT, q + Cs, C3, hs, one, dq, C3, hs, NH);
         cuda::gemm_rm_strided_batched(true, false, T, hs, T, scale, d_b, T, TT, q, C3, hs, one, dq + Cs, C3, hs, NH);
     }
+#endif
 }
 
 }  // namespace ops

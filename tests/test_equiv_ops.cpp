@@ -774,6 +774,46 @@ TEST(causal_attention_forward) { attention_fwd_sweep("causal_attention_forward",
 TEST(causal_attention_backward) { attention_bwd_sweep("causal_attention_backward", causal::attention_backward); }
 #endif
 
+#if defined(TSLM_ATTENTION_CAUSAL)
+// M3.6 (D-M17): in an ATTENTION=causal build, ops::attention_* ARE the
+// causal-tile products: out, att and dqkv bit-identical to causal::attention_*
+// on the same inputs (the sweeps above then check both against serial).
+TEST(attention_causal_build_wiring) {
+    const int cases[][4] = {{3, 7, 32, 2}, {2, 256, 128, 4}};
+    const auto same = [](const Vec& a, const Vec& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(real_t)) == 0;
+    };
+    Rng rng(2027);
+    for (const auto& c : cases) {
+        const int B = c[0], T = c[1], C = c[2], NH = c[3];
+        const size_t BT = size_t(B) * T, Q3 = BT * 3 * C, A = size_t(B) * NH * T * T;
+        const Vec qkv = randn(rng, Q3), dout = randn(rng, BT * C), dqkv0 = randn(rng, Q3, 0.1);
+        DevBuf<real_t> d_qkv(qkv), d_dout(dout);
+        Vec out[2], att[2], dqkv[2];
+        for (int k = 0; k < 2; ++k) {
+            DevBuf<real_t> d_out{Vec(BT * C)}, d_att{Vec(A)}, d_dqkv{dqkv0}, d_scratch{Vec(A)};
+            if (k == 0) {
+                ops::attention_forward(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
+                ops::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), d_dout.ptr(), d_qkv.ptr(), d_att.ptr(), B, T,
+                                        C, NH);
+            } else {
+                causal::attention_forward(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
+                causal::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), d_dout.ptr(), d_qkv.ptr(), d_att.ptr(), B,
+                                           T, C, NH);
+            }
+            out[k] = d_out.to_host();
+            att[k] = d_att.to_host();
+            dqkv[k] = d_dqkv.to_host();
+        }
+        std::printf("    B=%d T=%d C=%d NH=%d: ops:: vs causal:: out/att/dqkv bit-identical: %d/%d/%d\n", B, T, C, NH,
+                    int(same(out[0], out[1])), int(same(att[0], att[1])), int(same(dqkv[0], dqkv[1])));
+        EXPECT_TRUE(same(out[0], out[1]));
+        EXPECT_TRUE(same(att[0], att[1]));
+        EXPECT_TRUE(same(dqkv[0], dqkv[1]));
+    }
+}
+#endif
+
 // ---- softmax + cross-entropy (HANDOFF: losses max rel 1e-6; probs and
 // dlogits rel-L2 1e-6) --------------------------------------------------------
 

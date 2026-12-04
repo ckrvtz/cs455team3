@@ -1,9 +1,10 @@
 // attention_causal.h: causal-tile attention (ROADMAP_CUDA.md B6.3, optional;
 // §5.6). A comparison exercise against the cuBLAS full-tile attention of
 // src/ops/attention_cuda.cu: the same ops, with the products on a bespoke
-// batched GEMM that skips the work above the causal diagonal. NOT used by the
-// model (D-B2: the model's attention products are cuBLAS). Not a contract
-// header.
+// batched GEMM that skips the work above the causal diagonal. The model uses
+// it only in ATTENTION=causal builds (ROADMAP_MPI.md D-M17, M3.6), where
+// ops::attention_* forward to it (src/ops/attention_cuda.cu); the default
+// build's products stay cuBLAS (D-B2). Not a contract header.
 //
 // CUDA BUILD ONLY: the definitions are in src/ops/attention_causal_cuda.cu,
 // which only BACKEND=cuda compiles. Host code that calls these guards the call

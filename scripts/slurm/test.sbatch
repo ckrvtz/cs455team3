@@ -27,6 +27,9 @@
 #                 sizes above the job's task count are dropped
 # CUDA_MPI_TEST_NP world sizes of the CUDA multi-rank suite (default: the
 #                 GPUs visible on the node)
+# TEST_ATTENTION  attention modes of the cuda set, run in turn (D-M17):
+#                 default "cublas"; "cublas causal" also runs every cuda
+#                 step with ATTENTION=causal (the causal-tile builds)
 # make test-mpi launches with mpirun through scripts/mpi_local.sh (timeout
 # MPI_TEST_TIMEOUT per program); MPIRUN_FLAGS come from mpirun_flags
 # (common.sh). Every step runs; the job fails at the end if any failed.
@@ -34,6 +37,10 @@
 . "${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
 
 TEST_SET=${TEST_SET:-auto}
+TEST_ATTENTION=${TEST_ATTENTION:-cublas}
+for a in $TEST_ATTENTION; do
+    case $a in cublas|causal) ;; *) die "TEST_ATTENTION must list cublas and/or causal (got '$TEST_ATTENTION')" ;; esac
+done
 NTASKS=$(job_ntasks)
 NODES=$(job_nodes)
 case $TEST_SET in
@@ -72,11 +79,15 @@ for set in $SETS; do
     else
         have_gpu || die "TEST_SET=$TEST_SET asks for the CUDA suites but no GPU is visible"
         nps=$(fit "${CUDA_MPI_TEST_NP:-$(gpu_count)}")
-        step "cuda: make BACKEND=cuda test" BACKEND=cuda test
-        step "cuda+mpi singletons: make BACKEND=cuda COMM=mpi test" BACKEND=cuda COMM=mpi test
-        step "cuda+mpi double singletons: make BACKEND=cuda COMM=mpi REAL=double test" BACKEND=cuda COMM=mpi REAL=double test
-        step "cuda+mpi multi-rank: np $nps" BACKEND=cuda COMM=mpi test-mpi MPI_TEST_NP="$nps" \
-            MPIRUN_FLAGS="$(mpirun_flags spread)"
+        for a in $TEST_ATTENTION; do
+            A="ATTENTION=$a"
+            step "cuda ($a): make BACKEND=cuda $A test" BACKEND=cuda "$A" test
+            step "cuda+mpi singletons ($a): make BACKEND=cuda COMM=mpi $A test" BACKEND=cuda COMM=mpi "$A" test
+            step "cuda+mpi double singletons ($a): make BACKEND=cuda COMM=mpi REAL=double $A test" \
+                BACKEND=cuda COMM=mpi REAL=double "$A" test
+            step "cuda+mpi multi-rank ($a): np $nps" BACKEND=cuda COMM=mpi "$A" test-mpi MPI_TEST_NP="$nps" \
+                MPIRUN_FLAGS="$(mpirun_flags spread)"
+        done
     fi
 done
 echo "== test.sbatch: $pass steps passed, $fail failed"

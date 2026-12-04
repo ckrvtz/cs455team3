@@ -14,7 +14,9 @@
 #         (bin/mpi-double/)
 #   cuda  BACKEND=cuda (bin/cuda-float/), BACKEND=cuda COMM=mpi
 #         (bin/mpi-cuda-float/), BACKEND=cuda COMM=mpi REAL=double
-#         (bin/mpi-cuda-double/)
+#         (bin/mpi-cuda-double/), and the causal-tile attention builds
+#         (D-M17) BACKEND=cuda ATTENTION=causal (bin/cuda-causal-float/),
+#         BACKEND=cuda COMM=mpi ATTENTION=causal (bin/mpi-cuda-causal-float/)
 #   all   cpu, then cuda
 #   auto  cpu, plus cuda when nvcc ($NVCC, else nvcc on PATH) is found
 # "Clean" is per configuration: build/<mode>-<backend>-<comm>-<real>/ is
@@ -30,7 +32,8 @@
 BUILD_SET=${BUILD_SET:-auto}
 JOBS=${JOBS:-${SLURM_CPUS_PER_TASK:-$(nproc)}}
 CPU_CFGS=("" "COMM=mpi" "COMM=mpi REAL=double")
-CUDA_CFGS=("BACKEND=cuda" "BACKEND=cuda COMM=mpi" "BACKEND=cuda COMM=mpi REAL=double")
+CUDA_CFGS=("BACKEND=cuda" "BACKEND=cuda COMM=mpi" "BACKEND=cuda COMM=mpi REAL=double"
+           "BACKEND=cuda ATTENTION=causal" "BACKEND=cuda COMM=mpi ATTENTION=causal")
 case $BUILD_SET in
     cpu) CFGS=("${CPU_CFGS[@]}") ;;
     cuda) CFGS=("${CUDA_CFGS[@]}") ;;
@@ -43,15 +46,16 @@ esac
 
 job_header "build.sbatch: BUILD_SET=$BUILD_SET, make -j $JOBS"
 
-# The Makefile's CFG_TAG (release-<BACKEND>-<COMM>-<REAL>) of a make argument list.
+# The Makefile's CFG_TAG (release-<BACKEND>-<COMM>-<REAL>[-causal]) of a make argument list.
 cfg_tag() {
-    local backend=cpu comm=serial real=float a
+    local backend=cpu comm=serial real=float attn="" a
     for a in "$@"; do
         case $a in
             BACKEND=*) backend=${a#*=} ;; COMM=*) comm=${a#*=} ;; REAL=*) real=${a#*=} ;;
+            ATTENTION=causal) attn=-causal ;;
         esac
     done
-    echo "release-$backend-$comm-$real"
+    echo "release-$backend-$comm-$real$attn"
 }
 
 pass=0 fail=0 failed=""

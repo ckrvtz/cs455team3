@@ -602,9 +602,10 @@ run on a cluster.**
   - **T-M3:** the official scaling grid;
   - **T-M4:** the large-dataset preset and token budget;
   - **T-M5:** the default attention mode of the cluster CUDA runs.
-- **Causal-tile attention.** The causal-tile builds and rows (D-M17) exist
-  only after M3.6. Until then, every CUDA row is full-tile cuBLAS, and the
-  tables say so.
+- **Causal-tile attention.** The causal-tile builds and rows (D-M17) are
+  the `ATTENTION=causal` builds of M3.6 (`bin/cuda-causal-float/`,
+  `bin/mpi-cuda-causal-float/`; versions `cuda_causal`, `mpi_cuda_causal`).
+  Every other CUDA row is full-tile cuBLAS, and every table names its mode.
 - **Data.** The token files go onto the cluster by the M4.3 procedure
   (`scripts/slurm/README.md` section 2: download and prepare there, or
   copy from the M2000M machine; both end with a SHA-256 check against
@@ -665,8 +666,8 @@ CLUSTER_ENV=scripts/slurm/cluster.env.local EQUIV_NPS=2 EQUIV_PRESETS=smoke bash
 `bench/allreduce_<version>_<TAG>.csv`. `bench.sh` writes a
 `.manifest.txt` beside each CSV.
 
-- **Versions:** `serial`, `cuda`, `mpi`, `mpi_cuda`. With M3.6, also
-  `cuda_causal` and `mpi_cuda_causal`.
+- **Versions:** `serial`, `cuda`, `mpi`, `mpi_cuda`, and the causal-tile
+  builds `cuda_causal` and `mpi_cuda_causal` (M3.6).
 - **TAG:** one series per submission, so that `scripts/speedup.sh`, which
   reads the last rows of a file, never mixes geometries.
   - `<CLUSTER_NAME>` (bench.sbatch's default): the main series. This is

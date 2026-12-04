@@ -16,6 +16,8 @@
 #   make BACKEND=cuda COMM=mpi CUDA + MPI -> bin/mpi-cuda-float/train_mpi_cuda (compile only until M3.1)
 #                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
 #                              MPICXX= select the tools
+#   make BACKEND=cuda ATTENTION=causal   causal-tile attention products (D-M17) -> bin/cuda-causal-float/
+#                              (COMM=mpi: bin/mpi-cuda-causal-float/); the default is ATTENTION=cublas
 #   make dist                  submission tarball (fails if Python files remain)
 #   make MODE=profile          dev-only gprof build (release flags + -pg) -> bin/profile-float/
 #   make clean
@@ -30,6 +32,12 @@ BACKEND ?= cpu
 COMM    ?= serial
 REAL    ?= float
 MODE    ?= release
+# CUDA attention products (ROADMAP_MPI.md D-M17, M3.6): cublas (the default,
+# D-B2) or causal (the B6.3 causal-tile products of
+# src/ops/attention_causal_cuda.cu). Compile-time only: causal becomes
+# -DTSLM_ATTENTION_CAUSAL and is part of the configuration tag, the target
+# stamp and the app directory (bin/cuda-causal-<real>/, bin/mpi-cuda-causal-<real>/).
+ATTENTION ?= cublas
 
 # ---- validate values (combinations are checked by #error in build_config.h)
 ifeq ($(filter $(BACKEND),cpu cuda),)
@@ -43,6 +51,17 @@ $(error REAL must be float or double (got '$(REAL)'))
 endif
 ifeq ($(filter $(MODE),release debug profile),)
 $(error MODE must be release, debug or profile (got '$(MODE)'))
+endif
+ifeq ($(filter $(ATTENTION),cublas causal),)
+$(error ATTENTION must be cublas or causal (got '$(ATTENTION)'))
+endif
+# Serial attention already computes only the causal triangle, so the option
+# exists only for CUDA builds. `make equiv ATTENTION=causal` is the exception:
+# equiv builds the serial side itself without ATTENTION (scripts/equiv.sh).
+ifeq ($(BACKEND)-$(ATTENTION),cpu-causal)
+ifneq ($(filter-out clean dist equiv,$(or $(MAKECMDGOALS),all)),)
+$(error ATTENTION=causal selects the causal-tile CUDA attention; it needs BACKEND=cuda (serial attention is already triangular))
+endif
 endif
 
 # ---- toolchain and flags
@@ -88,7 +107,8 @@ CPPFLAGS := -Iinclude -MMD -MP \
             -DTSLM_BACKEND_$(shell echo $(BACKEND) | tr a-z A-Z) \
             -DTSLM_COMM_$(shell echo $(COMM) | tr a-z A-Z) \
             -DTSLM_REAL_$(shell echo $(REAL) | tr a-z A-Z) \
-            -DTSLM_BUILD_MODE='"$(MODE)"'
+            -DTSLM_BUILD_MODE='"$(MODE)"' \
+            $(if $(filter causal,$(ATTENTION)),-DTSLM_ATTENTION_CAUSAL)
 
 ifeq ($(MODE),release)
 # -O3 -march=native only; -ffast-math is forbidden (CLAUDE.md §1.5).
@@ -157,7 +177,9 @@ RACECHECK_EXCLUDE  ?= kns=gemm
 RACECHECK_WORK_CAP ?= 33554432
 
 # ---- output locations
-CFG_TAG   := $(MODE)-$(BACKEND)-$(COMM)-$(REAL)
+# ATTENTION=causal adds -causal (D-M17); the default tag is unchanged.
+ATTN_TAG  := $(if $(filter causal,$(ATTENTION)),-causal)
+CFG_TAG   := $(MODE)-$(BACKEND)-$(COMM)-$(REAL)$(ATTN_TAG)
 BUILD_DIR := build/$(CFG_TAG)
 
 # Code-generation target stamp: with -march=native the objects are specific
@@ -181,21 +203,25 @@ ifeq ($(COMM),mpi)
 TARGET_ID    := $(TARGET_ID) mpi:$(shell { $(MPICXX) --showme 2>/dev/null || $(MPICXX) -show 2>/dev/null; \
                   ompi_info --version 2>/dev/null | head -n 1; } | cksum | cut -d' ' -f1)
 endif
+# The attention mode (D-M17) is in the tag already; record it in the stamp too.
+TARGET_ID    := $(TARGET_ID) attention:$(ATTENTION)
 TARGET_STAMP := $(BUILD_DIR)/target.stamp
 # App directories (ROADMAP §4.1, ROADMAP_CUDA §4.2, ROADMAP_MPI D-M6). The
 # release float serial CPU build puts apps in bin/; every other serial CPU
 # mode/precision gets bin/<mode>-<real>/. The other builds never share a
 # directory with it or with each other: bin/<prefix><real>/ for release and
 # bin/<prefix><mode>-<real>/ otherwise, with the prefix cuda- (CUDA),
-# mpi- (CPU + MPI) or mpi-cuda- (CUDA + MPI).
-# bin_dir(MODE,BACKEND,COMM,REAL):
-bin_prefix = $(if $(filter cuda-serial,$(1)-$(2)),cuda-,$(if $(filter cpu-mpi,$(1)-$(2)),mpi-,mpi-cuda-))
-bin_dir    = $(if $(filter cpu-serial,$(2)-$(3)),$(if $(filter release-float,$(1)-$(4)),bin,bin/$(1)-$(4)),bin/$(call bin_prefix,$(2),$(3))$(if $(filter release,$(1)),,$(1)-)$(4))
-BIN_DIR   := $(call bin_dir,$(MODE),$(BACKEND),$(COMM),$(REAL))
+# mpi- (CPU + MPI) or mpi-cuda- (CUDA + MPI), followed by causal- with
+# ATTENTION=causal (D-M17): bin/cuda-causal-float/, bin/mpi-cuda-causal-debug-double/.
+# bin_dir(MODE,BACKEND,COMM,REAL,ATTENTION):
+bin_prefix = $(if $(filter cuda-serial,$(1)-$(2)),cuda-,$(if $(filter cpu-mpi,$(1)-$(2)),mpi-,mpi-cuda-))$(if $(filter causal,$(3)),causal-)
+bin_dir    = $(if $(filter cpu-serial,$(2)-$(3)),$(if $(filter release-float,$(1)-$(4)),bin,bin/$(1)-$(4)),bin/$(call bin_prefix,$(2),$(3),$(5))$(if $(filter release,$(1)),,$(1)-)$(4))
+BIN_DIR   := $(call bin_dir,$(MODE),$(BACKEND),$(COMM),$(REAL),$(ATTENTION))
 # Check, on every make run, that no two configurations (every MODE x BACKEND
-# x COMM x REAL, including ones make refuses) share an app directory.
-ALL_CFGS     := $(foreach m,release debug profile,$(foreach b,cpu cuda,$(foreach c,serial mpi,$(foreach r,float double,$(m):$(b):$(c):$(r)))))
-ALL_BIN_DIRS := $(foreach x,$(ALL_CFGS),$(call bin_dir,$(word 1,$(subst :, ,$(x))),$(word 2,$(subst :, ,$(x))),$(word 3,$(subst :, ,$(x))),$(word 4,$(subst :, ,$(x)))))
+# x COMM x REAL, and both attention modes of the CUDA builds, including ones
+# make refuses) share an app directory.
+ALL_CFGS     := $(foreach m,release debug profile,$(foreach b,cpu cuda,$(foreach c,serial mpi,$(foreach r,float double,$(m):$(b):$(c):$(r):cublas $(if $(filter cuda,$(b)),$(m):$(b):$(c):$(r):causal)))))
+ALL_BIN_DIRS := $(foreach x,$(ALL_CFGS),$(call bin_dir,$(word 1,$(subst :, ,$(x))),$(word 2,$(subst :, ,$(x))),$(word 3,$(subst :, ,$(x))),$(word 4,$(subst :, ,$(x))),$(word 5,$(subst :, ,$(x)))))
 ifneq ($(words $(ALL_BIN_DIRS)),$(words $(sort $(ALL_BIN_DIRS))))
 $(error Makefile: two configurations share an app directory: $(ALL_BIN_DIRS))
 endif
@@ -322,11 +348,14 @@ debug:
 # reach the CUDA build. EQUIV_B=mpi / mpi_cuda (M2.3; ROADMAP_MPI §6.3):
 # serial at global batch EQUIV_GB vs EQUIV_NP ranks at EQUIV_GB / EQUIV_NP,
 # launched through scripts/mpi_local.sh with MPIRUN and MPIRUN_FLAGS.
+# ATTENTION=causal (M3.6, D-M17) selects the causal-tile build for a CUDA
+# side b (cuda, mpi_cuda); side a stays the serial build.
 EQUIV_B  ?= cuda
 EQUIV_NP ?= 4
 EQUIV_GB ?= 32
 equiv:
 	EQUIV_B=$(EQUIV_B) EQUIV_NP=$(EQUIV_NP) EQUIV_GB=$(EQUIV_GB) MPIRUN=$(MPIRUN) MPIRUN_FLAGS="$(MPIRUN_FLAGS)" \
+	  ATTENTION=$(ATTENTION) \
 	  NVCC=$(NVCC) CUDA_ARCH=$(CUDA_ARCH) NVCC_CCBIN=$(NVCC_CCBIN) scripts/equiv.sh
 
 # CUDA only (ROADMAP_CUDA §4.2, §6 item 6; B5.3):

@@ -12,7 +12,10 @@
 // --impl causal (CUDA build only; B6.3) times the causal-tile attention of
 // include/tslm/attention_causal.h; its rows have version "cuda_causal".
 // --impl cublas (the default) is ops::attention_* (in the CUDA build, the
-// cuBLAS full-tile attention the model uses).
+// cuBLAS full-tile attention the model uses). An ATTENTION=causal build
+// (D-M17) has no cuBLAS attention products: there ops::attention_* are the
+// causal-tile ones, --impl defaults to causal and cublas is refused, and the
+// rows keep version "cuda_causal".
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +24,7 @@
 #include "tslm/attention_bench.h"
 #include "tslm/backend.h"
 #include "tslm/bench.h"
+#include "tslm/build_config.h"
 #include "tslm/common.h"
 #include "tslm/train.h"
 
@@ -43,7 +47,8 @@ int main(int argc, char** argv) {
     dev_init(0);
     long B = 32, T = 256, C = 128, NH = 4, warmup = 3, reps = 10, seed = 1337;
     std::string out, machine_id = default_machine_id();
-    std::string impl = "cublas";
+    const bool causal_build = std::string(BUILD_ATTENTION) == "causal";
+    std::string impl = causal_build ? "causal" : "cublas";
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         CHECK(i + 1 < argc, "missing value for '%s'", a.c_str());
@@ -62,11 +67,15 @@ int main(int argc, char** argv) {
     }
     CHECK(!out.empty(), "--out <csv> is required");
     CHECK(impl == "cublas" || impl == "causal", "--impl must be cublas or causal (got '%s')", impl.c_str());
+    CHECK(!causal_build || impl == "causal",
+          "--impl cublas: this ATTENTION=causal build has no cuBLAS attention products (D-M17); use the default "
+          "build's bench_attention");
     CHECK(machine_id.find(',') == std::string::npos, "--machine_id must not contain commas");
 
     AttentionBenchRow r = run_attention_bench(int(B), int(T), int(C), int(NH), int(warmup), int(reps), uint64_t(seed),
                                               impl == "causal");
-    r.version = std::string(build_version()) + (impl == "causal" ? "_causal" : "");
+    // build_version() already ends in _causal in an ATTENTION=causal build.
+    r.version = std::string(build_version()) + (impl == "causal" && !causal_build ? "_causal" : "");
     r.device = dev_name();
     for (char& ch : r.device)
         if (ch == ',') ch = ';';

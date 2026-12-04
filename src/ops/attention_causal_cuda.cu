@@ -1,7 +1,9 @@
 // attention_causal_cuda.cu: causal-tile attention (ROADMAP_CUDA.md B6.3,
 // optional; §5.6). A comparison exercise against the cuBLAS full-tile
-// attention of attention_cuda.cu, for the report; NOT used by the model
-// (D-B2), which calls ops::attention_*. Declared in include/tslm/attention_causal.h.
+// attention of attention_cuda.cu, for the report. The model uses it only in
+// ATTENTION=causal builds (ROADMAP_MPI.md D-M17, M3.6), where ops::attention_*
+// forward here; the default build's products stay cuBLAS (D-B2). Declared in
+// include/tslm/attention_causal.h.
 //
 // The cuBLAS version computes every product over full T x T tiles, about 2x
 // the triangular arithmetic of serial attention (attention_cpu.cpp). Here the

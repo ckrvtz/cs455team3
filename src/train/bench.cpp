@@ -73,9 +73,15 @@ bool append_bench_row(const std::string& path, const BenchRow& r, std::string* e
     return ok;
 }
 
+// The causal-tile builds (ATTENTION=causal, D-M17) get their own versions,
+// as bench/attention_cuda.csv already uses cuda_causal.
 const char* build_version() {
-#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
+#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI) && defined(TSLM_ATTENTION_CAUSAL)
+    return "mpi_cuda_causal";
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
     return "mpi_cuda";
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_ATTENTION_CAUSAL)
+    return "cuda_causal";
 #elif defined(TSLM_BACKEND_CUDA)
     return "cuda";
 #elif defined(TSLM_COMM_MPI)

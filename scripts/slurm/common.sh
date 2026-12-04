@@ -51,7 +51,9 @@
 #                          LAUNCH_CMD (its LAUNCH) and exports MPIRUN_FLAGS
 #                          and MPI_TIMEOUT
 #   version_make <v>       make arguments of version v: serial, cuda, mpi,
-#                          mpi_cuda (ROADMAP_MPI.md §7 item 7)
+#                          mpi_cuda (ROADMAP_MPI.md §7 item 7), and the
+#                          causal-tile CUDA builds cuda_causal, mpi_cuda_causal
+#                          (ATTENTION=causal, D-M17)
 #   version_bin <v>        its release bin directory (bin, bin/cuda-float, ...)
 #   version_train <v>      its training app (train_serial, train_cuda, ...)
 #   stage_data             sets TRAIN_BIN and VAL_BIN: DATA_DIR/{train,val}.bin,
@@ -174,19 +176,22 @@ launch() {
 version_make() {
     case $1 in
         serial) echo "" ;; cuda) echo "BACKEND=cuda" ;; mpi) echo "COMM=mpi" ;; mpi_cuda) echo "BACKEND=cuda COMM=mpi" ;;
-        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda)" ;;
+        cuda_causal) echo "BACKEND=cuda ATTENTION=causal" ;; mpi_cuda_causal) echo "BACKEND=cuda COMM=mpi ATTENTION=causal" ;;
+        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda, cuda_causal, mpi_cuda_causal)" ;;
     esac
 }
 version_bin() {
     case $1 in
         serial) echo bin ;; cuda) echo bin/cuda-float ;; mpi) echo bin/mpi-float ;; mpi_cuda) echo bin/mpi-cuda-float ;;
-        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda)" ;;
+        cuda_causal) echo bin/cuda-causal-float ;; mpi_cuda_causal) echo bin/mpi-cuda-causal-float ;;
+        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda, cuda_causal, mpi_cuda_causal)" ;;
     esac
 }
 version_train() {
     case $1 in
-        serial) echo train_serial ;; cuda) echo train_cuda ;; mpi) echo train_mpi ;; mpi_cuda) echo train_mpi_cuda ;;
-        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda)" ;;
+        serial) echo train_serial ;; cuda|cuda_causal) echo train_cuda ;; mpi) echo train_mpi ;;
+        mpi_cuda|mpi_cuda_causal) echo train_mpi_cuda ;;
+        *) die "unknown version '$1' (serial, cuda, mpi, mpi_cuda, cuda_causal, mpi_cuda_causal)" ;;
     esac
 }
 

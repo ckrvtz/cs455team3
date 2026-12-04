@@ -22,6 +22,10 @@
 # NVCC_CCBIN on the M2000M machine). Environment: BIN (default
 # bin/cuda-float), DATA (default data/train.bin), STEPS (default 13),
 # NVPROF (default nvprof).
+# ATTENTION=causal builds (bin/cuda-causal-*, D-M17) are refused:
+# nvprof_ops.awk finds the attention GEMMs as the cuBLAS launches around the
+# softmax kernels, and the causal-tile products are not cuBLAS, so its per-op
+# table would be wrong. Their model-level timing comes from scripts/bench.sh.
 set -euo pipefail
 OUT=${1:-docs/profile/cuda_W-A_nvprof.txt}
 BIN=${BIN:-bin/cuda-float}
@@ -34,6 +38,7 @@ WORK=runs/profile_cuda
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 [[ -x "$BIN/bench" ]] || { echo "no $BIN/bench: build it first (make BACKEND=cuda)" >&2; exit 1; }
+[[ "$BIN" != *causal* ]] || { echo "$BIN: per-op attribution (nvprof_ops.awk) supports only the cuBLAS attention build; time ATTENTION=causal builds with scripts/bench.sh" >&2; exit 1; }
 [[ "$STEPS" =~ ^[0-9]+$ && "$STEPS" -gt 3 ]] || { echo "STEPS must be an integer > 3 (bench discards 3 warmup steps)" >&2; exit 1; }
 command -v "$NVPROF" > /dev/null || { echo "'$NVPROF' not found (set NVPROF=/path/to/nvprof)" >&2; exit 1; }
 cfg() { sed -n "s/^$1=//p" "$CONFIG" | tail -1; }

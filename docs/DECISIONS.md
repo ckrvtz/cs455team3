@@ -5881,3 +5881,48 @@ of this awk edit.
 
 **Status:** M3.5's DoD is met at V3. The ROADMAP_MPI §12 gate item "M3.5
 and M3.6 verified on a GPU" stays open until M3.6.
+
+## 2026-12-04: M3.6 `ATTENTION=cublas|causal` build option (D-M17), code; NOT RUN ON A GPU
+
+**Change.** A compile-time option makes the model's attention use the B6.3
+causal-tile products.
+
+| File | What |
+|---|---|
+| `Makefile` | `ATTENTION ?= cublas`; `causal` adds `-DTSLM_ATTENTION_CAUSAL` and `-causal` to the build tag, and `causal-` to the app directory prefix (`bin/cuda-causal-<real>/`, `bin/mpi-cuda-causal-<real>/`, `bin/cuda-causal-debug-float/`, ...). The target stamp records the mode. The app-directory uniqueness check now includes both modes. `ATTENTION=causal` with `BACKEND=cpu` is a `$(error)`, except for the goal `equiv`, whose script builds the serial side itself. `make equiv` passes `ATTENTION` through. |
+| `src/ops/attention_cuda.cu` | Under `TSLM_ATTENTION_CAUSAL`, `ops::attention_forward/backward` call `causal::attention_*`; the cuBLAS bodies are compiled only in the default build. |
+| `include/tslm/build_config.h`, `src/common/build_config.cpp` | `BUILD_ATTENTION` (`cublas`, `causal`, or `triangular` on CPU); an `#error` for the define without CUDA. CUDA builds append ` attention=cublas|causal` to `build_description()`. |
+| `src/train/bench.cpp`, `apps/bench.cpp` | `build_version()` returns `cuda_causal` / `mpi_cuda_causal` in causal builds. `bench` refuses a `--version` whose `_causal` suffix disagrees with the build. |
+| `apps/bench_attention.cpp` | In a causal build, `--impl` defaults to `causal`, `cublas` is refused (that build has no cuBLAS attention), and rows keep version `cuda_causal`. |
+| `tests/test_build.cpp`, `tests/test_bench.cpp`, `tests/test_equiv_ops.cpp` | The mode reaches the code and the version. The new `attention_causal_build_wiring` test (causal builds only) checks that `ops::` out/att/dqkv are bit-identical to `causal::`. |
+| `scripts/equiv.sh`, `scripts/speedup.sh`, `scripts/profile_cuda.sh` | `ATTENTION=causal` for `equiv` (side b only; output `runs/equiv-causal/`, `runs/equiv-mpi_cuda-causal/`) and `speedup` (expects `cuda_causal` rows; the table states the mode). `profile_cuda.sh` refuses causal binaries. |
+| `scripts/slurm/*` | Versions `cuda_causal` and `mpi_cuda_causal` (`common.sh`), built by `build.sbatch` and benched by default with a GPU (`bench.sbatch`; no extra `bench_allreduce`); `TEST_ATTENTION` and `EQUIV_ATTENTION` in `test.sbatch` and `equiv.sbatch`; `TRAIN_VERSION=cuda_causal` in `train.sbatch`. |
+| `README.md`, `scripts/slurm/README.md`, `docs/RUNS.md`, `docs/PROFILE_CUDA.md` | Usage, outputs and the measurement plan. |
+
+**Decisions within D-M17.**
+- **Manifest record.** The mode is recorded in the `# build:` line
+  (`backend=cuda comm=serial real=float mode=release attention=causal`), not
+  as an `attention=` config line. A manifest's non-`#` lines are a config
+  that `--config` reloads, and an `attention` key there would be an unknown
+  key. The same line reaches the eval and samples headers. CPU builds' build
+  line is unchanged. The default CUDA build's line gains `attention=cublas`
+  (text only).
+- **Rebuild.** The target stamp now ends in `attention:<mode>`, so every
+  existing configuration rebuilds once.
+- **Untouched.** `bench_matmul` and `bench_allreduce` keep
+  `build_version()`, so from a causal build their version carries `_causal`;
+  their own work does not depend on the mode.
+- **No contract change.** The `ops.h` signatures, layouts, log and
+  checkpoint formats are unchanged, and checkpoints load in both modes.
+
+**Verification in the container (V0).** OpenMPI 4.1.6, nvcc 12.0, no GPU;
+results in the M3.6 report.
+
+**Still open (V3, on the M2000M):**
+- in `ATTENTION=causal`: the CUDA suite in float and double, `sanitize`,
+  `make equiv` (smoke and small), `test-mpi` and `make equiv
+  EQUIV_B=mpi_cuda` at np 2;
+- the W-A and W-B CSVs of both modes;
+- the model-level gain in `docs/PROFILE_CUDA.md`.
+
+Until then: NOT RUN ON A GPU.

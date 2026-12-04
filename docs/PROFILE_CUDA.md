@@ -705,3 +705,39 @@ after the after rows (A-B-A):
 - **The change** lies between the two "before" rows: about 3 ms per step on
   both workloads. This is close to D-M16's estimate of about 4 ms, which
   counted the op alone.
+
+## M3.6: causal-tile attention in the model (D-M17)
+
+**Change.** `ATTENTION=causal` is a compile-time option of the CUDA builds
+(`Makefile`; `-DTSLM_ATTENTION_CAUSAL`). In that build
+`ops::attention_forward/backward` (`src/ops/attention_cuda.cu`) call the B6.3
+`causal::attention_*` products: the same masked-softmax kernels, with the
+four products on the bespoke batched GEMM that skips the tiles above the
+diagonal. The default build (`ATTENTION=cublas`) is unchanged. The binaries
+go to `bin/cuda-causal-<real>/` and `bin/mpi-cuda-causal-<real>/`, and
+the bench rows have versions `cuda_causal` and `mpi_cuda_causal`.
+
+- **Numerics.** The same tolerances as cuBLAS against serial (rel-L2 ≤ 1e-5,
+  B6.3). It is deterministic and uses no atomics. The two modes are not
+  bit-identical to each other, so a checkpoint resumed in the other mode
+  follows the cross-build rules (`make equiv`), not bit-exactness.
+- **Estimate (D-M17, from the B6.3 op rows in `bench/attention_cuda.csv`,
+  pre-B6.2 kernels; not measured in the model):** about 14.7 ms per W-A
+  step and about 45.4 ms per W-B step.
+
+**Measurement plan (on the M2000M; the B6.2/M3.5 procedure).**
+- **Builds:** both modes from one clean commit, built from scratch:
+  `rm -rf build/release-cuda-serial-float build/release-cuda-serial-float-causal`.
+- **Rows:**
+  - `bench/cuda_m36_W-{A,B}.csv`: `ATTENTION=cublas` at the M3.6 commit;
+  - `bench/cuda_causal_W-{A,B}.csv`: `ATTENTION=causal`;
+  - `bench/cuda_m36-repeat_W-{A,B}.csv`: cublas again, after the causal
+    rows (A-B-A, for drift).
+- **Conditions:** back to back, with the same CPU governor.
+- **Speedup tables:** `scripts/speedup.sh` in each mode against the same
+  serial rows. Each table states its mode.
+- **Per-op profile:** not available for the causal build.
+  `scripts/profile_cuda.sh` refuses it, because `nvprof_ops.awk` identifies
+  attention by its cuBLAS launches.
+
+**Results.** NOT RUN ON A GPU yet; filled in from the committed CSVs at V3.

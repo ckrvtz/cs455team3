@@ -48,6 +48,12 @@
 #     batches as smoke_val.bin holds; other presets use the config's data/;
 #   - output goes to runs/equiv-<EQUIV_B>/ instead of runs/equiv/.
 #
+# ATTENTION=causal (M3.6, ROADMAP_MPI.md D-M17; EQUIV_B=cuda or mpi_cuda
+# only): side b is the causal-tile build (bin/cuda-causal-float/,
+# bin/mpi-cuda-causal-float/) and output goes to runs/equiv-causal/ or
+# runs/equiv-mpi_cuda-causal/. Side a is always the serial build. Default
+# ATTENTION=cublas: everything as above.
+#
 # Needs data/train.bin and data/val.bin (scripts/download_data.sh, then
 # prepare_data), except for an MPI side with EQUIV_PRESETS=smoke. Builds are
 # run first with make (-j$JOBS). Environment for the CUDA build: NVCC,
@@ -63,6 +69,7 @@ JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 EQUIV_NP=${EQUIV_NP:-4}
 EQUIV_GB=${EQUIV_GB:-32}
 OUT=runs/equiv
+ATTENTION=${ATTENTION:-cublas}
 LOSS_REL=1e-4
 GRAD_REL_L2=1e-3
 VAL_REL=0.01
@@ -70,6 +77,13 @@ VAL_REL=0.01
 case "$EQUIV_B" in cpu|cuda|mpi|mpi_cuda) ;; *) echo "equiv.sh: EQUIV_B must be cpu, cuda, mpi or mpi_cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
 MPI_SIDE=0
 case "$EQUIV_B" in mpi|mpi_cuda) MPI_SIDE=1 OUT=runs/equiv-$EQUIV_B ;; esac
+case "$ATTENTION" in cublas|causal) ;; *) echo "equiv.sh: ATTENTION must be cublas or causal (got '$ATTENTION')" >&2; exit 2 ;; esac
+CAUSAL=
+if [ "$ATTENTION" = causal ]; then
+    case "$EQUIV_B" in cuda|mpi_cuda) ;; *) echo "equiv.sh: ATTENTION=causal needs EQUIV_B=cuda or mpi_cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
+    CAUSAL=causal-
+    if [ "$EQUIV_B" = cuda ]; then OUT=runs/equiv-causal; else OUT=$OUT-causal; fi
+fi
 REPORT=$OUT/report.txt
 A_BATCH=() B_BATCH=() B_LAUNCH=()
 if [ "$MPI_SIDE" = 1 ]; then
@@ -121,18 +135,20 @@ CUDA_VARS=()
 [ -n "${NVCC:-}" ] && CUDA_VARS+=("NVCC=$NVCC")
 [ -n "${NVCC_CCBIN:-}" ] && CUDA_VARS+=("NVCC_CCBIN=$NVCC_CCBIN")
 [ -n "${CUDA_ARCH:-}" ] && CUDA_VARS+=("CUDA_ARCH=$CUDA_ARCH")
-make -j"$JOBS" all
+# ATTENTION is given on every command line: an ATTENTION=causal in the
+# environment (from `make equiv ATTENTION=causal`) must not reach the serial build.
+make -j"$JOBS" ATTENTION=cublas all
 A_DUMP=bin/dump_step A_TRAIN=bin/train_serial
 case "$EQUIV_B" in
 cuda)
-    make -j"$JOBS" BACKEND=cuda ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
-    B_DUMP=bin/cuda-float/dump_step B_TRAIN=bin/cuda-float/train_cuda ;;
+    make -j"$JOBS" BACKEND=cuda ATTENTION="$ATTENTION" ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
+    B_DUMP=bin/cuda-${CAUSAL}float/dump_step B_TRAIN=bin/cuda-${CAUSAL}float/train_cuda ;;
 mpi)
-    make -j"$JOBS" COMM=mpi all
+    make -j"$JOBS" COMM=mpi ATTENTION=cublas all
     B_DUMP=bin/mpi-float/dump_step B_TRAIN=bin/mpi-float/train_mpi ;;
 mpi_cuda)
-    make -j"$JOBS" BACKEND=cuda COMM=mpi ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
-    B_DUMP=bin/mpi-cuda-float/dump_step B_TRAIN=bin/mpi-cuda-float/train_mpi_cuda ;;
+    make -j"$JOBS" BACKEND=cuda COMM=mpi ATTENTION="$ATTENTION" ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
+    B_DUMP=bin/mpi-cuda-${CAUSAL}float/dump_step B_TRAIN=bin/mpi-cuda-${CAUSAL}float/train_mpi_cuda ;;
 *)
     B_DUMP=$A_DUMP B_TRAIN=$A_TRAIN ;;
 esac
@@ -147,6 +163,7 @@ say "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
 if [ "$EQUIV_B" = cuda ] || [ "$EQUIV_B" = mpi_cuda ]; then
     say "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo 'nvidia-smi unavailable')"
     say "nvcc: $("${NVCC:-nvcc}" --version 2>/dev/null | tail -n 1 || echo 'nvcc unavailable')"
+    say "attention (b): $ATTENTION (D-M17; cublas = full-tile cuBLAS products, causal = causal-tile)"
 fi
 if [ "$MPI_SIDE" = 1 ]; then
     say "mpi: $("${MPIRUN:-mpirun}" --version 2>/dev/null | head -n 1); host $(hostname -s 2>/dev/null || echo '?'), $(nproc 2>/dev/null || echo '?') cores; launcher: ${B_LAUNCH[*]} (MPIRUN=${MPIRUN:-mpirun}, MPIRUN_FLAGS=${MPIRUN_FLAGS:-}, MPI_TIMEOUT=$MPI_TIMEOUT s)"

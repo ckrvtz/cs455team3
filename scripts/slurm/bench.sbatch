@@ -15,9 +15,12 @@
 # scripts/bench.sh with BIN, VERSION, NP, SCALING, TAG, MACHINE_ID, DATA,
 # OUT_DIR and LAUNCH set here; rows go to
 # <OUT_DIR>/<version>_<TAG>_<workload>[_np<N>_<scaling>].csv.
-#   BENCH_VERSIONS   serial, cuda, mpi, mpi_cuda (default "serial mpi", plus
-#                    "cuda mpi_cuda" when a GPU is visible). serial and cuda
-#                    run one process (§7 item 7: one cluster core / GPU).
+#   BENCH_VERSIONS   serial, cuda, mpi, mpi_cuda, cuda_causal,
+#                    mpi_cuda_causal (default "serial mpi", plus "cuda
+#                    mpi_cuda cuda_causal mpi_cuda_causal" when a GPU is
+#                    visible: M5.4 measures both attention modes, D-M17).
+#                    serial, cuda and cuda_causal run one process (§7 item
+#                    7: one cluster core / GPU).
 #   BENCH_WORKLOADS  default "W-A W-B" (ROADMAP §12)
 #   BENCH_RUNS       runs per CSV (default 3, ROADMAP §12)
 #   BENCH_SCALING    default "strong weak" (§7 items 4, 5)
@@ -28,8 +31,9 @@
 #   BENCH_PLACEMENT  packed (default): fill each node with the job's tasks
 #                    per node before using the next one; spread: one rank
 #                    per node (needs nodes >= np; §7 item 6's comparison)
-#   BENCH_ALLREDUCE  1 (default): also bench_allreduce for each MPI version
-#                    at each world size >= 2, to
+#   BENCH_ALLREDUCE  1 (default): also bench_allreduce for mpi and mpi_cuda
+#                    (not mpi_cuda_causal: the allreduce does not depend on
+#                    the attention mode) at each world size >= 2, to
 #                    <OUT_DIR>/allreduce_<version>_<TAG>.csv
 #   BENCH_OUT_DIR    default bench/ inside a Slurm job; runs/bench_dryrun
 #                    outside one (container dry runs are never recorded)
@@ -39,8 +43,9 @@
 # (commas removed: it is a CSV field). Rank binding (--bind-to core, or srun
 # --cpu-bind=cores) comes from LAUNCHER_FLAGS in cluster.env. Training data:
 # DATA_DIR, staged to SCRATCH_LOCAL when that is set.
-# Not yet: the causal-tile CUDA rows (bin/cuda-causal-float/, D-M17) come
-# with M3.6.
+# The *_causal versions are the ATTENTION=causal builds (bin/cuda-causal-float/,
+# bin/mpi-cuda-causal-float/; D-M17, M3.6); their rows say so in the version
+# column, and every speedup table built from them names the mode.
 # shellcheck source=scripts/slurm/common.sh
 . "${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
 
@@ -50,7 +55,7 @@ NODES=$(job_nodes)
 TPN=$((NTASKS / NODES))
 GPUS=$(gpu_count)
 default_versions="serial mpi"
-if [ "$GPUS" -gt 0 ]; then default_versions="serial mpi cuda mpi_cuda"; fi
+if [ "$GPUS" -gt 0 ]; then default_versions="serial mpi cuda mpi_cuda cuda_causal mpi_cuda_causal"; fi
 BENCH_VERSIONS=${BENCH_VERSIONS:-$default_versions}
 BENCH_WORKLOADS=${BENCH_WORKLOADS:-W-A W-B}
 BENCH_RUNS=${BENCH_RUNS:-3}
@@ -81,7 +86,7 @@ nodes_for() {
 }
 machine_id() {  # <nodes> <ranks per node> <version>
     local id="$CLUSTER_NAME:${1}n x ${2}r:$CPU_MODEL"
-    case $3 in *cuda) id="$id:$GPU_ID" ;; esac
+    case $3 in *cuda|*cuda_causal) id="$id:$GPU_ID" ;; esac
     echo "$id"
 }
 
@@ -93,9 +98,9 @@ pass=0 fail=0 failed=""
 record() { if "$@"; then pass=$((pass + 1)); else fail=$((fail + 1)) failed="$failed [$*]"; fi; }
 for v in $BENCH_VERSIONS; do
     bin=$(version_bin "$v")
-    case $v in *cuda) [ "$GPUS" -gt 0 ] || die "version $v needs a GPU and none is visible" ;; esac
+    case $v in *cuda|*cuda_causal) [ "$GPUS" -gt 0 ] || die "version $v needs a GPU and none is visible" ;; esac
     [ -x "$bin/bench" ] || die "$bin/bench not found: run build.sbatch first"
-    if [ "$v" = serial ] || [ "$v" = cuda ]; then
+    if [ "$v" = serial ] || [ "$v" = cuda ] || [ "$v" = cuda_causal ]; then
         for w in $BENCH_WORKLOADS; do
             echo "== $v $w (1 process)"
             t=$(launch_timeout) || die "no launch timeout"
@@ -123,7 +128,7 @@ for v in $BENCH_VERSIONS; do
                     DATA="$TRAIN_BIN" LAUNCH="$LAUNCH_CMD" scripts/bench.sh "$w" "$BENCH_RUNS"
             done
         done
-        if [ "$BENCH_ALLREDUCE" = 1 ] && [ "$np" -ge 2 ]; then
+        if [ "$BENCH_ALLREDUCE" = 1 ] && [ "$np" -ge 2 ] && [ "$v" != mpi_cuda_causal ]; then
             echo "== $v bench_allreduce np $np ($mid)"
             record launch "$np" "$nodes" "$bin/bench_allreduce" --machine_id "$mid" \
                 --out "$OUT_DIR/allreduce_${v}_${TAG}.csv"

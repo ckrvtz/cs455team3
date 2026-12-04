@@ -84,8 +84,13 @@ TEST(row_format_and_header) {
 #endif
     // The bench CSV's version column names the build (ROADMAP §12; CUDA rows
     // record version=cuda; MPI builds mpi / mpi_cuda, CLAUDE.md §7).
-#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
+    // ATTENTION=causal builds: cuda_causal / mpi_cuda_causal (D-M17).
+#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI) && defined(TSLM_ATTENTION_CAUSAL)
+    EXPECT_EQ(std::string(build_version()), std::string("mpi_cuda_causal"));
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
     EXPECT_EQ(std::string(build_version()), std::string("mpi_cuda"));
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_ATTENTION_CAUSAL)
+    EXPECT_EQ(std::string(build_version()), std::string("cuda_causal"));
 #elif defined(TSLM_BACKEND_CUDA)
     EXPECT_EQ(std::string(build_version()), std::string("cuda"));
 #elif defined(TSLM_COMM_MPI)

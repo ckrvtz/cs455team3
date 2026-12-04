@@ -205,8 +205,8 @@ make clean               # remove build/, bin/, dist/
   `bin/cuda-…`, `bin/mpi-…` and `bin/mpi-cuda-…` (no two builds share a
   directory; make checks this).
 - **Build directories:** each configuration builds in its own
-  `build/<mode>-<backend>-<comm>-<real>/`, so switching builds never mixes
-  object files.
+  `build/<mode>-<backend>-<comm>-<real>/` (plus `-causal` for
+  `ATTENTION=causal`), so switching builds never mixes object files.
 - **CUDA build (Phase B, complete):** needs the CUDA toolkit 12.x
   (`nvcc`; 13.x cannot target the sm_50 reference GPU).
 
@@ -233,7 +233,32 @@ make clean               # remove build/, bin/, dist/
   ```
 
   A checkpoint written by one build resumes in the other (`--resume`).
-  CUDA timings use full-tile attention (cuBLAS; B4.1).
+  CUDA timings use full-tile attention (cuBLAS; B4.1) unless stated
+  otherwise.
+
+  - **Causal-tile attention build** (M3.6, `ROADMAP_MPI.md` D-M17; compiled
+    in the container, NOT YET RUN ON A GPU): `ATTENTION=causal` makes
+    `attention_forward/backward` use the B6.3 causal-tile products, which
+    skip the work above the causal diagonal, instead of cuBLAS. It is a
+    compile-time option of the CUDA builds with its own directories:
+
+    ```bash
+    make BACKEND=cuda ATTENTION=causal              # bin/cuda-causal-float/ (trainer: train_cuda)
+    make BACKEND=cuda ATTENTION=causal REAL=double  # bin/cuda-causal-double/
+    make BACKEND=cuda COMM=mpi ATTENTION=causal     # bin/mpi-cuda-causal-float/ (trainer: train_mpi_cuda)
+    ```
+
+    - The default stays `ATTENTION=cublas` (the team picks the cluster's
+      mode, T-M5). `ATTENTION=causal` with `BACKEND=cpu` stops make with
+      one message: serial attention is already triangular.
+    - The `test`, `sanitize`, `test-mpi` and `equiv` targets accept the
+      same variable; their GPU runs are pending (M3.6 V3). The equiv
+      output of the causal build goes to `runs/equiv-causal/`.
+    - Manifests and eval/samples headers record the mode in their build
+      line (`... mode=release attention=causal`).
+    - Bench rows have version `cuda_causal` / `mpi_cuda_causal`. `bench`
+      refuses a `--version` that names the other mode, and
+      `ATTENTION=causal scripts/speedup.sh` expects `cuda_causal` rows.
 
   - Variables: `NVCC=/path/to/nvcc`, `CUDA_ARCH=` (default `sm_50`),
     `NVCC_CCBIN=` (nvcc's host compiler; needed when the system g++ is
@@ -586,7 +611,9 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
     with `TAG=testcpu OUT_DIR=<dir> scripts/bench.sh W-C 3`, which wrote
     `<dir>/serial_testcpu_W-C.csv`.
   - `MACHINE_ID` overrides the recorded machine id.
-  - `VERSION=cuda BIN=bin/cuda-float` benchmarks the CUDA build.
+  - `VERSION=cuda BIN=bin/cuda-float` benchmarks the CUDA build;
+    `VERSION=cuda_causal BIN=bin/cuda-causal-float` the causal-tile build
+    (M3.6).
   - `OUT_DIR` and `DATA` set the output directory and token file.
 
 ### MPI benchmarks (M2.4)

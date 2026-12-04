@@ -12,9 +12,11 @@
 #   sbatch -p <PARTITION_CPU> -N 1 -n 8 --export=ALL,TRAIN_CONFIG=configs/small.cfg scripts/slurm/train.sbatch
 #   sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,TRAIN_VERSION=mpi_cuda scripts/slurm/train.sbatch
 # Variables:
-#   TRAIN_VERSION   serial, cuda, mpi (default) or mpi_cuda; serial and cuda
-#                   run one process, the MPI versions one rank per task of
-#                   the job (NP overrides)
+#   TRAIN_VERSION   serial, cuda, mpi (default) or mpi_cuda, or the
+#                   causal-tile CUDA builds cuda_causal / mpi_cuda_causal
+#                   (D-M17; T-M5 picks the mode); serial, cuda and
+#                   cuda_causal run one process, the MPI versions one rank
+#                   per task of the job (NP overrides)
 #   TRAIN_CONFIG    config file (default configs/small.cfg)
 #   RUN_NAME        default <config name>-<version>-np<ranks>; the run is
 #                   RUNS_DIR/RUN_NAME (out_dir = RUNS_DIR)
@@ -50,7 +52,7 @@ TRAIN_AUTO_REQUEUE=${TRAIN_AUTO_REQUEUE:-0}
 bin=$(version_bin "$TRAIN_VERSION")/$(version_train "$TRAIN_VERSION")
 [ -x "$bin" ] || die "$bin not found: run build.sbatch first"
 case $TRAIN_VERSION in
-    serial|cuda) NP=1 ;;
+    serial|cuda|cuda_causal) NP=1 ;;
     *) NP=$(job_ntasks) ;;
 esac
 cfg_name=$(basename "$TRAIN_CONFIG" .cfg)

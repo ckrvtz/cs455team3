@@ -14,11 +14,11 @@ THE CLUSTER.
 | `cluster.env.example` | Template of every cluster parameter. Copy it to `cluster.env` (gitignored) and fill it in. |
 | `survey.sh` | Read-only survey of the cluster (M0.5, M5.1); it fills `cluster.env`. |
 | `common.sh` | Sourced by every job. It loads `cluster.env` (refusing `__FILL_ME__`), runs `module load`, prints the job header (date, commit, host, Slurm geometry, CPU, compilers, OpenMPI, nvcc, GPUs), and launches ranks with a timeout (`launch`). |
-| `build.sbatch` | Clean release builds (`BUILD_SET=cpu`, `cuda`, `all` or `auto`): serial, `COMM=mpi`, `COMM=mpi REAL=double`, `BACKEND=cuda`, `BACKEND=cuda COMM=mpi`, `BACKEND=cuda COMM=mpi REAL=double`. Any compiler warning fails the build. |
-| `test.sbatch` | `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test`, and `make COMM=mpi test-mpi` (ranks packed on one node, then spread across nodes when the job has two or more). The CUDA variants (`TEST_SET`): `make BACKEND=cuda test`, `make BACKEND=cuda COMM=mpi test`, `make BACKEND=cuda COMM=mpi REAL=double test` (double kernels and the gradient check on the GPU) and `test-mpi` at one rank per GPU. |
-| `equiv.sbatch` | `make equiv EQUIV_B=mpi` at np 2, 4, 8 and `EQUIV_B=mpi_cuda` at np = GPUs (`EQUIV_SET`). Each report is kept as `runs/equiv-<B>/report_np<np>_<nodes>n.txt`. |
-| `bench.sbatch` | The ROADMAP_MPI.md §7 grid, on exclusive nodes. For each version, workload, world size and scaling mode it runs `scripts/bench.sh` with `BIN`, `VERSION`, `NP`, `SCALING`, `TAG`, `MACHINE_ID` and `LAUNCH` set, then runs `bench_allreduce`. |
-| `train.sbatch` | A resumable training run. `max_minutes` is the job's time left minus a margin. It resumes from `ckpt_latest.bin`, is `--requeue` friendly, and runs one rank per core (CPU) or per GPU (CUDA). |
+| `build.sbatch` | Clean release builds (`BUILD_SET=cpu`, `cuda`, `all` or `auto`): serial, `COMM=mpi`, `COMM=mpi REAL=double`, `BACKEND=cuda`, `BACKEND=cuda COMM=mpi`, `BACKEND=cuda COMM=mpi REAL=double`, and the causal-tile attention builds `BACKEND=cuda ATTENTION=causal`, `BACKEND=cuda COMM=mpi ATTENTION=causal` (D-M17). Any compiler warning fails the build. |
+| `test.sbatch` | `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test`, and `make COMM=mpi test-mpi` (ranks packed on one node, then spread across nodes when the job has two or more). The CUDA variants (`TEST_SET`): `make BACKEND=cuda test`, `make BACKEND=cuda COMM=mpi test`, `make BACKEND=cuda COMM=mpi REAL=double test` (double kernels and the gradient check on the GPU) and `test-mpi` at one rank per GPU; `TEST_ATTENTION="cublas causal"` runs them in both attention modes (D-M17). |
+| `equiv.sbatch` | `make equiv EQUIV_B=mpi` at np 2, 4, 8 and `EQUIV_B=mpi_cuda` at np = GPUs (`EQUIV_SET`). `EQUIV_ATTENTION="cublas causal"` checks `mpi_cuda` in both attention modes. Each report is kept as `runs/equiv-<B>[-causal]/report_np<np>_<nodes>n.txt`. |
+| `bench.sbatch` | The ROADMAP_MPI.md §7 grid, on exclusive nodes. For each version, workload, world size and scaling mode it runs `scripts/bench.sh` with `BIN`, `VERSION`, `NP`, `SCALING`, `TAG`, `MACHINE_ID` and `LAUNCH` set, then runs `bench_allreduce`. With a GPU the default versions include `cuda_causal` and `mpi_cuda_causal`, so both attention modes are measured (M5.4). |
+| `train.sbatch` | A resumable training run. `max_minutes` is the job's time left minus a margin. It resumes from `ckpt_latest.bin`, is `--requeue` friendly, and runs one rank per core (CPU) or per GPU (CUDA). `TRAIN_VERSION=cuda_causal` / `mpi_cuda_causal` trains with the causal-tile attention. |
 
 Each job's header comment lists its variables. Set them in the environment
 before `sbatch` (it exports the environment by default) or with
@@ -221,10 +221,10 @@ on a cluster.
 | Output | Where |
 |---|---|
 | Job log: header, every command (`$ ...`), summaries | `slurm-<job name>-<job id>.out` in the submit directory (`train.sbatch` appends across requeues). |
-| Build logs | `build/build-<mode>-<backend>-<comm>-<real>.log`. |
-| Binaries | `bin/`, `bin/mpi-float/`, `bin/mpi-double/`, `bin/cuda-float/`, `bin/mpi-cuda-float/`, `bin/mpi-cuda-double/`. |
+| Build logs | `build/build-<mode>-<backend>-<comm>-<real>[-causal].log`. |
+| Binaries | `bin/`, `bin/mpi-float/`, `bin/mpi-double/`, `bin/cuda-float/`, `bin/mpi-cuda-float/`, `bin/mpi-cuda-double/`, `bin/cuda-causal-float/`, `bin/mpi-cuda-causal-float/`. |
 | Multi-rank test logs (expected failures) | `build/<tag>/tests/tmp/*.log`. |
-| Equivalence reports | `runs/equiv-mpi/report_np<np>_<nodes>n.txt`, `runs/equiv-mpi_cuda/...`. |
+| Equivalence reports | `runs/equiv-mpi/report_np<np>_<nodes>n.txt`, `runs/equiv-mpi_cuda/...`, `runs/equiv-mpi_cuda-causal/...`. |
 | Bench CSVs | `bench/<version>_<CLUSTER_NAME>_<workload>[_np<N>_<scaling>].csv` and `bench/allreduce_<version>_<CLUSTER_NAME>.csv`. |
 | Training runs | `RUNS_DIR/<RUN_NAME>/` (`log.csv`, `manifest.txt`, `ckpt_*.bin`). |
 

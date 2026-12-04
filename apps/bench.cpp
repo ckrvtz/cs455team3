@@ -10,11 +10,15 @@
 // header) and rewrites <out without .csv>.manifest.txt with the build and
 // machine metadata, the prewarm record and the resolved config. See
 // include/tslm/bench.h for what is timed; scripts/bench.sh runs a workload 3x.
+// --version defaults to the build's (serial, cuda, mpi, mpi_cuda, and
+// cuda_causal / mpi_cuda_causal for ATTENTION=causal, D-M17); a --version
+// whose _causal suffix disagrees with the build's attention mode is refused.
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "tslm/bench.h"
+#include "tslm/build_config.h"
 #include "tslm/comm.h"
 #include "tslm/config.h"
 #include "tslm/logging.h"
@@ -44,6 +48,11 @@ int main(int argc, char** argv) {
     }
     CHECK(!out.empty(), "--out <bench csv> is required");
     CHECK(machine_id.find(',') == std::string::npos, "--machine_id must not contain commas");
+    // D-M17: causal-tile rows are never filed under the cuBLAS version, or the reverse.
+    const bool causal_version = version.size() >= 7 && version.compare(version.size() - 7, 7, "_causal") == 0;
+    CHECK(causal_version == (std::string(BUILD_ATTENTION) == "causal"),
+          "--version '%s' does not match this build's attention mode '%s' (D-M17; this build's version is '%s')",
+          version.c_str(), BUILD_ATTENTION, build_version());
     const Config cfg = config_from_args_or_die(static_cast<int>(rest.size()), rest.data());
 
     BenchRow row = run_bench(cfg, &opt);

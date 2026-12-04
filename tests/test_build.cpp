@@ -17,8 +17,17 @@ TEST(build_description_matches_constants) {
                                     " mode=";
     EXPECT_EQ(desc.compare(0, want_prefix.size(), want_prefix), 0);
 
-    const std::string mode = desc.substr(desc.rfind('=') + 1);
+    // " mode=<mode>", then " attention=<cublas|causal>" in CUDA builds (D-M17).
+    std::string rest = desc.substr(want_prefix.size());
+    const size_t sp = rest.find(' ');
+    const std::string mode = rest.substr(0, sp);
     EXPECT_TRUE(mode == "release" || mode == "debug");
+    const std::string tail = sp == std::string::npos ? std::string() : rest.substr(sp);
+#if defined(TSLM_BACKEND_CUDA)
+    EXPECT_EQ(tail, std::string(" attention=") + tslm::BUILD_ATTENTION);
+#else
+    EXPECT_EQ(tail, std::string());
+#endif
     EXPECT_EQ(tslm::REAL_IS_DOUBLE, std::strcmp(tslm::BUILD_REAL, "double") == 0);
 }
 
@@ -35,6 +44,20 @@ TEST(backend_and_comm_match_macros) {
     EXPECT_EQ(std::string(tslm::BUILD_COMM), std::string("mpi"));
 #else
     EXPECT_EQ(std::string(tslm::BUILD_COMM), std::string("serial"));
+#endif
+}
+
+// ATTENTION=cublas|causal (D-M17, M3.6) reaches the code: the define exists
+// only in CUDA builds, and BUILD_ATTENTION follows it.
+TEST(attention_mode_matches_macro) {
+    const std::string attention = tslm::BUILD_ATTENTION;
+    std::printf("    attention: %s\n", attention.c_str());
+#if defined(TSLM_ATTENTION_CAUSAL)
+    EXPECT_EQ(attention, std::string("causal"));
+#elif defined(TSLM_BACKEND_CUDA)
+    EXPECT_EQ(attention, std::string("cublas"));
+#else
+    EXPECT_EQ(attention, std::string("triangular"));
 #endif
 }
 

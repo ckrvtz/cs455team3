@@ -4,6 +4,12 @@
 #
 #   scripts/speedup.sh <serial_prefix> <cuda_prefix> [workload ...]
 #   scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C
+#   ATTENTION=causal scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_causal W-A W-B
+#
+# ATTENTION (M3.6, ROADMAP_MPI.md D-M17): cublas (default) expects CUDA rows of
+# version "cuda" (full-tile cuBLAS attention products); causal expects version
+# "cuda_causal" (the ATTENTION=causal build, causal-tile products). The table
+# states the mode either way.
 #
 # Reads <prefix>_<W>.csv for each workload (default W-A W-B W-C) and uses the
 # last RUNS rows (default 3) of each file: the most recent scripts/bench.sh
@@ -12,7 +18,8 @@
 #
 # Per file, the selected rows must share version, workload (preset,
 # global_batch, T, steps, ranks), machine_id and git_hash. Across the pair:
-#   - the serial rows have version "serial", the CUDA rows version "cuda";
+#   - the serial rows have version "serial", the CUDA rows version "cuda"
+#     (ATTENTION=causal: "cuda_causal");
 #   - the workloads are identical (ROADMAP §12: same global batch and steps);
 #   - same machine: the CUDA machine_id is the serial one plus " | <GPU>",
 #     as bench writes them (B6.4: speedups compare one machine's CPU and GPU).
@@ -37,6 +44,14 @@ shift 2
 WORKLOADS=("$@")
 [[ ${#WORKLOADS[@]} -gt 0 ]] || WORKLOADS=(W-A W-B W-C)
 RUNS=${RUNS:-3}
+ATTENTION=${ATTENTION:-cublas}
+case "$ATTENTION" in
+  cublas) CUDA_VERSION=cuda
+          ATT_LINE="Attention: CUDA full-tile (cuBLAS strided-batched GEMMs, masked; ATTENTION=cublas); serial computes the causal triangle only." ;;
+  causal) CUDA_VERSION=cuda_causal
+          ATT_LINE="Attention: CUDA causal-tile (bespoke batched GEMM skipping the tiles above the diagonal; ATTENTION=causal, D-M17); serial computes the causal triangle only." ;;
+  *) echo "ATTENTION must be cublas or causal (got '$ATTENTION')" >&2; exit 1 ;;
+esac
 [[ "$RUNS" =~ ^[1-9][0-9]*$ ]] || { echo "RUNS must be a positive integer (got '$RUNS')" >&2; exit 1; }
 HEADER="version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash"
 
@@ -83,7 +98,7 @@ for W in "${WORKLOADS[@]}"; do
   sf="${SERIAL}_${W}.csv"
   cf="${CUDA}_${W}.csv"
   s_out=$(summarize "$sf" serial)
-  c_out=$(summarize "$cf" cuda)
+  c_out=$(summarize "$cf" "$CUDA_VERSION")
   IFS=$'\t' read -r s_lines s_wl s_mid s_gh s_med s_sp s_tok s_mem <<< "$s_out"
   IFS=$'\t' read -r c_lines c_wl c_mid c_gh c_med c_sp c_tok c_mem <<< "$c_out"
   [[ "$s_wl" == "$c_wl" ]] || { echo "$W: workloads differ: serial $s_wl, cuda $c_wl (preset,global_batch,T,steps,ranks)" >&2; exit 1; }
@@ -109,7 +124,7 @@ done
 
 echo "Serial: ${serial_cpu}"
 echo "CUDA:   ${cuda_mid}"
-echo "Attention: CUDA full-tile (cuBLAS strided-batched GEMMs, masked); serial computes the causal triangle only."
+echo "$ATT_LINE"
 echo "Median of ${RUNS} runs per side; spread = max deviation of a run's median from the mean (target ±3%)."
 echo
 echo "| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup | Serial tok/s | CUDA tok/s | Throughput | Peak MB serial / CUDA | Rows |"

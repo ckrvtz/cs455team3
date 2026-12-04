@@ -20,6 +20,10 @@
 #             CUDA_EQUIV_NPS (default: the GPUs visible on the node; one rank
 #             per GPU, D-M13)
 #   auto      mpi, plus mpi_cuda when a GPU is visible
+# EQUIV_ATTENTION attention modes of the mpi_cuda set, run in turn (D-M17):
+#             default "cublas"; "cublas causal" also checks the causal-tile
+#             build (make equiv ... ATTENTION=causal, reports in
+#             runs/equiv-mpi_cuda-causal/)
 # EQUIV_PRESETS, EQUIV_STEPS and EQUIV_GB pass through to scripts/equiv.sh
 # (defaults "smoke small", 100, 32; 32 must divide by every np). Presets
 # other than smoke read data/train.bin and data/val.bin (symlink data to
@@ -30,6 +34,10 @@
 . "${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
 
 EQUIV_SET=${EQUIV_SET:-auto}
+EQUIV_ATTENTION=${EQUIV_ATTENTION:-cublas}
+for a in $EQUIV_ATTENTION; do
+    case $a in cublas|causal) ;; *) die "EQUIV_ATTENTION must list cublas and/or causal (got '$EQUIV_ATTENTION')" ;; esac
+done
 NTASKS=$(job_ntasks)
 NODES=$(job_nodes)
 case $EQUIV_SET in
@@ -54,17 +62,23 @@ for b in $SETS; do
         have_gpu || die "EQUIV_SET=$EQUIV_SET asks for mpi_cuda but no GPU is visible"
         nps=$(fit "${CUDA_EQUIV_NPS:-$(gpu_count)}")
     fi
-    for np in $nps; do
-        echo "== EQUIV_B=$b EQUIV_NP=$np ($NODES node(s))"
-        rm -f "runs/equiv-$b/report.txt"  # never copy an earlier world size's report
-        if mk equiv EQUIV_B="$b" EQUIV_NP="$np" MPIRUN_FLAGS="$(mpirun_flags spread)"; then
+    modes=cublas
+    if [ "$b" = mpi_cuda ]; then modes=$EQUIV_ATTENTION; fi
+    for a in $modes; do
+      out=runs/equiv-$b
+      if [ "$a" = causal ]; then out=$out-causal; fi
+      for np in $nps; do
+        echo "== EQUIV_B=$b EQUIV_NP=$np ATTENTION=$a ($NODES node(s))"
+        rm -f "$out/report.txt"  # never copy an earlier world size's report
+        if mk equiv EQUIV_B="$b" EQUIV_NP="$np" ATTENTION="$a" MPIRUN_FLAGS="$(mpirun_flags spread)"; then
             pass=$((pass + 1))
         else
-            fail=$((fail + 1)) failed="$failed $b(np $np)"
+            fail=$((fail + 1)) failed="$failed $b-$a(np $np)"
         fi
-        if [ -f "runs/equiv-$b/report.txt" ]; then
-            run cp "runs/equiv-$b/report.txt" "runs/equiv-$b/report_np${np}_${NODES}n.txt"
+        if [ -f "$out/report.txt" ]; then
+            run cp "$out/report.txt" "$out/report_np${np}_${NODES}n.txt"
         fi
+      done
     done
 done
 echo "== equiv.sbatch: $pass passed, $fail failed"
