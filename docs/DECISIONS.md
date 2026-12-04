@@ -3663,3 +3663,62 @@ no C++ change):
   3. the memsets;
   4. LayerNorm;
   5. `embedding_dwte`.
+
+## 2026-12-03: B6.3 verified on the M2000M machine; causal-tile attention timed
+
+**Machine:**
+- GPU: Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0).
+- Toolkit: nvcc 12.9.86 (host compiler g++ 14).
+- CPU: i7-6820HQ.
+
+**Build:** clean checkout `e1e6186`. CUDA float and double were rebuilt
+from scratch, 0 warnings.
+
+**Correctness** (this closes the B6.3 entry's NOT RUN items):
+- **Test suites:** `make BACKEND=cuda test` 38/38 (243 s);
+  `make BACKEND=cuda REAL=double test` 38/38 (295 s).
+- **`test_equiv_ops` causal rows**, worst rel-L2 over 16 cases (tolerance
+  1e-5):
+  - float: forward out 2.02e-07, att 1.78e-07; backward dQ 2.72e-07,
+    dK 4.62e-07, dV 2.71e-07;
+  - double: up to 8.64e-16;
+  - att above the diagonal exactly 0, repeat bit-identical.
+- **`test_attention_causal_cuda`** 5/5 in both builds:
+  - `gemm_none_vs_host`: 64 cases, worst 1.831e-07;
+  - 72 mode comparisons;
+  - op-level causality, repeat bit-identity and argument aborts also pass.
+- **`make BACKEND=cuda sanitize`** passed (540 s):
+  - memcheck 38/38;
+  - synccheck and racecheck on `test_equiv_ops` clean;
+  - stage 4 racecheck, no kernel excluded: 0 hazards on
+    `test_matmul_tiled_cuda` and `test_attention_causal_cuda`.
+- **ptxas, nvcc 12.9:**
+  - float 39–64 registers, double 60–120;
+  - 0 spills in all 32 instantiations;
+  - close to the nvcc 12.0 figures (39–61 / up to 120).
+
+**Timing** (`bench/attention_cuda.csv`, 12 rows: 3 interleaved runs of
+`bench_attention` with each `--impl` at each shape; median of the 3 runs,
+spreads within ±1.1%):
+
+| Shape | Op | cuBLAS full-tile ms | Causal-tile ms | Causal / full-tile speedup |
+|---|---|---|---|---|
+| W-A layer | forward | 6.461 | 4.390 | 1.47× |
+| W-A layer | backward | 9.828 | 4.545 | 2.16× |
+| base layer | forward | 12.000 | 8.704 | 1.38× |
+| base layer | backward | 16.998 | 8.955 | 1.90× |
+
+- Both columns include the shared softmax row kernels.
+- The cuBLAS figures agree with the B6.1 profile: 6.48 / 9.71 ms per W-A
+  layer.
+
+**Not changed:**
+- **D-B2 stands; the model keeps cuBLAS attention.** Over a W-A step, the
+  measured gain would be about 2 × (2.07 + 5.28) = 14.7 ms of 210.7 ms
+  (about 7%). That estimate comes from the per-layer table and was not
+  measured in the training step.
+- Adopting the causal-tile attention in the model would be a team decision
+  (a D-B2/D-B5 change), so it is not part of B6.3.
+- **Process note:** the first bench attempt failed because `make test`
+  builds only the tests and not `bench_attention`. I built the apps with
+  `make BACKEND=cuda` on the same clean tree, then reran the bench.

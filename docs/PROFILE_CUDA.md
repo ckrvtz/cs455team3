@@ -404,13 +404,61 @@ done
 - Commit `bench/attention_cuda.csv` and fill in the table from it (the
   median of the three runs).
 
-**Result:** NOT RUN ON A GPU. The code compiles warning-free in the cloud
-container (nvcc 12.0, compile only; `ptxas -v` reports 0 spills), and
-nothing is timed yet.
+**Result** (2026-12-03, M2000M machine):
+- **Hardware:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+  host CPU i7-6820HQ.
+- **Build:** from scratch at `e1e6186`, clean tree, 0 warnings.
+- **Rows:** the 12 rows of `bench/attention_cuda.csv` (3 interleaved runs
+  of the 4 commands above; each row is the median of 10 calls after 3
+  warmup calls). The table gives the median of the three runs. Every
+  spread is within ±1.1%.
 
 | Machine | Shape | Op | Full-tile (cuBLAS) ms | Causal-tile ms | Causal / full-tile speedup | CSV |
 |---|---|---|---|---|---|---|
-| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | forward | | | | `bench/attention_cuda.csv` |
-| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | backward | | | | `bench/attention_cuda.csv` |
-| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | forward | | | | `bench/attention_cuda.csv` |
-| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | backward | | | | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | forward | 6.461 | 4.390 | **1.47×** | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | backward | 9.828 | 4.545 | **2.16×** | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | forward | 12.000 | 8.704 | **1.38×** | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | backward | 16.998 | 8.955 | **1.90×** | `bench/attention_cuda.csv` |
+
+- **Both times include the shared softmax row kernels,** so the GEMM-only
+  gain is larger than these ratios. The B6.1 profile puts the softmax
+  kernels at 2.9 ms (forward) and 1.4 ms (backward) per W-A layer.
+- **The cuBLAS rows agree with B6.1.** That profile puts W-A attention at
+  6.48 ms forward and 9.71 ms backward per layer, in the model's step.
+- **The backward gain exceeds what the skipped arithmetic explains.**
+  - With 64-row tiles the causal GEMMs do 10/16 of the full-tile
+    arithmetic, at most 1.6× fewer flops.
+  - The backward gain is above that. A likely cause, not measured: one
+    launch per product over all B·NH heads (4 per layer backward, 2
+    forward) replaces cuBLAS's 4 × B = 128 calls (2 × B = 64 forward).
+    The skipped tiles may also save memory traffic.
+- **The model is unchanged (D-B2).** Switching the model's attention to
+  this version would be a team decision, not part of B6.3.
+
+**Correctness on the GPU** (`make BACKEND=cuda test`, float and
+`REAL=double`; 38/38 test programs pass in each):
+
+| Check | Float | Double |
+|---|---|---|
+| `test_equiv_ops` `causal_attention_forward` out / att (rel-L2, tol 1e-5; 16 cases) | 2.02e-07 / 1.78e-07 | 4.35e-16 / 3.85e-16 |
+| `causal_attention_forward` att above the diagonal | exactly 0 | exactly 0 |
+| `causal_attention_backward` dQ / dK / dV (rel-L2, tol 1e-5) | 2.72e-07 / 4.62e-07 / 2.71e-07 | 5.09e-16 / 8.64e-16 / 5.06e-16 |
+| repeat bit-identical (forward; backward dQ) | yes | yes |
+
+- **`test_attention_causal_cuda`:** 5/5 in both builds.
+  - `gemm_none_vs_host`: 64 cases, worst rel-L2 1.831e-07 (float).
+  - `modes_match_none`: 72 mode comparisons.
+  - `forward_is_causal`, `repeat_is_bit_identical` and
+    `bad_arguments_abort` also pass.
+- **`make BACKEND=cuda sanitize`:** passed in 540 s.
+  - memcheck: 38/38.
+  - synccheck and racecheck on `test_equiv_ops`: clean.
+  - racecheck with no kernel excluded: 0 hazards on both
+    `test_matmul_tiled_cuda` and `test_attention_causal_cuda`.
+- **`ptxas -v`** (nvcc 12.9, `src/ops/attention_causal_cuda.cu`, all 32
+  instantiations of `gemm_tiled_batched_kernel`):
+
+  | Build | Registers | Shared memory (64 / 32 columns) | Spills |
+  |---|---|---|---|
+  | float | 39–64 | 8,448 / 6,400 B | 0 |
+  | double | 60–120 | 16,896 / 12,800 B | 0 |

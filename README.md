@@ -196,11 +196,11 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
-  make BACKEND=cuda test            # all 38 test programs on the GPU (the 35 before B6.3 and B7.1: about 4 min on the M2000M)
-  make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
+  make BACKEND=cuda test            # all 38 test programs on the GPU (about 4 min on the M2000M)
+  make BACKEND=cuda REAL=double test   # includes the gradient check (about 5 min)
   make BACKEND=cuda sanitize        # memcheck over every test, synccheck and racecheck on
                                     # test_equiv_ops, racecheck on test_matmul_tiled_cuda and
-                                    # test_attention_causal_cuda (about 8 min before B6.3)
+                                    # test_attention_causal_cuda (about 9 min)
   ```
 
   The CUDA apps take the same options as the serial ones (run on the
@@ -548,7 +548,8 @@ bin/bench_attention --B 2 --T 64 --out runs/attention_bench.csv   # serial (tria
   (`bin/bench_attention --impl causal` aborts with "exists only in the CUDA
   build"). The CUDA commands (`bin/cuda-float/bench_attention`, both
   `--impl` values) are in [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md)
-  (B6.3); not yet run on the GPU.
+  (B6.3). On the M2000M, at one W-A layer, the causal-tile version is 1.47×
+  cuBLAS forward and 2.16× backward.
 
 ### Profiling (developers)
 
