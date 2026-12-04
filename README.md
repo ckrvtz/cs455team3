@@ -608,6 +608,15 @@ scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU 
   scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_post-b62 W-A W-B W-C
   ```
 
+- **Like-for-like** (serial re-run at `08b71fe` with the CPU governor on
+  `performance`, as the post-B6.2 CUDA rows; `bench/serial_i7-6820HQ-performance_W-*.csv`):
+  W-A **20.7×**, W-B **24.0×**, W-C **10.3×**:
+
+  ```bash
+  TAG=i7-6820HQ-performance scripts/bench.sh W-A
+  scripts/speedup.sh bench/serial_i7-6820HQ-performance bench/cuda_post-b62 W-A W-B W-C
+  ```
+
 ### Op benchmark: matmul (developers)
 
 ```bash
