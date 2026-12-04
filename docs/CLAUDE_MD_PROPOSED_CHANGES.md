@@ -27,8 +27,9 @@ Replace the "Current phase" sentence with:
 Add to the roadmap list:
 
 > - **Phase M tasks** (`M0.1` ... `M5.7`): `ROADMAP_MPI.md`. Its §3 holds
->   the decisions (D-M1 ... D-M15) and the open team questions (T-M1 ...
->   T-M5); §0 defines the verification levels V0–V4.
+>   the decisions (D-M1 ... D-M15), the team decisions of 2026-12-04
+>   (T-M1, T-M2) and the team questions still open (T-M3, T-M4); §0
+>   defines the verification levels V0–V4.
 
 ---
 
@@ -175,7 +176,8 @@ scripts/slurm/*.sbatch                  # cluster jobs; see scripts/slurm/README
 
 > every app calls `comm_init` and then `dev_init(comm_local_rank())`
 > (the node-local rank; `comm_local_rank()` is the Phase M contract
-> addition, pending approval T-M1: until then `dev_init(0)`).
+> addition approved on 2026-12-04, T-M1). One rank per GPU on the cluster
+> (D-M13).
 
 **Rule 15 (one test suite):** append:
 
@@ -324,8 +326,8 @@ would block Phases C and D ...") with:
 
 ## 14. Housekeeping (not CLAUDE.md text)
 
-- Once OpenMPI is installed in the development container (M0.1, approval
-  T-M2), the environment's setup script should install it for future
+- Once OpenMPI is installed in the development container (M0.1, approved
+  2026-12-04, T-M2), the environment's setup script installs it for future
   sessions (`apt-get install -y openmpi-bin libopenmpi-dev`), so V2 is
   available at the start of every session.
 - When these changes are applied, `ROADMAP_MPI.md` §11 can be shortened to

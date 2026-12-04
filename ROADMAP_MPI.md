@@ -27,6 +27,15 @@ step; MPI+CUDA with one rank per GPU; the four-version ablation),
 `TinyStories.pdf` (model scale), the roadmaps above, and the code as of
 commit `e20ad74`.
 
+**Team decisions of 2026-12-04 are incorporated** (§3):
+- `comm_local_rank()` added to `comm.h` (T-M1, D-M5);
+- one GPU per rank on the cluster (D-M13; §3.1 explains why more ranks
+  per GPU are not expected to help);
+- OpenMPI installed in the dev container and its environment setup script
+  (T-M2, M0.1);
+- **still open:** the official scaling grid (T-M3) and the large-dataset
+  preset and token budget (T-M4), to be decided by the team.
+
 **The cluster is not available while this phase is written.** The phase is
 therefore split in two (§0, §8):
 1. **Write now:** every line of code, every test, every script and every
@@ -49,6 +58,9 @@ therefore split in two (§0, §8):
 - **Status labels:**
   - **(DECISION):** a default chosen here. It can be overridden with a
     `docs/DECISIONS.md` entry.
+  - **(TEAM DECISION):** decided by the team (§3); changing it needs the
+    team and a DECISIONS entry. A "pending" team decision may not be
+    settled by any task.
   - **(PROPOSED, NEEDS APPROVAL):** a contract or rule change. Implement it
     only after the user approves it; record the approval in DECISIONS first.
   - **(SURVEY):** a value that depends on the cluster and is unknown until
@@ -57,9 +69,9 @@ therefore split in two (§0, §8):
     as a hard-coded constant.
 - **Contracts:** `include/tslm/ops.h`, `backend.h`, `comm.h`, `layout.h`,
   the checkpoint and `log.csv` formats, and the bench CSV columns are
-  frozen. The only change this phase proposes is `comm_local_rank()` in
-  `comm.h` (§4.4, D-M5). Any other contract change needs approval and a
-  DECISIONS entry first.
+  frozen. The only change in this phase is `comm_local_rank()` in `comm.h`
+  (§4.4, D-M5), approved by the team on 2026-12-04 and made in M0.2. Any
+  other contract change needs approval and a DECISIONS entry first.
 - **Verification levels.** Every task report states the highest level it
   reached, with the real output:
 
@@ -121,6 +133,7 @@ therefore split in two (§0, §8):
   gate, with approval.
 - NCCL, Horovod, or any collective library other than OpenMPI (CLAUDE.md
   §1.4, §1.6: needs approval).
+- More than one rank per GPU in the official runs (D-M13, §3.1).
 - Model or pipeline parallelism, ZeRO-style optimizer sharding, gradient
   compression, mixed precision, asynchronous SGD.
 - Multi-threading inside a rank (OpenMP, `MPI_THREAD_MULTIPLE`). Each rank
@@ -211,7 +224,7 @@ depend on their timing results, but:
 | D-M2 | **Everything cluster-specific is a parameter (SURVEY).** Scheduler, module names, `MPICXX`, `MPIRUN`, launcher flags, `CUDA_ARCH`, `NVCC`, `NVCC_CCBIN`, partition, account, data paths: Makefile variables or `scripts/slurm/cluster.env`. No hostname, path, user name or partition appears in code or in any file outside `scripts/slurm/` (CLAUDE.md §9). |
 | D-M3 | **Data distribution = the sharded loader, not `MPI_Scatter`.** Every rank opens the same token file (mmapped, read-only, page cache shared by the ranks on a node) and copies only its rows of each global batch (ROADMAP §4.5). This is what the proposal's "scatter the training data" means in effect, with no token traffic on the network and no change to the loader. It needs the token files on a filesystem every node can read (SURVEY), or copied to node-local storage by the job script before launch. |
 | D-M4 | **Collectives:** `comm_broadcast` = one `MPI_Bcast`; `comm_allreduce_avg` = one `MPI_Allreduce(MPI_IN_PLACE, ..., MPI_SUM)` then `p[i] = p[i] / real_t(world)` on the host; `comm_allreduce_sum_double` = `MPI_Allreduce(MPI_IN_PLACE, ..., MPI_DOUBLE, MPI_SUM)`. Datatype follows `real_t` (`MPI_FLOAT` / `MPI_DOUBLE`). With `world == 1` every collective returns immediately without calling MPI (no division, no copy), so a singleton run is bit-identical to the serial build. Counts are `int` in MPI: `CHECK(n <= INT_MAX)` (the largest preset, `full`, has about 55.8 M parameters, far below 2³¹; chunking is not implemented and must fail loudly if ever needed). |
-| D-M5 | **(PROPOSED, NEEDS APPROVAL) `int comm_local_rank();` in `comm.h`:** this process's rank among the ranks on its node, computed once in `comm_init` with `MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, ...)`; 0 in the serial comm. Apps then call `dev_init(comm_local_rank())`, as CLAUDE.md §4.13 and B7.2 anticipate. §4.4 gives the impact and the fallback if it is declined. |
+| D-M5 | **(TEAM DECISION, approved 2026-12-04, T-M1) `int comm_local_rank();` in `comm.h`:** this process's rank among the ranks on its node, computed once in `comm_init` with `MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, ...)`; 0 in the serial comm. Apps then call `dev_init(comm_local_rank())`, as CLAUDE.md §4.13 and B7.2 anticipate. §4.4 gives the change and its impact. |
 | D-M6 | **Separate binary directories:** `bin/mpi-<real>/` (CPU MPI release), `bin/mpi-cuda-<real>/` (CUDA MPI release), `bin/mpi-<mode>-<real>/`, `bin/mpi-cuda-<mode>-<real>/` otherwise. The serial `bin/` and CUDA `bin/cuda-*/` are untouched. |
 | D-M7 | **Wall-clock budget across ranks:** rank 0's clock decides. With `max_minutes > 0`, after each step every rank contributes a stop flag to one `comm_allreduce_sum_double` call (rank 0: 1.0 if its budget is spent, others 0.0); all ranks stop on the same step when the sum is ≥ 1. No contract change; the extra 8-byte allreduce happens only when a budget is set. The world > 1 CHECK is removed. |
 | D-M8 | **Error handling:** `comm_init` sets `MPI_ERRORS_RETURN` on `MPI_COMM_WORLD`; every MPI call goes through an `MPI_CHECK(call)` macro local to `comm_mpi.cpp` that CHECK-fails with `MPI_Error_string`, the call text and the rank. A CHECK failure on any rank calls `abort()`; the job must then end (OpenMPI's `mpirun` and Slurm's `srun` kill the remaining ranks when one exits abnormally; M2.2 tests this). No code calls `MPI_Abort` outside `comm_mpi.cpp`. |
@@ -219,19 +232,49 @@ depend on their timing results, but:
 | D-M10 | **Determinism:** same seed, same build, same world size and same job geometry (nodes × ranks per node) ⇒ bit-identical runs (tested in M2.2 locally and M5.3 on the cluster). No bit-identity is promised across world sizes or geometries; the §10 tolerances apply there. If a determinism test fails on the cluster, pin OpenMPI's allreduce algorithm in `cluster.env` (`OMPI_MCA_coll_tuned_use_dynamic_rules=1`, `OMPI_MCA_coll_tuned_allreduce_algorithm=<n>`) and record it in DECISIONS. |
 | D-M11 | **Rank-agreement check:** all ranks must hold bit-identical params after every step (the allreduce gives every rank the same bits in practice, but MPI does not guarantee it). A new training config key `sync_check_every` (default 0 = off; tests and the first cluster runs use it) makes every rank hash its params and compare via `comm_allreduce_sum_double` (§4.5). A mismatch is a CHECK failure. Fallback if it ever fires: replace the allreduce by `MPI_Reduce` to rank 0 plus `MPI_Bcast` (identical bits by construction, slower), with a DECISIONS entry. |
 | D-M12 | **Device buffers: host staging, as decided in B7.1** (HANDOFF "Phase D notes"): one host buffer of `num_params_padded` reals, allocated on first use, reused; `copy_d2h → MPI → copy_h2d`; a larger request is a CHECK failure. CUDA-aware MPI is an optional later switch (M3.3) only if the cluster's OpenMPI reports it and a benchmark shows it faster. Pinned staging needs a `backend.h` proposal (M3.4) and is only proposed if staging copies are measured as significant. |
-| D-M13 | **Rank-to-GPU mapping:** one rank per GPU on the cluster. `dev_init(local_rank)` already maps to `local_rank % device_count`; when `local_size > device_count` (more ranks than GPUs on a node), `comm_init`/the app prints one rank-0 warning. Sharing a GPU is allowed only for the V3 local tests on the M2000M, never in benchmarks. If the scheduler restricts each rank to one visible GPU (`CUDA_VISIBLE_DEVICES` per task), `device_count` is 1 and the mapping still works. |
+| D-M13 | **(TEAM DECISION, 2026-12-04) Rank-to-GPU mapping: one rank per GPU on the cluster.** `dev_init(local_rank)` already maps to `local_rank % device_count`; when `local_size > device_count` (more ranks than GPUs on a node), `comm_init`/the app prints one rank-0 warning. Sharing a GPU is allowed only for the V3 local tests on the M2000M, never in the scaling tables. If the scheduler restricts each rank to one visible GPU (`CUDA_VISIBLE_DEVICES` per task), `device_count` is 1 and the mapping still works. §3.1 explains why more ranks per GPU are not expected to help. |
 | D-M14 | **Cluster CUDA toolkit (SURVEY):** D-B1 pins nvcc 12.9 for the M2000M (sm_50). On the cluster, use the toolkit it provides if it can target the cluster GPU's architecture, with `CUDA_ARCH` set to it; record both in DECISIONS. The CUDA rules (FP32, no fast math, no TF32, deterministic reductions, cuBLAS only for matrix products) are unchanged. On Ampere or newer GPUs, M5.2 must check that cuBLAS does not use TF32 (handle math mode and `NVIDIA_TF32_OVERRIDE`), because the §10 tolerances and D-B4 assume full FP32. |
 | D-M15 | **Two test suites:** (a) the existing suite, run by `make COMM=mpi test` exactly as today: one process per test binary, an MPI world of size 1 (singleton `MPI_Init`, no `mpirun`); (b) a new multi-rank suite `tests/mpi/*.cpp`, run by `make COMM=mpi test-mpi` under `$(MPIRUN) -np N` for each N in `MPI_TEST_NP` (default `2 4`). Multi-rank tests never use `run_in_child`, never call `exit` on one rank only, and must finish in under a minute each. |
 
-### To be decided by the team before or during M0 (TEAM DECISION)
+### Decided by the team, 2026-12-04 (TEAM DECISION)
 
-| ID | Question | Recommended default |
+| ID | Question | Decision |
 |---|---|---|
-| T-M1 | Approve the `comm_local_rank()` contract addition (D-M5)? | Approve. Fallback in §4.4. |
-| T-M2 | May the dev container install OpenMPI 4.1.6 from apt, and may its setup script do so for future sessions (M0.1)? | Yes. OpenMPI is already in the expected library set (CLAUDE.md §1.4). |
-| T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | gB = 32 for W-A/W-B (B = 32/world, world ∈ {1, 2, 4, 8}); weak scaling at B = 32 per rank up to the largest allocation the cluster grants. Fixed after the M5.1 survey. |
-| T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | Decided after M5.1 from measured step times; the default is the largest preset whose run fits the allocation at the full train set for at least one epoch. |
-| T-M5 | Owners: the proposal assigns MPI and MPI+CUDA integration to Conor. Confirm, and who runs the cluster session. | As in the proposal. |
+| T-M1 | Approve the `comm_local_rank()` contract addition (D-M5)? | **Approved.** M0.2 makes the change and records it in DECISIONS (date, change, reason, impact on all four builds). For the cluster runs the team expects **one GPU per rank** (D-M13); more ranks per GPU only if gains are expected (§3.1: none are). |
+| T-M2 | May the dev container install OpenMPI 4.1.6 from apt, and may the environment's setup script do so for future sessions (M0.1)? | **Approved**, for both the container and the environment setup script. OpenMPI is already in the expected library set (CLAUDE.md §1.4). |
+
+### Still open (TEAM DECISION pending)
+
+These remain open until the team discusses them. No task may fix them on its
+own; M5.1 collects the facts the discussion needs (step times, allocation
+limits), and the decision goes into DECISIONS before M5.4 / M5.6 start.
+
+| ID | Question | Default proposed for the discussion |
+|---|---|---|
+| T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | gB = 32 for W-A/W-B (B = 32/world, world ∈ {1, 2, 4, 8}); weak scaling at B = 32 per rank up to the largest allocation the cluster grants. |
+| T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | The largest preset whose run fits the allocation at the full train set for at least one epoch, from step times measured after M5.1. |
+
+### 3.1 More than one rank per GPU? (supports D-M13)
+
+Not expected to help, so it is not planned:
+- With synchronous data parallelism, k ranks on one GPU split the same
+  work into k smaller batches that **time-share** the GPU. Kernels from
+  different processes do not run concurrently without NVIDIA MPS (an extra
+  daemon this project does not use); the GPU time-slices between contexts.
+- Each rank holds its own params, grads, `m`, `v`, CUDA context and cuBLAS
+  handle, so the fixed memory grows k-fold and leaves less room for the
+  activation arena (which is what limits `huge` and `full`, HANDOFF memory
+  table).
+- The allreduce gets more participants, and each rank adds its own two
+  staging copies per step.
+- Smaller per-rank batches give smaller GEMMs, which use the GPU less
+  efficiently.
+
+The only case where it could help is a GPU left idle by one rank (host-side
+data loading, staging copies, launch overheads at small presets). If the
+cluster profile (M5.4, or the B6.1 nvprof method) shows substantial idle GPU
+time, one 2-ranks-per-GPU measurement may be added as a labelled
+experiment in `docs/PROFILE_MPI.md`, never in the scaling tables.
 
 ---
 
@@ -344,7 +387,7 @@ Rules:
 - Header comment documents all of the above, and that `comm_init` must come
   before `dev_init` in every app.
 
-### 4.4 Contract addition: `comm_local_rank()` (PROPOSED, NEEDS APPROVAL; T-M1)
+### 4.4 Contract addition: `comm_local_rank()` (TEAM DECISION, approved 2026-12-04; T-M1)
 
 - **Change:** `comm.h` gains `int comm_local_rank();` ("this process's rank
   among the ranks on its node, in [0, ranks on node); 0 in the serial
@@ -362,11 +405,10 @@ Rules:
   after finalize aborts; returns 0); `tests/mpi/test_mpi_comm.cpp` checks
   `0 <= local_rank < local_size`, that ranks on one host have distinct local
   ranks, and that in a single-node local run `local_rank == rank`.
-- **If declined:** apps keep `dev_init(0)` and `scripts/slurm/` binds one GPU
-  per rank (`CUDA_VISIBLE_DEVICES` from the launcher's local-rank variable,
-  or the scheduler's per-task GPU binding). This works on the cluster but is
-  untestable in the container and puts correctness in a shell script;
-  record the decision in DECISIONS.
+- **Approved** (T-M1). The alternative considered, binding GPUs in the job
+  scripts with `CUDA_VISIBLE_DEVICES`, is not used: it is untestable in the
+  container and puts correctness in a shell script. If the scheduler also
+  binds one GPU per task, both agree (`device_count` = 1, D-M13).
 
 ### 4.5 Training-loop additions
 
@@ -387,8 +429,9 @@ Rules:
    - CHECK-fails, naming both ranks and the step, if any rank's pair differs
      from rank 0's.
    Cost: one params copy and one tiny allreduce per check; off by default.
-3. **Manifest:** add `world_size=<n>` (and `local_size` if T-M1 is approved
-   and a getter for it is added; otherwise omitted). `manifest.txt` is not a
+3. **Manifest:** add `world_size=<n>` (`local_size` is not recorded: the
+   approved contract adds only `comm_local_rank()`; the job scripts record
+   the geometry). `manifest.txt` is not a
    frozen format; `log.csv` and checkpoints are unchanged.
 4. **Nothing else changes in the step.** In particular the clip, AdamW,
    schedule and loss averaging already follow §4.5 of ROADMAP.md.
@@ -611,9 +654,7 @@ scaling. Measure before believing either.
 
 ## 8. Task breakdown
 
-Owners follow the proposal (Conor: MPI and MPI+CUDA integration; Vincent:
-CUDA kernels, available for M3) unless T-M5 changes it. Weeks follow the
-proposal's timeline (W11: MPI+CUDA started; W12: MPI+CUDA done and
+Weeks follow the proposal's timeline (W11: MPI+CUDA started; W12: MPI+CUDA done and
 large-dataset runs).
 
 **Part 1: write now (no cluster).** Every task's DoD is reachable at V2
@@ -623,8 +664,8 @@ large-dataset runs).
 
 | ID | Task | DoD |
 |---|---|---|
-| M0.1 | Container MPI toolchain (after T-M2): install `openmpi-bin` and `libopenmpi-dev` (4.1.6) via apt; record `mpicxx --showme`, `ompi_info --version`, `mpirun -np 4 --oversubscribe hostname` (with the root-allow variables) and a singleton run of a two-line MPI hello program compiled in the scratchpad; propose the install as an environment setup-script line (the user approves it in the approval prompt). THIRD_PARTY entry for OpenMPI (version, license, use). | DECISIONS entry with the real output; THIRD_PARTY updated; nothing in the repo depends on the container's paths |
-| M0.2 | Decisions entry "Phase M decisions" (D-M1 … D-M15, T-M answers); the `comm_local_rank()` contract change once T-M1 is approved: `comm.h`, `comm_serial.cpp`, the fake in `test_comm_device.cpp`, `test_runtime` lifecycle cases | `make test`, `make BACKEND=cuda` compile, `make test REAL=double` green; DECISIONS entry with impact on all four builds |
+| M0.1 | Container MPI toolchain (approved, T-M2): install `openmpi-bin` and `libopenmpi-dev` (4.1.6) via apt; record `mpicxx --showme`, `ompi_info --version`, `mpirun -np 4 --oversubscribe hostname` (with the root-allow variables) and a singleton run of a two-line MPI hello program compiled in the scratchpad; add the install to the environment's setup script (approved in principle; the user still confirms the exact script in the approval prompt). THIRD_PARTY entry for OpenMPI (version, license, use). | DECISIONS entry with the real output; THIRD_PARTY updated; nothing in the repo depends on the container's paths |
+| M0.2 | Decisions entry "Phase M decisions" (D-M1 … D-M15, T-M1/T-M2 approvals of 2026-12-04, T-M3/T-M4 still open); the approved `comm_local_rank()` contract change (T-M1): `comm.h`, `comm_serial.cpp`, the fake in `test_comm_device.cpp`, `test_runtime` lifecycle cases | `make test`, `make BACKEND=cuda` compile, `make test REAL=double` green; DECISIONS entry with impact on all four builds |
 | M0.3 | Build plumbing: remove the `build_config.h` guards; `BIN_DIR` per D-M6 plus a check that configurations never share a directory; `MPICXX`/`MPIRUN`/`MPIRUN_FLAGS`/`MPI_TEST_NP`/`MPI_TEST_TIMEOUT`; MPI in the stamp; `comm_mpi.cpp` skeleton with init/rank/size/local_rank/barrier/finalize real and the three data collectives `CHECK(false, "not implemented: ...")` when `size > 1` (size-1 short-circuit already real) | `make COMM=mpi` builds warning-free into `bin/mpi-float/`; `make COMM=mpi test` green (V1); serial `bin/` untouched (`make` then `make COMM=mpi` leaves `bin/train_serial` byte-identical); serial `make test` green with the recorded values |
 | M0.4 | Multi-rank test harness: `tests/mpi/mpi_test.h`, the `test-mpi` target, `scripts/mpi_local.sh`, `run_in_child` environment scrub and its `comm_size() > 1` refusal; one trivial program (`test_mpi_comm` with only the rank/size cases) | `make COMM=mpi test-mpi` runs at np 2 and 4 in the container (V2) and prints the per-case lines from rank 0 only; a planted failure on rank 1 only makes every rank report failure and the target exit non-zero; a planted deadlock is killed by the timeout and reported |
 | M0.5 | `scripts/slurm/survey.sh` and `cluster.env.example` (§4.7, §5), written and dry-run in the container (it must degrade gracefully where `sinfo`, `nvidia-smi`, `ompi_info` are missing) | `bash -n`/`shellcheck` clean; container dry-run output shown; NOT RUN ON THE CLUSTER |
@@ -635,7 +676,7 @@ large-dataset runs).
 |---|---|---|
 | M1.1 | Lifecycle, `MPI_CHECK`, `MPI_ERRORS_RETURN`, local rank via `MPI_Comm_split_type`, `comm_barrier`, `comm_finalize` (§4.3) | `test_mpi_comm` rank/local-rank cases pass at np 2, 4 (V2); suite (a) green (V1) |
 | M1.2 | `comm_broadcast`, `comm_allreduce_avg`, `comm_allreduce_sum_double` for host memory (D-M4); `MPI_REAL_T` | All `test_mpi_comm` cases (§6.2) pass at np 2, 4, in float and `REAL=double` builds (V2); mutation checks (wrong root, missing division, `MPI_MAX` for `MPI_SUM`) each caught |
-| M1.3 | Apps: `dev_init(comm_local_rank())` (or the declined fallback); rank-0-only console output audited in `train`, `bench`, `eval_loss`; D-M7 budget agreement replacing the world > 1 CHECK | `test_train`/`test_runtime` budget cases unchanged and green (V1); `test_mpi_train` case (4) passes (V2) |
+| M1.3 | Apps: `dev_init(comm_local_rank())`; rank-0-only console output audited in `train`, `bench`, `eval_loss`; D-M7 budget agreement replacing the world > 1 CHECK | `test_train`/`test_runtime` budget cases unchanged and green (V1); `test_mpi_train` case (4) passes (V2) |
 | M1.4 | D-M11 `sync_check_every` key (config, validation, manifest, README config table) and the check in `train_run`; `world_size` in `manifest.txt` | `test_config` covers the key; `test_mpi_train` case (2) passes, and a planted per-rank perturbation of params (test-only hook through the config, not a code path in release) is caught |
 
 ### M2: correctness at world > 1 (CPU MPI; container V2)
@@ -674,7 +715,7 @@ code change goes back through V1/V2 in the container before it is trusted.
 
 | ID | Task | DoD |
 |---|---|---|
-| M5.1 | Run `survey.sh`; fill `cluster.env`; decide `CUDA_ARCH`/toolkit (D-M14), launcher, data placement (D-M3), and T-M3/T-M4; THIRD_PARTY cluster OpenMPI version | DECISIONS entry with the survey output |
+| M5.1 | Run `survey.sh`; fill `cluster.env`; decide `CUDA_ARCH`/toolkit (D-M14), launcher, data placement (D-M3); gather the facts for the team's T-M3/T-M4 discussion (the team decides them, not the task); THIRD_PARTY cluster OpenMPI version | DECISIONS entry with the survey output |
 | M5.2 | `build.sbatch` + `test.sbatch`: all four builds (and `REAL=double`) from clean, suite (a) and suite (b) within one node and across two nodes; CUDA MPI at one rank per GPU; TF32 check (D-M14) | Real output in DECISIONS; failures fixed (with container re-verification for code changes) |
 | M5.3 | `equiv.sbatch`: `EQUIV_B=mpi` at np 2, 4, 8 across 1 and 2 nodes; `EQUIV_B=mpi_cuda` at np = GPUs available; determinism (D-M10) across two identical jobs; `sync_check_every=1` on a 200-step `small` run | §10 protocol met in every configuration; numbers in DECISIONS |
 | M5.4 | `bench.sbatch`: strong and weak scaling for both MPI builds; `bench_allreduce`; the four-version ablation on the cluster's own CPU and GPU (§7) | CSVs committed; `docs/PROFILE_MPI.md` filled from them; speedup tables generated by `scripts/speedup.sh` |
@@ -689,7 +730,7 @@ code change goes back through V1/V2 in the container before it is trusted.
 ```
 M0.1 ─┬─ M0.3 ── M0.4 ── M1.1 ── M1.2 ─┬─ M1.3 ── M1.4 ── M2.2
       │                                 ├─ M2.1
-M0.2 ─┘ (T-M1 approval; M1.3 needs it)  ├─ M2.3 ── M2.4
+M0.2 ─┘ (comm_local_rank; M1.3 needs it) ├─ M2.3 ── M2.4
                                         └─ M3.1 ── M3.2   (V3 on the M2000M)
 M0.5, M4.1 ── M4.2, M4.3                 (any time after M0.3)
 ──────────────── cluster available ────────────────
