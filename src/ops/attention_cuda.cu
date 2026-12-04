@@ -41,12 +41,16 @@
 //   2. e = exp(s - m) (real_t subtraction, CUDA expf/exp), stored in place;
 //      the sum of e in double: per-lane sums in t2 order, then the fixed
 //      shuffle tree warp_reduce_sum, broadcast from lane 0;
-//   3. att[t2] = real_t(double(e) / sum) for t2 <= t, and 0 for t2 > t. The
+//   3. att[t2] = e * real_t(1/sum) for t2 <= t (the reciprocal once per row
+//      in double, then one rounded real_t multiply), and 0 for t2 > t. The
 //      upper triangle is overwritten whatever stage 1 left there, so no NaN,
 //      Inf or stale value can leak (positions < t are unaffected by token t).
-//   Only the order of the double sum differs from serial (rel ~1e-16), so att
-//   matches serial up to expf's last bit; out differs by the GEMM's
-//   summation order (HANDOFF: out, att rel-L2 <= 1e-5).
+//      Serial divides per element, real_t(double(e) / sum); on the M2000M
+//      that double divide made this kernel 2.2x slower (B6.2,
+//      docs/PROFILE_CUDA.md).
+//   att is within about 1 ulp of serial's (two roundings instead of one, and
+//   the order of the double sum); out differs by the GEMM's summation order
+//   (HANDOFF: out, att rel-L2 <= 1e-5).
 //
 // attention_backward (ACCUMULATES into dqkv, same layout as qkv; scratch is
 // B*NH*T*T reals of workspace at att's offsets, undefined on return). With
@@ -124,9 +128,9 @@ __global__ void causal_softmax_kernel(real_t* att, size_t rows, size_t T) {
             a[t2] = e;
             s += static_cast<double>(e);
         }
-        const double S = warp_sum_all(s);
+        const real_t invS = static_cast<real_t>(1.0 / warp_sum_all(s));
         for (size_t t2 = lane; t2 < T; t2 += 32)
-            a[t2] = t2 <= t ? static_cast<real_t>(static_cast<double>(a[t2]) / S) : static_cast<real_t>(0);
+            a[t2] = t2 <= t ? cuda::real_mul_rn(a[t2], invS) : static_cast<real_t>(0);
     }
 }
 

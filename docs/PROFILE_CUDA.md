@@ -333,6 +333,112 @@ memory clock on a 128-bit GDDR5 bus. They are not measured bounds.
    kernels take 4.8 ms. GELU, residual and the optimizer are each under
    3.1 ms.
 
+## B6.2: kernel optimizations from the B6.1 profile
+
+**Setup:**
+- **Machine:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+  host CPU i7-6820HQ.
+- **Workload:** W-A (`small`, B=32, T=256).
+- **Rules:**
+  - each candidate is measured on its own with `scripts/profile_cuda.sh`
+    (nvprof, per-op ms per step) and kept only if it helps;
+  - numerics are re-verified on the final code.
+
+**Before and after.** Both are from-scratch builds and profiles:
+- before: clean `7675d40`, `docs/profile/cuda_W-A_nvprof_b62_before.txt`;
+- after: `7675d40` plus this change, `docs/profile/cuda_W-A_nvprof_b62_after.txt`.
+  That file's `git` line ends in `-dirty` because the profiled code was the
+  uncommitted B6.2 diff.
+
+**W-A step** (`bench`, 3 runs of 50 steps each; CSVs kept out of the repo,
+as the B6.4 rows stay the pre-B6.2 record):
+- before: 212.052 / 212.636 / 211.912 ms;
+- after: 181.376 / 181.153 / 181.485 ms.
+
+The median step drops from 212.052 to **181.376 ms (−14.5%, 1.17×)**.
+Tokens/s rise from 38,632 to 45,166.
+
+| Op (ms per step, nvprof) | Before | After | Change |
+|---|---|---|---|
+| `softmax_xent_forward` | 45.478 | 19.006 | **2.39× faster** (kept) |
+| attention forward softmax row kernel (2 launches) | 5.834 | 2.660 | **2.19× faster** (kept) |
+| `softmax_xent_backward` | 14.803 | 14.797 | unchanged (candidate rejected, see below) |
+| `bias_add` (8 launches) | 2.905 | 2.909 | unchanged (candidate rejected) |
+| GPU time per step | 213.795 | 183.462 | −30.3 ms |
+
+**The candidates one at a time.** Each row was built incrementally on
+the previous one and profiled with nvprof, ms per step. These are
+diagnostics; the table above holds the recorded figures.
+
+| # | Change | Op time | Unprofiled 13-step median | Kept |
+|---|---|---|---|---|
+| 0 | baseline | xent fwd 45.478 | 211.850 | |
+| 1a | xent fwd: double reciprocal per row, double multiply per element (was a double divide per element) | 23.951 | 190.692 | superseded by 2 |
+| 1b | 1a + recompute `exp` in pass 3 instead of storing it in `probs` | 24.728 | 190.809 | no (slower; retried in 3) |
+| 2 | xent fwd: `real_t(1/S)` per row and one `real_t` multiply per element (stash kept) | 20.604 | 187.065 | superseded by 3 |
+| 3 | 2 + recompute `exp` in pass 3 (one 328 MB write fewer) | **19.066** | 186.141 | **yes** |
+| 4 | xent bwd: block per row, no 64-bit `i / V`, `i % V` | 15.035 (was 14.759) | 186.752 | no |
+| 5 | `bias_add`: incremental column, no 64-bit `i % OC` per element | 3.000 (was 2.915) | 185.688 | no |
+| 6 | attention softmax: `real_t(1/sum)` per row, one multiply per element | **2.668** (was 5.845) | 182.933 | **yes** |
+
+**What the measurements show:**
+- **Double-precision arithmetic was the cost, not memory traffic.** The
+  M2000M runs double at 1/32 of the float rate.
+  - Removing the per-element double divide (1a) saved 21.5 ms by itself.
+  - Moving the last double multiply and its conversions to float (2) saved
+    another 3.3 ms.
+  - Storing or recomputing `e` only mattered once the double work was gone:
+    1b lost 0.8 ms, while 3 gained 1.5 ms.
+- **The remaining xent forward is near the memory bound.** Four passes
+  over the 328 MB logits/probs take about 16 ms at the 80 GB/s peak; the
+  kernel runs in 19.0 ms. The row sum S stays a double accumulation (CLAUDE.md §5).
+- **64-bit integer division was not the bottleneck** of these two
+  elementwise kernels (4, 5), so they were left unchanged.
+  - The xent backward (three passes over 328 MB, about 12 ms at peak) runs
+    at 14.8 ms.
+  - `bias_add` (151 MB read and written, about 1.9 ms at peak) runs at
+    2.9 ms over 8 launches. What limits it was not measured further.
+
+**Numerics.** probs and att become `e · real_t(1/S)`: two roundings instead
+of serial's one rounding of `e/S`, so they are within about 1 ulp of
+serial. The loss still uses the double S exactly as before. All of these
+were run on the final code:
+- **`test_equiv_ops` (float):**
+  - `softmax_xent_forward` probs rel-L2 4.25e-08 (tolerance 1e-6), losses
+    max rel 1.19e-07 (1e-6);
+  - attention_forward att 1.79e-07 and out 2.03e-07 (1e-5);
+  - repeat bit-identical.
+- **Double build:** probs 3.25e-15, losses 1.01e-13.
+- **Test suites:** `make BACKEND=cuda test` 38/38 (float) and 38/38
+  (`REAL=double`), 0 warnings.
+- **`make BACKEND=cuda sanitize`:** passed (memcheck 38/38; synccheck and
+  racecheck clean).
+- **`make equiv` (ROADMAP §10): PASS.**
+
+  | Check | B6.2 | B5 |
+  |---|---|---|
+  | smoke step-0 loss rel | 8.08e-10 | 8.08e-10 |
+  | smoke worst gradient rel-L2 | 2.42e-06 | 2.43e-06 |
+  | smoke 100-step val rel | 3.36e-03 | 4.00e-03 |
+  | small step-0 loss rel | 1.18e-09 | 8.56e-10 |
+  | small worst gradient rel-L2 | 1.80e-06 | 1.79e-06 |
+  | small 100-step val rel | 1.69e-09 | 0 (to 9 digits) |
+
+  Both cross-build resumes pass.
+- **`make test` (CPU):** 35/35; the serial build is unchanged.
+
+**Not changed (B6.1 candidates still open):**
+- **LayerNorm (7.8 ms):** its row statistics are double accumulations by
+  design (HANDOFF). Float sums would risk the 1e-6 tolerance on rows whose
+  mean is near zero.
+- **`embedding_dwte` (4.4 ms):** the bit-exact serial order means one
+  thread per column walks all N rows. A faster deterministic version needs
+  positions grouped by token, i.e. new scratch in the backend. That is a
+  larger change.
+- **memsets (7.9 ms):** not investigated.
+- **Attention GEMM batching:** unchanged; see B6.3 for the causal-tile
+  alternative.
+
 ## B6.3 (optional): causal-tile attention against cuBLAS full-tile
 
 **What.** `causal::attention_forward/backward`

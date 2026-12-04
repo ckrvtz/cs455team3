@@ -28,7 +28,9 @@ are in [`CLAUDE.md`](CLAUDE.md).
   cross-build resume) and the CUDA apps. With P5.3 signed off, the B5.4 result
   counts (D-B9). B6.4 benchmarks on the M2000M laptop: CUDA is 18.9× the
   serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
-  (`docs/PROFILE_CUDA.md`). Next are the kernel optimizations (B6.2).
+  (`docs/PROFILE_CUDA.md`). B6.2 removes per-element double divides from
+  two softmax kernels, cutting the W-A step from 212 to 181 ms. Next is the
+  fixed-budget comparison (B6.5).
 
 ## Quick start (clean clone to a trained smoke model)
 

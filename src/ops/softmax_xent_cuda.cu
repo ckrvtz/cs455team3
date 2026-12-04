@@ -6,7 +6,7 @@
 // Math as softmax_xent_cpu.cpp, per row n with m = max_v logits[n,v]:
 //   e[v] = exp(logits[n,v] - m)              (real_t subtraction, CUDA expf/exp)
 //   S    = sum_v e[v]                         (in double)
-//   probs[n,v] = real_t(double(e[v]) / S)
+//   probs[n,v] = real_t(double(e[v]) / S)    (serial; CUDA: e[v] * real_t(1/S), below)
 //   losses[n]  = real_t(log(S) - (double(logits[n,t]) - double(m)))   (log-sum-exp)
 // Semantics: forward OVERWRITES probs and losses; backward ACCUMULATES:
 //   dlogits[n,v] += probs[n,v] * (1/N)  for v != t,  (probs[n,t] - 1) * (1/N) for v = t
@@ -16,13 +16,20 @@
 //   over rows, at most ELEMENTWISE_MAX_BLOCKS blocks). Thread j handles
 //   v = j, j+256, ... (coalesced).
 //   Pass 1: row max, per-thread then block_reduce_max (exact in any order).
-//   Pass 2: e[v] is stored in probs (as serial stashes it) and summed per
-//     thread in double, then combined by block_reduce_sum's fixed tree
-//     (cuda_common.cuh).
-//   Pass 3: probs[v] = real_t(double(e[v]) / S); thread 0 writes the loss.
-//   Only the order of S differs from serial (double rounding, rel ~1e-16),
-//   so probs and losses match serial up to expf's last bit (HANDOFF: losses
-//   rel <= 1e-6 per element, probs rel-L2 <= 1e-6).
+//   Pass 2: e[v] = exp(l[v] - m) summed per thread in double, then combined
+//     by block_reduce_sum's fixed tree (cuda_common.cuh). e is not stored.
+//   Pass 3: probs[v] = e[v] * invS, with e recomputed (expf is
+//     deterministic, so it equals pass 2's value) and invS = real_t(1/S)
+//     computed once per row in double; one rounded real_t multiply
+//     (real_mul_rn); thread 0 writes the loss.
+//   Why (B6.2, docs/PROFILE_CUDA.md): serial's per-element double divide
+//   cost 21.5 ms of this kernel's 45.5 ms per W-A step on the M2000M
+//   (sm_50 runs double at 1/32 of the float rate); the reciprocal and the
+//   recompute bring it to 19.1 ms.
+//   Numerics: losses use S exactly as serial (only the order of the double
+//   sum differs, rel ~1e-16). probs = real_t(1/S) * e is within about 1 ulp
+//   of serial's real_t(e/S) (two roundings instead of one), far inside
+//   HANDOFF's probs rel-L2 <= 1e-6; losses rel <= 1e-6 per element.
 // softmax_xent_backward_kernel: one thread per element, grid-stride over
 //   n*V + v (256 threads per block, elementwise_grid). The product is
 //   real_mul_rn (never contracted into an FMA with the +=), so each update
@@ -71,17 +78,14 @@ __global__ void softmax_xent_forward_kernel(real_t* probs, real_t* losses, const
         m = block_reduce_max(m);
 
         double s = 0.0;
-        for (size_t v = threadIdx.x; v < V; v += blockDim.x) {
-            const real_t e = cuda::real_exp(l[v] - m);
-            p[v] = e;
-            s += static_cast<double>(e);
-        }
+        for (size_t v = threadIdx.x; v < V; v += blockDim.x) s += static_cast<double>(cuda::real_exp(l[v] - m));
         s = cuda::block_reduce_sum(s);
         if (threadIdx.x == 0) S_shared = s;
         __syncthreads();
         const double S = S_shared;
+        const real_t invS = static_cast<real_t>(1.0 / S);
 
-        for (size_t v = threadIdx.x; v < V; v += blockDim.x) p[v] = static_cast<real_t>(static_cast<double>(p[v]) / S);
+        for (size_t v = threadIdx.x; v < V; v += blockDim.x) p[v] = cuda::real_mul_rn(cuda::real_exp(l[v] - m), invS);
         if (threadIdx.x == 0) {
             const size_t t = static_cast<size_t>(targets[n]);
             losses[n] = static_cast<real_t>(log(S) - (static_cast<double>(l[t]) - static_cast<double>(m)));

@@ -3722,3 +3722,56 @@ spreads within ±1.1%):
 - **Process note:** the first bench attempt failed because `make test`
   builds only the tests and not `bench_attention`. I built the apps with
   `make BACKEND=cuda` on the same clean tree, then reran the bench.
+
+## 2026-12-03: B6.2 kernel optimizations on the M2000M: double divides removed
+
+**Machine:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+CPU i7-6820HQ. Each candidate was measured on its own with
+`scripts/profile_cuda.sh` (full table in `docs/PROFILE_CUDA.md`, B6.2).
+
+**Kept:**
+- **`softmax_xent_forward`** (`src/ops/softmax_xent_cuda.cu`):
+  - The per-element double divide `real_t(double(e)/S)` becomes
+    `e · real_t(1/S)`: the reciprocal once per row in double, then one
+    rounded `real_t` multiply.
+  - Pass 3 recomputes `exp(l − m)` instead of storing `e` in `probs` in
+    pass 2.
+  - Result: 45.478 → 19.006 ms per W-A step.
+- **Attention forward softmax row kernel** (`src/ops/attention_cuda.cu`,
+  shared with the B6.3 causal path): the same reciprocal change.
+  5.834 → 2.660 ms per step.
+- **W-A step:** 212.052 → 181.376 ms median (−14.5%), from-scratch builds,
+  `bench` 3 runs each.
+
+**Numerics decision:**
+- probs and att now take two roundings (`real_t(1/S)`, then the product)
+  instead of serial's one. They are within about 1 ulp of serial, not
+  bit-identical.
+- This is allowed by the HANDOFF tolerances (probs 1e-6, att 1e-5);
+  measured: probs 4.25e-08, att 1.79e-07.
+- The loss is unchanged: it still uses the double S.
+- Determinism (D-B3) is unchanged: fixed reduction order, no atomics.
+- No fast-math intrinsics (D-B4): `__fmul_rn` is a correctly rounded
+  multiply.
+- Serial is not touched.
+
+**Rejected (measured, no gain, reverted):**
+- row-structured `softmax_xent_backward` (14.759 → 15.035 ms);
+- incremental-column `bias_add` (2.915 → 3.000 ms).
+
+Their 64-bit `/` and `%` are not the bottleneck.
+
+**Verified on the final code:**
+- `make BACKEND=cuda test` 38/38 in float and `REAL=double`, 0 warnings;
+- `make BACKEND=cuda sanitize` passed;
+- `make equiv` PASS: smoke 100-step val rel 3.36e-03 (B5: 4.00e-03),
+  small 1.69e-09, both cross-build resumes;
+- `make test` (CPU) 35/35.
+
+**Consequences:**
+- **Speedups:** the B6.4 CSVs and speedup table are the pre-B6.2 record
+  (CUDA W-A 210.5 ms). Re-running `scripts/bench.sh` for the CUDA build
+  would give the post-B6.2 speedup; that is not done here.
+- **Still open:** LayerNorm (double row statistics by design),
+  `embedding_dwte` (bit-exact serial order, needs grouped positions) and
+  the memsets.
