@@ -3775,3 +3775,41 @@ Their 64-bit `/` and `%` are not the bottleneck.
 - **Still open:** LayerNorm (double row statistics by design),
   `embedding_dwte` (bit-exact serial order, needs grouped positions) and
   the memsets.
+
+## 2026-12-03: B6.4 CUDA side re-run after B6.2 (kept separately)
+
+**What:** the CUDA benchmarks W-C, W-A, W-B re-run at clean `08b71fe` (after
+the B6.2 softmax changes) on the M2000M machine.
+- Build: CUDA float from scratch, 0 warnings.
+- Hardware: Quadro M2000M, driver 580.178.04, nvcc 12.9.86; i7-6820HQ.
+
+**Kept separately, nothing overwritten:**
+- **New rows:** `TAG=post-b62` writes `bench/cuda_post-b62_W-*.csv` and
+  their manifests.
+- **The B6.4 record stays as committed:**
+  - `bench/cuda_W-*.csv` and `bench/serial_i7-6820HQ_W-*.csv`;
+  - the B6.4 table in `docs/RUNS.md` (W-A 18.9×, W-B 23.1×, W-C 9.4×).
+- **Post-B6.2 results:** a new subsection in `docs/RUNS.md` below the B6.4
+  results.
+
+**Serial rows reused:** the B6.4 serial rows at `e20ad74`, not rerun.
+- `git diff e20ad74 08b71fe` over `src include apps Makefile configs
+  scripts/bench.sh` touches only `src/ops/softmax_xent_cuda.cu` and
+  `src/ops/attention_cuda.cu`, which are CUDA-only.
+- `scripts/speedup.sh` requires one commit within each file, not across the
+  pair; its table names both commits.
+
+**Result** (`scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_post-b62`,
+exit 0, spreads within ±3%):
+
+| Workload | CUDA median | Speedup now | B6.4 speedup |
+|---|---|---|---|
+| W-A | 182.0 ms | 21.9× | 18.9× |
+| W-B | 458.6 ms | 25.0× | 23.1× |
+| W-C | 2.5 ms | 11.2× | 9.4× |
+
+**Condition difference:**
+- The CPU governor read `performance`, where B6.4 recorded `powersave`.
+  It was not changed in this session.
+- It applies only to the CUDA rows' host side.
+- W-A and W-B are GPU-bound (B6.1). W-C may be more sensitive to it.

@@ -509,6 +509,14 @@ scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU 
   laptop, CUDA attention full-tile): W-A **18.9×**, W-B **23.1×**,
   W-C **9.4×**, every spread within ±3%. Rows are in
   `bench/serial_i7-6820HQ_W-*.csv` and `bench/cuda_W-*.csv`.
+- **After B6.2** (CUDA side re-run at `08b71fe`, kept separately in
+  `bench/cuda_post-b62_W-*.csv`; the serial rows are unchanged): W-A
+  **21.9×**, W-B **25.0×**, W-C **11.2×**:
+
+  ```bash
+  VERSION=cuda TAG=post-b62 BIN=bin/cuda-float scripts/bench.sh W-A
+  scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_post-b62 W-A W-B W-C
+  ```
 
 ### Op benchmark: matmul (developers)
 

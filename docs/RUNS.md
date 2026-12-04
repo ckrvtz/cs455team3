@@ -299,6 +299,63 @@ output (exit 0: every spread within ±3%, no dirty rows).
   serial build's arithmetic (full tile against triangle). The speedups
   include that handicap.
 
+### Post-B6.2 re-run (CUDA side only)
+
+**The results above are the B6.4 record and are unchanged.** This is a
+separate re-run of the CUDA side after the B6.2 kernel optimizations
+(`08b71fe`), 2026-12-03, 22:15 local, on the same machine.
+
+- **CSVs:** new tagged files, so the original `bench/cuda_W-*.csv` are
+  untouched:
+
+  ```bash
+  VERSION=cuda TAG=post-b62 BIN=bin/cuda-float scripts/bench.sh W-C   # then W-A, W-B
+  scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_post-b62 W-A W-B W-C
+  ```
+
+  The rows are in `bench/cuda_post-b62_W-*.csv`, with their manifests.
+- **The serial side is the B6.4 rows** (`bench/serial_i7-6820HQ_W-*.csv`,
+  `e20ad74`), not rerun. The only source files changed between `e20ad74`
+  and `08b71fe` are `src/ops/softmax_xent_cuda.cu` and
+  `src/ops/attention_cuda.cu`, which are CUDA-only. So those rows still
+  measure the current serial code.
+- **Build:** CUDA float rebuilt from scratch at clean `08b71fe`, 0
+  warnings.
+- **GPU before the run:** idle, P8, 46 °C, 5 MiB used. After: P0, 67 °C.
+- **Wall time:** W-C 4 s, W-A 29 s, W-B 29 s.
+- **One condition differs from the B6.4 run: the CPU governor.** It read
+  `performance` (B6.4: `powersave`); it was not changed in this session. AC
+  power, load average 0.9.
+  - It affects only the CUDA rows' host side, since the serial rows were
+    not rerun.
+  - The W-A and W-B steps are GPU-bound (B6.1: GPU busy for the whole
+    step).
+  - W-C (2.5 ms per step) may be more sensitive to the host.
+- **Attention:** CUDA full-tile; serial is the causal triangle.
+
+`scripts/speedup.sh` output, exit 0 (every spread within ±3%, no dirty rows):
+
+| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup | Serial tok/s | CUDA tok/s | Throughput | Peak MB serial / CUDA | Rows |
+|---|---|---|---|---|---|---|---|---|
+| W-A (small, B=32, T=256, 50 steps) | 3987.2 (±1.3%) | 182.0 (±0.1%) | **21.9×** | 2055 | 45000 | 21.9× | 1375.3 / 1268.0 | `bench/serial_i7-6820HQ_W-A.csv` lines 2-4 (e20ad74bbe22); `bench/cuda_post-b62_W-A.csv` lines 2-4 (08b71feb56df) |
+| W-B (base, B=32, T=256, 20 steps) | 11463.0 (±0.4%) | 458.6 (±0.1%) | **25.0×** | 715 | 17863 | 25.0× | 2102.3 / 2050.4 | `bench/serial_i7-6820HQ_W-B.csv` lines 2-4 (e20ad74bbe22); `bench/cuda_post-b62_W-B.csv` lines 2-4 (08b71feb56df) |
+| W-C (smoke, B=4, T=32, 200 steps) | 27.7 (±1.0%) | 2.5 (±1.0%) | **11.2×** | 4616 | 51623 | 11.2× | 129.4 / 20.3 | `bench/serial_i7-6820HQ_W-C.csv` lines 2-4 (e20ad74bbe22); `bench/cuda_post-b62_W-C.csv` lines 2-4 (08b71feb56df) |
+
+**Change against the B6.4 record** (CUDA medians):
+
+| Workload | B6.4 CUDA ms | Post-B6.2 CUDA ms | B6.4 speedup | Post-B6.2 speedup |
+|---|---|---|---|---|
+| W-A | 210.5 | 182.0 (−13.5%) | 18.9× | 21.9× |
+| W-B | 496.4 | 458.6 (−7.6%) | 23.1× | 25.0× |
+| W-C | 2.9 | 2.5 | 9.4× | 11.2× |
+
+- **W-A:** 182.0 ms agrees with B6.2's own W-A bench (181.4 ms at
+  `7675d40` plus the B6.2 diff).
+- **W-B:** a larger absolute saving than W-A (37.8 against 28.5 ms) but a
+  smaller relative one. This is likely because the softmax-xent cost
+  depends on N × V, which is the same in both presets, while base's other
+  ops are larger. Not profiled for W-B.
+
 ## B6.5: fixed-budget comparison and full-dataset CUDA runs
 
 Everything here runs on the M2000M machine, with the full train set
