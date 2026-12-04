@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # equiv.sh: ROADMAP §10 cross-version protocol, serial vs another build
-# (ROADMAP_CUDA.md §6.2 item 4; B0.5 tooling, B5.4 the real run).
+# (ROADMAP_CUDA.md §6.2 item 4; B0.5 tooling, B5.4 the real run; the MPI
+# sides ROADMAP_MPI.md §6.3, M2.3).
 #
 #   scripts/equiv.sh            serial vs CUDA (run on the GPU machine)
 #   make equiv                  the same, through make
 #   EQUIV_B=cpu make equiv      serial vs serial: a check of the tooling, every
 #                               error must be exactly 0
+#   make equiv EQUIV_B=mpi EQUIV_NP=4
+#                               serial at global batch EQUIV_GB vs EQUIV_NP
+#                               ranks of the serial+MPI build at batch
+#                               EQUIV_GB / EQUIV_NP each
+#   make equiv EQUIV_B=mpi_cuda EQUIV_NP=2
+#                               the same against the CUDA+MPI build (one rank
+#                               per GPU; from M3.1)
 #
 # For each preset (EQUIV_PRESETS, default "smoke small"), with the preset's
 # config, seed and data:
@@ -27,10 +35,24 @@
 # Prints a table, writes it to runs/equiv/report.txt (with the machine, the
 # git commit and the commands), and exits 0 only if every row passes.
 #
+# MPI sides (EQUIV_B=mpi: bin/mpi-float/, mpi_cuda: bin/mpi-cuda-float/):
+#   - side a runs at batch_size EQUIV_GB (default 32), side b at EQUIV_NP
+#     (default 4) ranks with batch_size EQUIV_GB / EQUIV_NP (must divide), so
+#     both see the same global batch; side b's rank 0 writes the dump (the
+#     allreduced gradients and the averaged loss) and the run files;
+#   - side b is launched by scripts/mpi_local.sh -np EQUIV_NP, which applies
+#     MPIRUN, MPIRUN_FLAGS and a timeout of MPI_TIMEOUT seconds per launch
+#     (default here 3600);
+#   - the smoke preset uses the committed fixture tests/fixtures/smoke_{train,
+#     val}.bin (so it needs no data/), with val_batches as many global
+#     batches as smoke_val.bin holds; other presets use the config's data/;
+#   - output goes to runs/equiv-<EQUIV_B>/ instead of runs/equiv/.
+#
 # Needs data/train.bin and data/val.bin (scripts/download_data.sh, then
-# prepare_data). Builds are run first with make (-j$JOBS). Environment for the
-# CUDA build: NVCC, NVCC_CCBIN, CUDA_ARCH (passed to make when set). The small
-# preset's 100 serial steps take a few minutes on a laptop CPU.
+# prepare_data), except for an MPI side with EQUIV_PRESETS=smoke. Builds are
+# run first with make (-j$JOBS). Environment for the CUDA build: NVCC,
+# NVCC_CCBIN, CUDA_ARCH (passed to make when set). The small preset's 100
+# serial steps take a few minutes on a laptop CPU.
 set -euo pipefail
 
 EQUIV_B=${EQUIV_B:-cuda}
@@ -38,13 +60,26 @@ EQUIV_PRESETS=${EQUIV_PRESETS:-smoke small}
 EQUIV_STEPS=${EQUIV_STEPS:-100}
 EQUIV_CKPT=${EQUIV_CKPT:-1}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+EQUIV_NP=${EQUIV_NP:-4}
+EQUIV_GB=${EQUIV_GB:-32}
 OUT=runs/equiv
-REPORT=$OUT/report.txt
 LOSS_REL=1e-4
 GRAD_REL_L2=1e-3
 VAL_REL=0.01
 
-case "$EQUIV_B" in cpu|cuda) ;; *) echo "equiv.sh: EQUIV_B must be cpu or cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
+case "$EQUIV_B" in cpu|cuda|mpi|mpi_cuda) ;; *) echo "equiv.sh: EQUIV_B must be cpu, cuda, mpi or mpi_cuda (got '$EQUIV_B')" >&2; exit 2 ;; esac
+MPI_SIDE=0
+case "$EQUIV_B" in mpi|mpi_cuda) MPI_SIDE=1 OUT=runs/equiv-$EQUIV_B ;; esac
+REPORT=$OUT/report.txt
+A_BATCH=() B_BATCH=() B_LAUNCH=()
+if [ "$MPI_SIDE" = 1 ]; then
+    [[ "$EQUIV_NP" =~ ^[1-9][0-9]*$ ]] || { echo "equiv.sh: EQUIV_NP must be a positive integer (got '$EQUIV_NP')" >&2; exit 2; }
+    [[ "$EQUIV_GB" =~ ^[1-9][0-9]*$ ]] || { echo "equiv.sh: EQUIV_GB must be a positive integer (got '$EQUIV_GB')" >&2; exit 2; }
+    [ $((EQUIV_GB % EQUIV_NP)) -eq 0 ] || { echo "equiv.sh: EQUIV_GB=$EQUIV_GB is not divisible by EQUIV_NP=$EQUIV_NP" >&2; exit 2; }
+    export MPI_TIMEOUT=${MPI_TIMEOUT:-3600}
+    A_BATCH=(--batch_size "$EQUIV_GB") B_BATCH=(--batch_size "$((EQUIV_GB / EQUIV_NP))")
+    B_LAUNCH=(scripts/mpi_local.sh -np "$EQUIV_NP")
+fi
 [[ "$EQUIV_STEPS" =~ ^[1-9][0-9]*$ ]] || { echo "equiv.sh: EQUIV_STEPS must be a positive integer" >&2; exit 2; }
 case "$EQUIV_CKPT" in 0|1) ;; *) echo "equiv.sh: EQUIV_CKPT must be 0 or 1 (got '$EQUIV_CKPT')" >&2; exit 2 ;; esac
 RESUME_STEPS=10
@@ -54,12 +89,31 @@ if [ "$EQUIV_CKPT" = 1 ]; then
 else
     CKPT_AT=0 CKPT_EVERY=0
 fi
-for f in data/train.bin data/val.bin; do
-    [ -f "$f" ] || { echo "equiv.sh: $f not found (scripts/download_data.sh, then bin/prepare_data)" >&2; exit 2; }
-done
+NEED_DATA=0
 for p in $EQUIV_PRESETS; do
     [ -f "configs/$p.cfg" ] || { echo "equiv.sh: configs/$p.cfg not found" >&2; exit 2; }
+    [ "$MPI_SIDE" = 1 ] && [ "$p" = smoke ] || NEED_DATA=1
 done
+if [ "$NEED_DATA" = 1 ]; then
+    for f in data/train.bin data/val.bin; do
+        [ -f "$f" ] || { echo "equiv.sh: $f not found (scripts/download_data.sh, then bin/prepare_data)" >&2; exit 2; }
+    done
+fi
+
+# Per-preset data arguments: the committed smoke fixture on an MPI side, with
+# as many validation batches of EQUIV_GB x seq_len as smoke_val.bin holds
+# (a token file is a 32-byte header plus 2 bytes per token; a chunk is T + 1
+# tokens advancing by T, the loader's rule).
+preset_data() {
+    DATA_ARGS=()
+    [ "$MPI_SIDE" = 1 ] && [ "$1" = smoke ] || return 0
+    local train=tests/fixtures/smoke_train.bin val=tests/fixtures/smoke_val.bin t ntok nvb
+    t=$(sed -n 's/^seq_len=//p' configs/smoke.cfg)
+    ntok=$((($(wc -c < "$val") - 32) / 2))
+    nvb=$(((ntok - 1) / t / EQUIV_GB))
+    [ "$nvb" -ge 1 ] || { echo "equiv.sh: $val holds no global batch of $EQUIV_GB x $t" >&2; exit 2; }
+    DATA_ARGS=(--train_data "$train" --val_data "$val" --val_batches "$nvb")
+}
 
 # ---- builds (make's own variables are not inherited from an outer make)
 unset MAKEFLAGS MFLAGS MAKELEVEL
@@ -69,12 +123,19 @@ CUDA_VARS=()
 [ -n "${CUDA_ARCH:-}" ] && CUDA_VARS+=("CUDA_ARCH=$CUDA_ARCH")
 make -j"$JOBS" all
 A_DUMP=bin/dump_step A_TRAIN=bin/train_serial
-if [ "$EQUIV_B" = cuda ]; then
+case "$EQUIV_B" in
+cuda)
     make -j"$JOBS" BACKEND=cuda ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
-    B_DUMP=bin/cuda-float/dump_step B_TRAIN=bin/cuda-float/train_cuda
-else
-    B_DUMP=$A_DUMP B_TRAIN=$A_TRAIN
-fi
+    B_DUMP=bin/cuda-float/dump_step B_TRAIN=bin/cuda-float/train_cuda ;;
+mpi)
+    make -j"$JOBS" COMM=mpi all
+    B_DUMP=bin/mpi-float/dump_step B_TRAIN=bin/mpi-float/train_mpi ;;
+mpi_cuda)
+    make -j"$JOBS" BACKEND=cuda COMM=mpi ${CUDA_VARS[@]+"${CUDA_VARS[@]}"} all
+    B_DUMP=bin/mpi-cuda-float/dump_step B_TRAIN=bin/mpi-cuda-float/train_mpi_cuda ;;
+*)
+    B_DUMP=$A_DUMP B_TRAIN=$A_TRAIN ;;
+esac
 COMPARE=bin/compare_tensors
 
 mkdir -p "$OUT"
@@ -83,11 +144,15 @@ say() { echo "$@" | tee -a "$REPORT"; }
 say "equiv.sh: serial (a) vs $EQUIV_B (b), presets: $EQUIV_PRESETS, $EQUIV_STEPS steps"
 say "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)  git: $(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet HEAD -- 2>/dev/null || echo -dirty)"
 say "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
-if [ "$EQUIV_B" = cuda ]; then
+if [ "$EQUIV_B" = cuda ] || [ "$EQUIV_B" = mpi_cuda ]; then
     say "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo 'nvidia-smi unavailable')"
 fi
+if [ "$MPI_SIDE" = 1 ]; then
+    say "mpi: $("${MPIRUN:-mpirun}" --version 2>/dev/null | head -n 1); host $(hostname -s 2>/dev/null || echo '?'), $(nproc 2>/dev/null || echo '?') cores; launcher: ${B_LAUNCH[*]} (MPIRUN=${MPIRUN:-mpirun}, MPIRUN_FLAGS=${MPIRUN_FLAGS:-}, MPI_TIMEOUT=$MPI_TIMEOUT s)"
+    say "global batch $EQUIV_GB: a batch_size $EQUIV_GB x 1 process, b batch_size $((EQUIV_GB / EQUIV_NP)) x $EQUIV_NP ranks"
+fi
 say "a: $A_DUMP, $A_TRAIN"
-say "b: $B_DUMP, $B_TRAIN"
+say "b: ${B_LAUNCH[*]+${B_LAUNCH[*]} }$B_DUMP, $B_TRAIN"
 
 # Final val_loss (column 4) of the last log.csv row that has one.
 final_val() { awk -F, 'NR > 1 && $4 != "" { v = $4 } END { if (v == "") exit 1; print v }' "$1"; }
@@ -95,14 +160,30 @@ final_val() { awk -F, 'NR > 1 && $4 != "" { v = $4 } END { if (v == "") exit 1; 
 rel_diff() { awk -v a="$1" -v b="$2" 'BEGIN { d = b - a; if (d < 0) d = -d; printf "%.3e", d / a }'; }
 below() { awk -v r="$1" -v t="$2" 'BEGIN { exit !(r < t) }'; }
 
+# side_cmd <a|b> <dump|train>: CMD = the launcher (side b of an MPI pair), the
+# binary and the batch arguments of that side.
+side_cmd() {
+    if [ "$1" = a ]; then
+        CMD=()
+        if [ "$2" = dump ]; then CMD+=("$A_DUMP"); else CMD+=("$A_TRAIN"); fi
+        CMD+=(${A_BATCH[@]+"${A_BATCH[@]}"})
+    else
+        CMD=(${B_LAUNCH[@]+"${B_LAUNCH[@]}"})
+        if [ "$2" = dump ]; then CMD+=("$B_DUMP"); else CMD+=("$B_TRAIN"); fi
+        CMD+=(${B_BATCH[@]+"${B_BATCH[@]}"})
+    fi
+}
+
 ROWS=()
 FAIL=0
 for p in $EQUIV_PRESETS; do
+    preset_data "$p"
     # 1. step-0 loss and gradients
     for side in a b; do
-        dump=$A_DUMP; [ "$side" = b ] && dump=$B_DUMP
-        say "\$ $dump --out $OUT/${p}_$side.tsgd --config configs/$p.cfg"
-        "$dump" --out "$OUT/${p}_$side.tsgd" --config "configs/$p.cfg" 2>&1 | tee -a "$REPORT"
+        side_cmd "$side" dump
+        ARGS=(--out "$OUT/${p}_$side.tsgd" --config "configs/$p.cfg" ${DATA_ARGS[@]+"${DATA_ARGS[@]}"})
+        say "\$ ${CMD[*]} ${ARGS[*]}"
+        "${CMD[@]}" "${ARGS[@]}" 2>&1 | tee -a "$REPORT"
     done
     say "\$ $COMPARE $OUT/${p}_a.tsgd $OUT/${p}_b.tsgd"
     set +e
@@ -118,12 +199,12 @@ for p in $EQUIV_PRESETS; do
 
     # 2. EQUIV_STEPS training steps, validation at the end only
     for side in a b; do
-        train=$A_TRAIN; [ "$side" = b ] && train=$B_TRAIN
+        side_cmd "$side" train
         # A checkpoint at CKPT_AT feeds stage 3; writing it does not change the run.
-        ARGS=(--config "configs/$p.cfg" --out_dir "$OUT" --run_name "${p}_$side" --max_steps "$EQUIV_STEPS"
-              --eval_every "$EQUIV_STEPS" --ckpt_every "$CKPT_EVERY")
-        say "\$ $train ${ARGS[*]}"
-        "$train" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
+        ARGS=(--config "configs/$p.cfg" ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} --out_dir "$OUT" --run_name "${p}_$side"
+              --max_steps "$EQUIV_STEPS" --eval_every "$EQUIV_STEPS" --ckpt_every "$CKPT_EVERY")
+        say "\$ ${CMD[*]} ${ARGS[*]}"
+        "${CMD[@]}" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
     done
     VA=$(final_val "$OUT/${p}_a/log.csv") VB=$(final_val "$OUT/${p}_b/log.csv")
     VREL=$(rel_diff "$VA" "$VB")
@@ -136,13 +217,15 @@ for p in $EQUIV_PRESETS; do
     #    the final val loss within VAL_REL of both uninterrupted runs.
     [ "$EQUIV_CKPT" = 1 ] || continue
     for pair in a2b b2a; do
-        src=${pair%2*} train=$A_TRAIN; [ "$pair" = a2b ] && train=$B_TRAIN
+        src=${pair%2*} dst=${pair#*2}
+        side_cmd "$dst" train
         run="${p}_$pair"
         rm -rf "${OUT:?}/$run"  # a stale log.csv would be kept by --resume
-        ARGS=(--config "configs/$p.cfg" --out_dir "$OUT" --run_name "$run" --max_steps "$EQUIV_STEPS"
-              --eval_every "$EQUIV_STEPS" --ckpt_every 0 --log_every 1 --resume "$OUT/${p}_$src/ckpt_$CKPT_AT.bin")
-        say "\$ $train ${ARGS[*]}"
-        "$train" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
+        ARGS=(--config "configs/$p.cfg" ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} --out_dir "$OUT" --run_name "$run"
+              --max_steps "$EQUIV_STEPS" --eval_every "$EQUIV_STEPS" --ckpt_every 0 --log_every 1
+              --resume "$OUT/${p}_$src/ckpt_$CKPT_AT.bin")
+        say "\$ ${CMD[*]} ${ARGS[*]}"
+        "${CMD[@]}" "${ARGS[@]}" 2>&1 | tee -a "$REPORT" | tail -n 3
         VR=$(final_val "$OUT/$run/log.csv")
         # Rows CKPT_AT+1 .. EQUIV_STEPS, each with a finite train loss (column 3).
         NFIN=$(awk -F, -v s="$CKPT_AT" 'NR > 1 && $1 > s && $3 + 0 == $3 && $3 != "nan" && $3 != "inf" { n++ } END { print n + 0 }' "$OUT/$run/log.csv")
@@ -155,7 +238,11 @@ for p in $EQUIV_PRESETS; do
 done
 
 say ""
-say "== ROADMAP §10 protocol: serial vs $EQUIV_B"
+if [ "$MPI_SIDE" = 1 ]; then
+    say "== ROADMAP §10 protocol: serial (gB $EQUIV_GB) vs $EQUIV_B ($EQUIV_NP ranks x B $((EQUIV_GB / EQUIV_NP)))"
+else
+    say "== ROADMAP §10 protocol: serial vs $EQUIV_B"
+fi
 for r in "${ROWS[@]}"; do say "$r"; done
 if [ "$FAIL" -eq 0 ]; then say "RESULT: PASS"; else say "RESULT: FAIL"; fi
 say "report: $REPORT"

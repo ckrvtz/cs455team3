@@ -330,6 +330,19 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
   Xeon; the i7-6820HQ GPU machine), mostly the two 100-step `small` runs;
   with it, `make equiv EQUIV_B=cpu` took 18 minutes on the cloud Xeon,
   measured while other builds ran in parallel.
+- **Serial vs MPI** (M2.3): `make equiv EQUIV_B=mpi EQUIV_NP=4` runs the
+  same protocol with side a serial at global batch `EQUIV_GB` (default 32)
+  and side b `EQUIV_NP` ranks (default 4) of `bin/mpi-float/` at
+  `EQUIV_GB / EQUIV_NP` each, launched by `scripts/mpi_local.sh` (`MPIRUN`,
+  `MPIRUN_FLAGS`; `MPI_TIMEOUT` defaults to 3600 s per launch here). `smoke`
+  uses the committed fixture (`tests/fixtures/smoke_{train,val}.bin`), so
+  `make equiv EQUIV_B=mpi EQUIV_NP=4 EQUIV_PRESETS=smoke` needs no `data/`
+  (under a minute in the container). Output goes to `runs/equiv-mpi/`.
+  The multi-rank `dump_step` alone:
+  `scripts/mpi_local.sh -np 4 bin/mpi-float/dump_step --out runs/equiv-mpi/smoke_b.tsgd --config configs/smoke.cfg --batch_size 8`
+  (rank 0 writes the averaged loss and gradients and the whole global
+  batch). `EQUIV_B=mpi_cuda` (CUDA + MPI, `bin/mpi-cuda-float/`) is wired
+  but has not run yet (M3.1, on a GPU).
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
   On the M2000M machine it passes in about 10 minutes, mostly the serial

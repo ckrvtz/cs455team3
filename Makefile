@@ -8,6 +8,7 @@
 #   make BACKEND=cuda MODE=debug   nvcc -G and a device sync after every kernel launch
 #   make BACKEND=cuda sanitize     run the tests under compute-sanitizer --tool memcheck
 #   make equiv                 ROADMAP §10 serial vs CUDA (EQUIV_B=cpu: serial vs serial)
+#   make equiv EQUIV_B=mpi     serial at gB EQUIV_GB vs EQUIV_NP MPI ranks (EQUIV_B=mpi_cuda: CUDA + MPI)
 #   make COMM=mpi              serial + MPI (Phase M) -> bin/mpi-float/train_mpi, bin/mpi-float/<app>
 #   make COMM=mpi test         the suite as singletons (an MPI world of size 1, no mpirun)
 #   make COMM=mpi test-mpi     tests/mpi/test_mpi_*.cpp at np = MPI_TEST_NP, via scripts/mpi_local.sh,
@@ -318,10 +319,15 @@ debug:
 # CUDA (EQUIV_B=cuda, the default; run on the GPU machine) or serial vs
 # serial (EQUIV_B=cpu, a tooling check where every error must be 0). Builds
 # what it needs itself; see scripts/equiv.sh. NVCC, NVCC_CCBIN and CUDA_ARCH
-# reach the CUDA build.
-EQUIV_B ?= cuda
+# reach the CUDA build. EQUIV_B=mpi / mpi_cuda (M2.3; ROADMAP_MPI §6.3):
+# serial at global batch EQUIV_GB vs EQUIV_NP ranks at EQUIV_GB / EQUIV_NP,
+# launched through scripts/mpi_local.sh with MPIRUN and MPIRUN_FLAGS.
+EQUIV_B  ?= cuda
+EQUIV_NP ?= 4
+EQUIV_GB ?= 32
 equiv:
-	EQUIV_B=$(EQUIV_B) NVCC=$(NVCC) CUDA_ARCH=$(CUDA_ARCH) NVCC_CCBIN=$(NVCC_CCBIN) scripts/equiv.sh
+	EQUIV_B=$(EQUIV_B) EQUIV_NP=$(EQUIV_NP) EQUIV_GB=$(EQUIV_GB) MPIRUN=$(MPIRUN) MPIRUN_FLAGS="$(MPIRUN_FLAGS)" \
+	  NVCC=$(NVCC) CUDA_ARCH=$(CUDA_ARCH) NVCC_CCBIN=$(NVCC_CCBIN) scripts/equiv.sh
 
 # CUDA only (ROADMAP_CUDA §4.2, §6 item 6; B5.3):
 #   1. every test binary under compute-sanitizer memcheck;

@@ -8,7 +8,8 @@
 //   dump_step   on the committed smoke fixture: two dumps are bit-identical,
 //               hold one grad.<name> per layout tensor, a step-0 loss near
 //               ln V, and the same loss and gradients as a hand-written
-//               forward/backward on the loader's first batch.
+//               forward/backward on the loader's first batch. The
+//               multi-rank form is tests/mpi/test_mpi_dump_step.cpp.
 #include "devbuf.h"
 #include "test.h"
 #include "test_util.h"
@@ -140,6 +141,7 @@ TEST(compare_missing_extra_shape_and_nan_fail) {
 }
 
 TEST(dump_step_is_deterministic_and_matches_a_direct_step) {
+    test::ensure_comm();  // dump_step is a collective (M2.3); world 1 here
     const Config c = smoke_cfg();
     const std::string p1 = test::tmp_dir() + "/dump_a.tsgd", p2 = test::tmp_dir() + "/dump_b.tsgd";
     std::string err;
@@ -200,6 +202,7 @@ TEST(dump_step_is_deterministic_and_matches_a_direct_step) {
 }
 
 TEST(dump_step_rejects_vocab_mismatch) {
+    test::ensure_comm();
     Config c = smoke_cfg();
     c.model.vocab_size = 32;  // the fixture has vocab 10000
     std::string out;

@@ -6,7 +6,12 @@
 // Every build has its own copy (bin/dump_step, bin/cuda-float/dump_step, ...);
 // given the same config, seed and train_data they dump the same batch, and
 // bin/compare_tensors checks the results. Format: include/tslm/dump_step.h.
+//
+// MPI builds (ROADMAP_MPI.md §6.3, M2.3): every rank computes its rows of the
+// global batch; rank 0 writes the averaged loss and gradients:
+//   scripts/mpi_local.sh -np 4 bin/mpi-float/dump_step --out ... --config configs/smoke.cfg --batch_size 8
 #include "tslm/backend.h"
+#include "tslm/comm.h"
 #include "tslm/common.h"
 #include "tslm/config.h"
 #include "tslm/dump_step.h"
@@ -19,7 +24,8 @@
 using namespace tslm;
 
 int main(int argc, char** argv) {
-    dev_init(0);
+    comm_init(&argc, &argv);
+    dev_init(comm_local_rank());
     // --out is this app's only own option; everything else is a config key.
     std::string out;
     std::vector<const char*> args = {argv[0]};
@@ -35,9 +41,13 @@ int main(int argc, char** argv) {
     CHECK(!out.empty(), "--out is required");
     const Config cfg = config_from_args_or_die(int(args.size()), args.data());
     const TensorFile tf = dump_step(cfg);
-    std::string err;
-    CHECK(save_tensor_file(out, tf, &err), "%s", err.c_str());
-    std::printf("dump_step: device %s | step-0 loss %.9f | %zu tensors -> %s\n", dev_name(),
-                tf.get("loss").f(0), tf.tensors.size(), out.c_str());
+    if (comm_rank() == 0) {  // rank 0 alone writes run files (D-M9)
+        std::string err;
+        CHECK(save_tensor_file(out, tf, &err), "%s", err.c_str());
+        std::printf("dump_step: device %s | ranks %d x batch %d | step-0 loss %.9f | %zu tensors -> %s\n",
+                    dev_name(), comm_size(), cfg.train.batch_size, tf.get("loss").f(0), tf.tensors.size(),
+                    out.c_str());
+    }
+    comm_finalize();
     return 0;
 }
