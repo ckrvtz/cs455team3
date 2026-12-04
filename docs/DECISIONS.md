@@ -3979,3 +3979,87 @@ MPI rules before any MPI code lands.
 **Impact on other builds.** None on code: no contract, test or tolerance
 changes. The serial and CUDA rules are unchanged; the CUDA target bullet
 only adds the cluster case.
+
+## 2026-12-04: M0.1 container MPI toolchain: OpenMPI 4.1.6 installed
+
+**Change.** OpenMPI was installed in the cloud development container, as
+approved under T-M2 (`ROADMAP_MPI.md` §3), and the environment's setup
+script now installs it for future sessions. No repository code changed;
+nothing in the repo refers to the container's paths (the `mpicxx --showme`
+paths below are recorded here only as a fact about the container).
+
+**Machine.** Cloud development container: Intel(R) Xeon(R) Processor @
+2.30GHz, 4 cores (`nproc`), root, Ubuntu 24.04, g++ 13.3.0
+(Ubuntu 13.3.0-6ubuntu2~24.04.1). No GPU.
+
+**Install.** `apt-get update -qq && apt-get install -y -qq openmpi-bin
+libopenmpi-dev` (with `DEBIAN_FRONTEND=noninteractive`), exit status 0;
+`dpkg -l` shows `openmpi-bin` and `libopenmpi-dev` 4.1.6-7ubuntu2.
+
+**Recorded output** (the root-allow variables `OMPI_ALLOW_RUN_AS_ROOT=1`
+and `OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1` were set for every `mpirun` and the
+singleton; the container's hostname is replaced by `<host>`):
+
+```
+$ mpicxx --showme
+g++ -I/usr/lib/x86_64-linux-gnu/openmpi/include -I/usr/lib/x86_64-linux-gnu/openmpi/include/openmpi -L/usr/lib/x86_64-linux-gnu/openmpi/lib -lmpi_cxx -lmpi
+$ ompi_info --version
+Open MPI v4.1.6
+
+http://www.open-mpi.org/community/help/
+$ timeout 60 mpirun -np 4 --oversubscribe hostname
+<host>
+<host>
+<host>
+<host>
+(exit status 0)
+$ mpicxx -std=c++17 -Wall -Wextra -Wpedantic -O2 -DOMPI_SKIP_MPICXX=1 hello_mpi.cpp -o hello_mpi
+(no output, exit status 0)
+$ timeout 60 ./hello_mpi
+rank 0 of 1
+(exit status 0)
+$ timeout 60 mpirun -np 4 --oversubscribe ./hello_mpi     # output sorted
+rank 0 of 4
+rank 1 of 4
+rank 2 of 4
+rank 3 of 4
+(exit status 0)
+```
+
+`hello_mpi.cpp` (scratchpad only, not committed) calls `MPI_Init`,
+`MPI_Comm_rank`, `MPI_Comm_size`, prints, and calls `MPI_Finalize`.
+
+**Finding for M0.3 (warning-free build).** Without `-DOMPI_SKIP_MPICXX=1`,
+including `<mpi.h>` pulls in OpenMPI's deprecated C++ bindings
+(`ompi/mpi/cxx/mpicxx.h`), and the same compile prints two
+`-Wcast-function-type` warnings from `op_inln.h:121` and `op_inln.h:123`
+under `-Wextra`. `comm_mpi.cpp` uses only the C API, so the MPI build must
+define `OMPI_SKIP_MPICXX` (and, for portability to MPICH-based clusters,
+`MPICH_SKIP_MPICXX`) before including `<mpi.h>`, in the source or in the
+`COMM=mpi` flags. This is recorded here and left to M0.3.
+
+**Environment setup script** (approved by the user in the approval prompt,
+2026-12-04; personal environment `cs455team3`):
+
+```
+#!/bin/bash
+# OpenMPI for Phase M (ROADMAP_MPI.md M0.1, approved T-M2).
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq openmpi-bin libopenmpi-dev
+```
+
+Its commands were run in this session from the directory that holds the
+checkout, and they succeeded (`mpirun --version` reports `mpirun (Open MPI)
+4.1.6`). The script itself runs only when a fresh container is built, so it
+is unproven until a new session starts on this environment.
+
+**Other builds.** `make clean && make` is warning-free and `make test`
+reports `35 passed, 0 failed` (release-cpu-serial-float) after the install;
+the serial and CUDA builds do not use MPI. `THIRD_PARTY.md` has an OpenMPI
+row (4.1.6, New BSD, use, approval).
+
+**Verification level.** V2 for the toolchain itself (singleton and 4-rank
+`mpirun` of a hello program in the container). The project has no MPI
+build yet (M0.3), so no project code ran under MPI.
