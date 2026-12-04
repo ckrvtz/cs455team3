@@ -569,6 +569,6 @@ cp runs/cuda_base_full/samples_56620.txt docs/runs/cuda_base_full/
 
 | Milestone | Raters | Grammar | Consistency | Sense | Samples file |
 |---|---|---|---|---|---|
-| `serial-small-2400` (P6.3, for reference) | ck, vl | 2.3, 2.3 | 2.3, 2.5 | 2.1, 2.1 | `docs/runs/small_p52/samples_2400.txt` |
+| `serial-small-step2400` (P6.3, for reference) | ck, vl | 2.3, 2.3 | 2.3, 2.5 | 2.1, 2.1 | `docs/runs/small_p52/samples_2400.txt` |
 | `cuda-small-step56620` | not yet scored | | | | `docs/runs/cuda_small_full/samples_56620.txt` (`# prompts: eval/prompts.txt \| 10 prompts \| fnv1a64 51700c15ae06f2f6`) |
 | `cuda-base-step56620` | not yet scored | | | | `docs/runs/cuda_base_full/samples_56620.txt` (same `# prompts:` hash) |
