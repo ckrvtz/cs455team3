@@ -123,8 +123,10 @@ std::string run_dir(const Config& cfg);
 
 // Full manifest.txt text. `model` and the data sizes supply the parameter
 // counts and dataset lines; world_size is recorded as given.
+// train_hash / val_hash: DataLoader::content_hash of the token files, written
+// as "# train_data_fnv1a64:" / "# val_data_fnv1a64:" lines.
 std::string manifest_text(const Config& cfg, const Model* model, uint64_t train_tokens,
-                          uint64_t steps_per_epoch, int world_size);
+                          uint64_t steps_per_epoch, int world_size, uint64_t train_hash, uint64_t val_hash);
 
 // The '#' metadata lines of a manifest (date, git, build, compiler, flags,
 // device, CPU, cores, RAM, world size); shared by manifest_text and bench.

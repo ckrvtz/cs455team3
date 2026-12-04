@@ -368,7 +368,15 @@ TEST(train_run_and_bench_broadcast_device_params) {
         EXPECT_EQ(b.root, 0);
         EXPECT_EQ(b.n, ref.n());
         EXPECT_TRUE(b.device);
-        EXPECT_TRUE(g_calls.front().kind == Kind::BROADCAST);  // before any step
+        // The broadcast comes before any step. In train_run it is preceded
+        // only by the data-hash exchange (one comm_allreduce_sum_double of 4
+        // host doubles: two 32-bit halves of each token file's hash; the
+        // checkpoint data hashes, docs/DECISIONS.md 2026-12-04).
+        const size_t bi = which == 0 ? 1 : 0;
+        ASSERT_TRUE(g_calls.size() > bi);
+        if (which == 0)
+            EXPECT_TRUE(g_calls[0].kind == Kind::ALLREDUCE_SUM_DOUBLE && g_calls[0].n == 4 && g_calls[0].host);
+        EXPECT_TRUE(g_calls[bi].kind == Kind::BROADCAST);
         EXPECT_TRUE(g_broadcast_contents.size() == init.size() &&
                     std::memcmp(g_broadcast_contents.data(), init.data(), init.size() * sizeof(real_t)) == 0);
         for (const Call& k : g_calls)

@@ -203,6 +203,30 @@ TEST(sync_check_every) {
     }
 }
 
+// allow_data_change (checkpoint data hashes, 2026-12-04): default 0; 0 or 1
+// from files and the CLI; written by config_to_text and read back; other
+// values are invalid.
+TEST(allow_data_change) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.allow_data_change == 0);
+    EXPECT_TRUE(config_to_text(c).find("allow_data_change=0\n") != std::string::npos);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--allow_data_change", "1"}, &c, &err));
+    EXPECT_EQ(c.train.allow_data_change, 1);
+    EXPECT_TRUE(config_validate(c, &err));
+    Config back;
+    EXPECT_TRUE(config_parse_text(config_to_text(c), "round trip", &back, &err));
+    EXPECT_EQ(back.train.allow_data_change, 1);
+    for (const char* bad : {"2", "-1"}) {
+        Config b;
+        EXPECT_TRUE(parse_args({"--allow_data_change", bad}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("allow_data_change") != std::string::npos);
+    }
+    Config b;
+    EXPECT_TRUE(!parse_args({"--allow_data_change", "yes"}, &b, &err));
+}
+
 // max_minutes (B6.5): default 0 (no budget); parsed from files and the CLI;
 // negative, infinite and NaN budgets are invalid.
 TEST(max_minutes) {

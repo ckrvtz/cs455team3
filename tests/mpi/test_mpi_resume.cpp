@@ -21,6 +21,11 @@
 //       checkpoint resumes in the MPI build). checkpoint.cpp has no
 //       COMM-dependent code, so the serial build reads the same bytes; a run
 //       of the serial binary on an MPI checkpoint is left to M2.3's equiv.
+//   (4) data hashes (2026-12-04 contract change): the checkpoint records the
+//       token files' content hash, and every rank's own DataLoader agrees
+//       with it; a checkpoint from before the change (bytes 112..127 zero)
+//       resumes at `world` ranks and reproduces ckpt_20 byte for byte.
+//       Resuming on other data aborts every rank: xfail_mpi_data_hash.cpp.
 #include "mpi_test.h"
 
 #include <cmath>
@@ -135,6 +140,39 @@ MPI_TEST_CASE(mpi_checkpoint_loads_without_comm) {
                    info.global_batch, info.seq_len, static_cast<unsigned long long>(info.seed));
         model_free(m);
     }
+}
+
+// (4) The data hashes at world > 1.
+MPI_TEST_CASE(data_hashes_recorded_and_legacy_checkpoints_resume) {
+    const Config full = tiny_config("dh_full");
+    train_run(full);
+    CheckpointInfo info;
+    std::string err;
+    const std::string ck10 = run_dir(full) + "/ckpt_10.bin";
+    MPI_EXPECT(checkpoint_read_info(ck10, &info, &err), "%s", err.c_str());
+    DataLoader mine;
+    MPI_EXPECT(mine.open(full.train.train_data, 1, full.train.seq_len, 1, 0, 1, &err), "%s", err.c_str());
+    const uint64_t h = mine.content_hash();
+    MPI_EXPECT(h != 0 && info.train_data_hash == h && info.val_data_hash == h,
+               "rank %d: data hash %016llx; checkpoint train %016llx, val %016llx", comm_rank(),
+               static_cast<unsigned long long>(h), static_cast<unsigned long long>(info.train_data_hash),
+               static_cast<unsigned long long>(info.val_data_hash));
+
+    const std::string legacy = test::tmp_dir() + "/mpi_resume_legacy_ckpt10_" + mpitest::world_tag() + ".bin";
+    if (comm_rank() == 0) {
+        std::string s = test::read_file(ck10);
+        for (size_t i = 112; i < CKPT_HEADER_BYTES; ++i) s[i] = 0;
+        std::FILE* f = std::fopen(legacy.c_str(), "wb");
+        CHECK(f && std::fwrite(s.data(), 1, s.size(), f) == s.size() && std::fclose(f) == 0, "write %s",
+              legacy.c_str());
+    }
+    comm_barrier();  // the file is complete before any rank reads it
+    Config r = tiny_config("dh_legacy");
+    r.train.resume = legacy;
+    train_run(r);
+    if (comm_rank() == 0)
+        MPI_EXPECT(test::read_file(run_dir(r) + "/ckpt_20.bin") == test::read_file(run_dir(full) + "/ckpt_20.bin"),
+                   "the ckpt_20 resumed from a legacy checkpoint differs from the uninterrupted run's");
 }
 
 MPI_TEST_MAIN()

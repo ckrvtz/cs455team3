@@ -144,6 +144,27 @@ TrainSummary train_run(const Config& cfg) {
           static_cast<unsigned long long>(uint64_t(tc.val_batches) * global_batch), T, global_batch,
           tc.val_data.c_str(), static_cast<unsigned long long>(val.num_chunks()));
 
+    // Content hashes of the token files (DataLoader::content_hash, = meta.txt's
+    // train_bin_fnv1a64 / val_bin_fnv1a64), recorded in every checkpoint and
+    // the manifest and checked on resume. Rank 0 reads the files; the values
+    // reach every rank through one comm_allreduce_sum_double (each hash as two
+    // 32-bit halves, other ranks contributing 0, so the sums are exact), which
+    // every rank calls, so all ranks take the same resume decision below.
+    uint64_t train_hash = 0, val_hash = 0;
+    {
+        double halves[4] = {0, 0, 0, 0};
+        if (lead) {
+            const uint64_t th = loader.content_hash(), vh = val.content_hash();
+            halves[0] = double(th >> 32);
+            halves[1] = double(th & 0xFFFFFFFFu);
+            halves[2] = double(vh >> 32);
+            halves[3] = double(vh & 0xFFFFFFFFu);
+        }
+        comm_allreduce_sum_double(halves, 4);
+        train_hash = (uint64_t(halves[0]) << 32) | uint64_t(halves[1]);
+        val_hash = (uint64_t(halves[2]) << 32) | uint64_t(halves[3]);
+    }
+
     Model* model = model_create(cfg.model, B, T);
     int start_step = 1;
     uint64_t tokens_at_start = 0;
@@ -160,6 +181,33 @@ TrainSummary train_run(const Config& cfg) {
               static_cast<unsigned long long>(tc.seed), T, global_batch);
         CHECK(ck.step < static_cast<uint64_t>(tc.max_steps), "%s is at step %llu; max_steps=%d leaves nothing to run",
               tc.resume.c_str(), static_cast<unsigned long long>(ck.step), tc.max_steps);
+        // Data identity (checkpoint.h): 0 = not recorded (a checkpoint from
+        // before the data hashes), which resumes as before with a warning.
+        // The checkpoints this run writes record the current data.
+        const bool train_known = ck.train_data_hash != 0, val_known = ck.val_data_hash != 0;
+        const bool train_differs = train_known && ck.train_data_hash != train_hash;
+        const bool val_differs = val_known && ck.val_data_hash != val_hash;
+        if (train_differs || val_differs) {
+            CHECK(tc.allow_data_change == 1,
+                  "%s was written with train data %016llx and val data %016llx; this run has %s = %016llx and "
+                  "%s = %016llx (FNV-1a 64 of the files, as in prepare_data's meta.txt). Resuming on other data "
+                  "would continue a different run; pass --allow_data_change 1 if that is intended",
+                  tc.resume.c_str(), static_cast<unsigned long long>(ck.train_data_hash),
+                  static_cast<unsigned long long>(ck.val_data_hash), tc.train_data.c_str(),
+                  static_cast<unsigned long long>(train_hash), tc.val_data.c_str(),
+                  static_cast<unsigned long long>(val_hash));
+            if (lead)
+                log_warn("allow_data_change=1: resuming %s on different %s data (checkpoint %016llx / %016llx, "
+                         "now %016llx / %016llx)",
+                         tc.resume.c_str(), train_differs && val_differs ? "train and val" : train_differs ? "train" : "val",
+                         static_cast<unsigned long long>(ck.train_data_hash),
+                         static_cast<unsigned long long>(ck.val_data_hash), static_cast<unsigned long long>(train_hash),
+                         static_cast<unsigned long long>(val_hash));
+        }
+        if (lead && (!train_known || !val_known))
+            log_warn("%s does not record its %s data (written before the checkpoint data hashes); the data is "
+                     "not checked on this resume",
+                     tc.resume.c_str(), !train_known && !val_known ? "train and val" : !train_known ? "train" : "val");
         loader.set_state(ck.loader);
         start_step = static_cast<int>(ck.step) + 1;
         tokens_at_start = ck.tokens_seen;
@@ -193,7 +241,8 @@ TrainSummary train_run(const Config& cfg) {
                      start_step - 1);
         }
         write_text_file(dir + "/manifest.txt",
-                        manifest_text(cfg, model, loader.num_tokens(), loader.steps_per_epoch(), world));
+                        manifest_text(cfg, model, loader.num_tokens(), loader.steps_per_epoch(), world, train_hash,
+                                      val_hash));
         log_info("run %s: %s", dir.c_str(), model_summary(model).c_str());
         log_info("data %s: %llu tokens, %llu steps/epoch at global batch %d x T=%d; %d steps", tc.train_data.c_str(),
                  static_cast<unsigned long long>(loader.num_tokens()),
@@ -303,6 +352,8 @@ TrainSummary train_run(const Config& cfg) {
                 ck.seed = tc.seed;
                 ck.global_batch = global_batch;
                 ck.seq_len = static_cast<uint32_t>(T);
+                ck.train_data_hash = train_hash;
+                ck.val_data_hash = val_hash;
                 const double c0 = now_seconds();
                 char name[64];
                 std::snprintf(name, sizeof(name), "/ckpt_%d.bin", step);

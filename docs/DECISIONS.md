@@ -5926,3 +5926,64 @@ results in the M3.6 report.
 - the model-level gain in `docs/PROFILE_CUDA.md`.
 
 Until then: NOT RUN ON A GPU.
+
+## 2026-12-04: Checkpoints record the train/val data hashes (contract change, approved)
+
+**Problem.** A checkpoint recorded seed, batch, `seq_len` and the loader
+position, but nothing about the data. A resume on another token file went
+ahead silently: it continued a different run from the old position, and the
+earlier M4.1 dry run hit exactly this case.
+
+**Approval.** The user approved this change on 2026-12-04, with the design
+that leaves every earlier checkpoint loadable and resumable.
+
+**Change.**
+
+| File | What |
+|---|---|
+| `include/tslm/checkpoint.h`, `src/train/checkpoint.cpp` | Header bytes 112..119 hold the train file's hash, 120..127 the val file's; 0 = not recorded. These were "reserved, zero", so every earlier checkpoint reads as "not recorded". The version stays 1. The hashes are not in `payload_hash`. |
+| `include/tslm/dataset.h`, `src/data/dataset.cpp` | `DataLoader::content_hash()`: FNV-1a 64 over the whole mapped token file (header + tokens), the same value `prepare_data` writes to `meta.txt` as `train_bin_fnv1a64` / `val_bin_fnv1a64`. Checked on the reference `data/`: `8c13bedf6e94cb38` and `4491c5cd732d6706`, equal to its `meta.txt`. |
+| `src/train/train.cpp` | Rank 0 hashes both files at start-up. One `comm_allreduce_sum_double` of 4 host doubles (each hash as two 32-bit halves, other ranks adding 0, so the sums are exact) gives every rank the values, so all ranks take the same resume decision before the parameter broadcast. Every rank makes the call, whatever its rank. Checkpoints record the hashes. |
+| `src/train/train.cpp` (resume) | A recorded hash that differs from the current file stops the run with both values, unless `allow_data_change=1`, which logs a warning and continues. A zero (unrecorded) hash is not checked, with a warning from rank 0. |
+| `include/tslm/config.h`, `src/common/config.cpp` | New key `allow_data_change` (0 or 1, default 0). |
+| `src/train/manifest.cpp`, `include/tslm/train.h` | `# train_data_fnv1a64:` / `# val_data_fnv1a64:` lines in `manifest.txt`. |
+| Tests | Listed below. |
+| `README.md`, `ROADMAP.md` §9 | The resume data check and the new key. |
+
+**Tests.**
+- `test_checkpoint`:
+  - the round trip of both fields;
+  - the reserved-byte rejection case becomes "bytes 112..127 now load as the hashes";
+  - new `resume_checks_data_hashes`:
+    - the checkpoint and the manifest record `content_hash()`;
+    - a copy at another path hashes the same, resumes, and is bit-exact;
+    - other train data aborts, and so does other val data;
+    - `allow_data_change=1` runs and records the new hash;
+    - a checkpoint with bytes 112..127 zeroed (the pre-change format) resumes and reproduces `ckpt_20` byte for byte, and also resumes on other data, since nothing is recorded to check.
+- `test_config`: the `allow_data_change` key.
+- `test_comm_device`: the broadcast still precedes every step. In `train_run` it is now preceded only by the 4-value host-double hash exchange, which the test pins.
+- `tests/mpi/test_mpi_resume.cpp` case (4): every rank's own hash equals the checkpoint's, and a pre-change checkpoint resumes bit-exact at np 2 and 4.
+- New `tests/mpi/xfail_mpi_data_hash.cpp`: a resume on other data at np 2 and 4 stops every rank with the expected message (no timeout).
+- `mpi_train_util.h`: `RefRun::save` records the hashes as `train_run` does.
+- **Mutation checks**, each caught by `test_checkpoint`, then restored and touched:
+  - the mismatch check disabled;
+  - the train hash not recorded;
+  - the low halves dropped from the hash exchange.
+
+**Impact on the four builds.** Serial, CUDA, serial + MPI and CUDA + MPI
+share `checkpoint.cpp` and `train.cpp`, so all four read and write the same
+header. Old checkpoints load and resume in every build.
+
+| Change | Effect |
+|---|---|
+| Old binaries | A binary built before this change rejects a new checkpoint ("nonzero reserved header bytes"); rebuild it. |
+| `eval`, `generate`, `eval_loss` | Ignore the new fields. |
+| `log.csv` format | Unchanged. |
+| Payload and payload hash | Unchanged, so bit-exact resume is unaffected. |
+| Bench | Does not hash: `run_bench` does not go through `train_run`. |
+| Training start-up | Rank 0 reads both token files once more; the time is not recorded here. |
+| Manifests | Gain two `#` lines and the `allow_data_change=0` config line. They still reload with `--config`. |
+
+**Cluster use (M5.6).** Node-local staging copies the data to a new path in
+each job. The hash is of the content, so those resumes pass, and a job
+pointed at the wrong `DATA_DIR` stops at start-up instead of training on it.

@@ -516,6 +516,16 @@ bin/train_serial --config configs/small.cfg --run_name budget_check --max_minute
   the same seed, model, `batch_size` and `seq_len` (checked). In the same
   run directory, `log.csv` rows after the checkpoint are replaced. A resumed
   run gives the same results, bit for bit, as one that was never stopped.
+  - **Data check:** checkpoints record the content hash of the train and
+    val token files: the `train_bin_fnv1a64`/`val_bin_fnv1a64` values of
+    `prepare_data`'s `meta.txt`, also written to `manifest.txt`. Because the
+    hash is of the content, a copy of the data at another path resumes
+    normally.
+  - A resume on different data stops with both hashes; add
+    `--allow_data_change 1` if that is intended.
+  - Checkpoints written before this check (2026-12-04) record no data and
+    still resume, with a warning; the checkpoints they write record it.
+  - Each start reads both token files once to hash them (rank 0 only).
 - **Time budget:** `--max_minutes <m>` (default 0, meaning none) stops the
   run after the first step at which the training loop has run for `m`
   minutes.

@@ -202,6 +202,12 @@ public:
         ck.seed = c_.train.seed;
         ck.global_batch = static_cast<uint32_t>(gB_);
         ck.seq_len = static_cast<uint32_t>(T_);
+        // The data hashes, as train_run records them (checkpoint.h).
+        ck.train_data_hash = loader_.content_hash();
+        DataLoader val;
+        std::string err;
+        CHECK(val.open(c_.train.val_data, 1, T_, c_.train.seed, 0, 1, &err), "%s", err.c_str());
+        ck.val_data_hash = val.content_hash();
         checkpoint_save(path, model_, ck);
     }
 

@@ -102,7 +102,7 @@ std::string build_info_text(int world_size) {
 }
 
 std::string manifest_text(const Config& cfg, const Model* model, uint64_t train_tokens, uint64_t steps_per_epoch,
-                          int world_size) {
+                          int world_size, uint64_t train_hash, uint64_t val_hash) {
     char b[256];
     std::string s;
     s += "# tslm run manifest (ROADMAP §9). '#' lines are metadata; the rest is the resolved config,\n";
@@ -111,6 +111,9 @@ std::string manifest_text(const Config& cfg, const Model* model, uint64_t train_
     s += "# " + model_summary(model) + "\n";
     std::snprintf(b, sizeof(b), "# train_tokens: %llu\n# steps_per_epoch: %llu\n",
                   static_cast<unsigned long long>(train_tokens), static_cast<unsigned long long>(steps_per_epoch));
+    s += b;
+    std::snprintf(b, sizeof(b), "# train_data_fnv1a64: %016llx\n# val_data_fnv1a64: %016llx\n",
+                  static_cast<unsigned long long>(train_hash), static_cast<unsigned long long>(val_hash));
     s += b;
     s += config_to_text(cfg);
     return s;

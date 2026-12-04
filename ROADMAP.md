@@ -347,7 +347,7 @@ for step in 1..max_steps:
 **`log.csv` columns (fixed for all four versions):**
 `step, tokens_seen, train_loss, val_loss, val_ppl, lr, grad_norm, tok_per_s, step_ms, data_ms, fwd_ms, bwd_ms, comm_ms, opt_ms` (`val_*` empty when not evaluated).
 
-**Checkpoint format** (little endian): header (`"TSCK"`, version, ModelConfig fields, `step`, `tokens_seen`, loader state, `num_params`, `num_params_padded`) then `params`, `m`, `v`. Resume must be bit-exact in the serial build (test in P4).
+**Checkpoint format** (little endian): header (`"TSCK"`, version, ModelConfig fields, `step`, `tokens_seen`, loader state, `num_params`, `num_params_padded`, payload hash, and since 2026-12-04 the train/val token files' content hashes, 0 = not recorded; `include/tslm/checkpoint.h`, `docs/DECISIONS.md`) then `params`, `m`, `v`. Resume must be bit-exact in the serial build (test in P4).
 
 ---
 
