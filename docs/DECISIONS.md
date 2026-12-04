@@ -4734,6 +4734,40 @@ there and records its output here.
   command (run above), the `--sync_check_every` bullet and a note on the
   expected-failure programs.
 
+## 2026-12-04: B6.5 fixed-budget comparison and full-dataset CUDA runs
+
+**What:** the `docs/RUNS.md` B6.5 procedure, run at clean `9682972` (serial
+and CUDA float rebuilt from scratch, 0 warnings) on the i7-6820HQ with the
+Quadro M2000M, driver 580.178.04, nvcc 12.9.86. Results are in
+`docs/RUNS.md` B6.5 and `docs/runs/{budget30_serial,budget30_cuda,cuda_small_full,cuda_base_full}/`.
+- 30-min budget, `small`: serial 437 steps, 3,579,904 tokens, val 3.6920;
+  CUDA 9,591 steps, 78,569,472 tokens (21.95×), val 2.2588. Neither run
+  was stopped by the budget; both finished their cosine schedule.
+- One epoch (56,620 steps): `small` val 2.0375 in 2 h 54 min; `base` val
+  1.6451 in 7 h 16 min. Training attention is cuBLAS full-tile.
+
+**Deviation: CUDA `max_steps` from the post-B6.2 benchmark.** The
+procedure names `bench/cuda_W-A.csv` (210.520 ms, G = 8,293). That CSV
+predates B6.2, which made the step 13.5% faster (committed CSVs, see the
+B6.2 correction above), so it would have ended the run after about 25 of
+the 30 minutes. G = 9,591 comes from the post-B6.2
+median, 182.045 ms in `bench/cuda_post-b62_W-A.csv`, the build that ran.
+The run took 1,742.3 s, so the 3% margin held. Serial is unaffected
+(`bench/serial_i7-6820HQ_W-A.csv`, S = 437).
+
+**`base` hyperparameters:** `configs/base.cfg` as committed (`lr=6e-4`,
+`warmup_steps=200`, ROADMAP §2.3 starting points); not tuned.
+
+**Condition:** the CPU governor read `performance` (B6.4: `powersave`), as
+in the B6.4 re-run; not changed in this session. The serial budget run therefore
+ran under `performance` with S taken from the `powersave` W-A CSV; its
+logged median step (3888.3 ms) is 2.5% below that CSV's 3987.240 ms, and
+it still finished inside the budget (1,743.2 s).
+
+**Still open for B6.5's DoD:** the two-rater scores of both sample files
+(milestones `cuda-small-step56620` and `cuda-base-step56620`) in
+`eval/scores.csv`, which the team does by hand with `eval/RUBRIC.md`.
+
 ## 2026-12-04: M2.1 sharding equivalence (`test_mpi_shard`)
 
 - **Change:** new `tests/mpi/test_mpi_shard.cpp` (ROADMAP_MPI §6.2, D-M3,

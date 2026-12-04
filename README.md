@@ -30,8 +30,10 @@ are in [`CLAUDE.md`](CLAUDE.md).
   serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
   (`docs/PROFILE_CUDA.md`). B6.2 removes per-element double divides from
   two softmax kernels, cutting the W-A step from 210.5 to 182.0 ms
-  (committed bench CSVs). Next is the
-  fixed-budget comparison (B6.5).
+  (committed bench CSVs). B6.5: in 30 minutes CUDA trains on 21.95× the
+  tokens of serial, and full-dataset CUDA epochs reach val loss 2.0375
+  (`small`, 2 h 54 min) and 1.6451 (`base`, 7 h 16 min); their samples
+  await team scoring.
 
 ## Quick start (clean clone to a trained smoke model)
 
