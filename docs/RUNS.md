@@ -628,7 +628,7 @@ first.
 |---|---|---|---|
 | 1 | M5.1 | `bash scripts/slurm/survey.sh`, then `--private` to fill `cluster.env` (login node) | `cluster.env` complete; survey facts in DECISIONS |
 | 2 | M5.2 | `build.sbatch` on a CPU node, then `BUILD_SET=cuda` on a GPU node | all builds, 0 warnings |
-| 3 | M5.2 | `test.sbatch`: 1 node, then 2 nodes; `TEST_SET=cuda` on a GPU node | every suite green; TF32 confirmed off (D-M14) |
+| 3 | M5.2 | `test.sbatch`: 1 node, then 2 nodes; `TEST_SET=cuda` on a GPU node (float and `REAL=double` suites) | every suite green; TF32 confirmed off (D-M14) |
 | 4 | M5.3 | `equiv.sbatch`: 1 node and 2 nodes at np 2, 4, 8; `EQUIV_SET=mpi_cuda` at np = GPUs | §10 protocol PASS in every configuration |
 | 5 | M5.3 | determinism: two identical `train.sbatch` jobs; the `sync_check_every=1` run (§3 below) | bit-identical; no sync-check abort |
 | 6 | M5.4 | `bench.sbatch`: CPU (exclusive, largest allocation), the placement comparison, GPU | CSVs committed; T-M3/T-M5 facts to the team |

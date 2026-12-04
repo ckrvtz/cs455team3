@@ -5672,3 +5672,38 @@ the M2000M.
 
 **Status:** M4.2's DoD is met; now also dry-run on the M2000M, with a
 CUDA + MPI determinism pair. NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: `test.sbatch` runs the CUDA `REAL=double` suite (team decision)
+
+**Decision (team, 2026-12-04):** M5.2's "all four builds (and
+`REAL=double`)" covers the CUDA builds too. The M4.2 verification above
+had found that `test.sbatch` ran only the CPU MPI double suite, although
+`build.sbatch` already built `BACKEND=cuda COMM=mpi REAL=double`.
+
+**Change:**
+- **`scripts/slurm/test.sbatch`:** the `cuda` set now also runs
+  `make BACKEND=cuda COMM=mpi REAL=double test`, after the float singletons
+  and before `test-mpi`. The double kernels and the full-model gradient
+  check therefore run on the cluster GPU.
+- **Docs:** the job's header comment, the `scripts/slurm/README.md` job
+  table, `ROADMAP_MPI.md` (the `test.sbatch` row and M5.2) and
+  `docs/RUNS.md` (job order step 3) now say so.
+- No code or contract change.
+
+**Run on the M2000M** (i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc
+12.9.86, Open MPI 5.0.9; commit `71e0bd7` plus this change):
+`CLUSTER_ENV=scripts/slurm/cluster.env.local TEST_SET=cuda CUDA_MPI_TEST_NP=2 bash scripts/slurm/test.sbatch`.
+- `== test.sbatch: 4 steps passed, 0 failed`:
+
+  | Step | Result |
+  |---|---|
+  | cuda | 39/39 |
+  | cuda+mpi singletons | 39/39 |
+  | cuda+mpi double singletons (new) | 39/39 |
+  | cuda+mpi `test-mpi` np 2 | 10/10 |
+
+- `test_gradcheck` in the double build: "gradcheck: PASS" for
+  `gradcheck_tiny_tied` and `gradcheck_tiny_untied`.
+- The log has 0 warning lines in the build.sbatch pattern.
+
+**Status:** NOT RUN ON THE CLUSTER.
