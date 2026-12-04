@@ -1,8 +1,9 @@
 # Real training runs
 
-Instructions and records for the long serial runs (ROADMAP P5.2). A run is
-recorded here only after its `log.csv` exists; nothing below is estimated
-unless it says so.
+Instructions and records for the long serial runs (ROADMAP P5.2) and the
+serial-vs-CUDA benchmark comparison (ROADMAP_CUDA.md B6.4). A run is recorded
+here only after its `log.csv` or bench CSV is committed; nothing below is
+estimated unless it says so.
 
 ## P5.2: first `small` run (20M train tokens)
 
@@ -190,3 +191,78 @@ file.
 - **Scoring pilot (P6.3):** this file is the pilot set. Two raters (`ck`,
   `vl`) scored it in `eval/scores.csv`: all 30 score pairs within ±1, maximum
   difference 1, so the rubric passes (`docs/DECISIONS.md`, 2026-12-03).
+
+## B6.4: serial vs CUDA benchmarks on the M2000M machine
+
+### What it is
+
+The three ROADMAP §12 workloads, run on one machine with both builds, so
+that a speedup compares that machine's CPU and GPU (ROADMAP_CUDA.md §7):
+
+| Workload | Preset | Steps (3 warmup discarded) | B × T |
+|---|---|---|---|
+| W-A | `small` | 50 | 32 × 256 |
+| W-B | `base` | 20 | 32 × 256 |
+| W-C | `smoke` | 200 | 4 × 32 |
+
+- **Runs:** 3 per workload and build.
+- **Spread:** each run's median within ±3% of the mean of the three
+  (B6.4).
+- **CUDA attention is full-tile:** cuBLAS computes the whole T × T product
+  and the row kernels mask it. The serial build computes only the causal
+  triangle, so on attention the CUDA build does about twice the serial
+  arithmetic (ROADMAP_CUDA.md §5.6).
+- **CSVs:**
+  - CUDA: `bench/cuda_W-*.csv` (§7).
+  - Serial on this machine's CPU: `bench/serial_i7-6820HQ_W-*.csv`. The
+    existing `bench/serial_W-*.csv` are the reference Xeon's and are not
+    reused.
+
+### Commands (on the M2000M machine)
+
+From a committed, clean checkout, so that every row's `git_hash` has no
+`-dirty` suffix. Run with the laptop on AC power and nothing else running.
+The GPU also drives the desktop.
+
+```bash
+git status --short        # must print nothing
+make clean && make && make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+nvidia-smi                # record: idle, clocks, memory used
+nvidia-smi -q -d CLOCK    # record the SM clock state
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # record (ROADMAP §12)
+for W in W-C W-A W-B; do
+  VERSION=cuda BIN=bin/cuda-float scripts/bench.sh $W
+  TAG=i7-6820HQ scripts/bench.sh $W
+done
+scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C
+```
+
+- **Cost** (estimate from the P5.2 log's 3.95 s/step and ROADMAP §13's FLOP
+  ratio, not measured):
+  - serial W-A: about 11 min for 3 runs;
+  - serial W-B: about 3× longer per step than W-A, so roughly 15 min;
+  - each CUDA workload: under a minute.
+- **`scripts/speedup.sh`:**
+  - It uses the last 3 rows of each CSV.
+  - It refuses rows whose workload, machine or commit differ, or whose
+    version is wrong.
+  - It exits with status 2 if a spread exceeds ±3% or any row comes from a
+    dirty build. Rerun that workload; rows are appended, so the last 3
+    rows are always the newest invocation.
+- **Commit** the six CSVs and their `.manifest.txt` files. Paste the
+  script's output into the results below with the GPU state recorded
+  above.
+
+### Results
+
+NOT RUN yet. Fill in from `scripts/speedup.sh` output only.
+
+- **Machine:**
+- **GPU state:**
+- **Code commit:**
+
+| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup | Serial tok/s | CUDA tok/s | Throughput | Peak MB serial / CUDA | Rows |
+|---|---|---|---|---|---|---|---|---|
+| W-A (small, B=32, T=256, 50 steps) | | | | | | | | |
+| W-B (base, B=32, T=256, 20 steps) | | | | | | | | |
+| W-C (smoke, B=4, T=32, 200 steps) | | | | | | | | |

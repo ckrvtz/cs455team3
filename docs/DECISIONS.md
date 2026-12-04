@@ -3174,3 +3174,54 @@ table is in `docs/PROFILE_CUDA.md` (B2.3).
   - Which of the two GEMMs gives the gain is not measured (B6.1).
 - **No change to D-B2:** the model keeps cuBLAS. Over forward + backward
   the tiled GEMM is slower (74.6 vs 66.3 ms).
+
+## 2026-12-04: B6.4 preparation: machine-tagged bench CSVs and `scripts/speedup.sh`
+
+**Change** (tooling only; no C++ change; the benchmarks themselves are
+NOT RUN, since they need the M2000M machine):
+- **`scripts/bench.sh` gains `TAG` and `MACHINE_ID`.**
+  - `TAG=<machine>` writes `bench/<version>_<tag>_<workload>.csv`.
+    Without it the serial re-run on the GPU machine's CPU would have
+    appended to the reference Xeon's `bench/serial_W-*.csv`. B6.4 names
+    the tagged form.
+  - `MACHINE_ID` passes `--machine_id`.
+  - The script now also checks `TAG` characters, the run count and the
+    presence of `$BIN/bench`.
+  - Defaults are unchanged: without `TAG` the file names are as before.
+- **New `scripts/speedup.sh <serial_prefix> <cuda_prefix> [W ...]`:**
+  - It uses the last 3 rows of each CSV, the newest `bench.sh`
+    invocation, and names the files and line numbers in its table.
+  - **Refusals (exit 1):**
+    - the selected rows differ in version, workload, machine or commit;
+    - the serial/CUDA versions are wrong;
+    - the workloads differ (ROADMAP §12);
+    - the CUDA `machine_id` is not the serial one plus `| <GPU>`, i.e.
+      not the same machine (B6.4).
+  - **Per side:**
+    - the median of the run medians;
+    - the spread, as the max deviation from the mean (the definition
+      already used for the Xeon CSVs' ±1.2%);
+    - the median tok/s.
+  - Speedup = serial median ÷ CUDA median. The header states full-tile
+    CUDA attention against the serial causal triangle.
+  - Exit 2 (table still printed) if a spread exceeds ±3% or a row's
+    `git_hash` ends in `-dirty`. Committed numbers must trace to a commit.
+- **`docs/RUNS.md`:**
+  - the B6.4 procedure for the GPU machine: clean committed checkout; record
+    the GPU and CPU-governor state; `scripts/bench.sh` for W-C, W-A and W-B
+    with both builds; then `scripts/speedup.sh`;
+  - an empty results table.
+
+**Checked here** (cloud Xeon, CPU build):
+- `TAG=testcpu OUT_DIR=<scratch> scripts/bench.sh W-C 3` wrote three rows
+  to `<scratch>/serial_testcpu_W-C.csv`.
+- **Paired with synthetic CUDA rows** (scratch only, never committed: the
+  serial rows with version `cuda`, `| FakeGPU` appended and times ÷ 7):
+  - the table matched a hand computation (run medians 22.463, 22.950,
+    22.452 → median 22.463, spread 1.45%);
+  - each refusal case exited 1;
+  - the spread and dirty-build cases exited 2.
+- The committed `bench/serial_W-A.csv` reproduces its recorded median
+  3,623.4 ms and ±1.2% spread through the script.
+- `bench.sh` rejects a bad `TAG`, 0 runs, a missing binary and an unknown
+  workload.

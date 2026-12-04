@@ -465,6 +465,31 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
   build, flags, machine and config of the latest run.
 - **Conditions:** run benchmarks on an idle machine, from a clean release
   build (`make clean && make`).
+- **Options** (environment variables of `scripts/bench.sh`):
+  - `TAG=<machine>` writes to `bench/<version>_<tag>_<workload>.csv`, so
+    one build measured on two machines never shares a CSV. Checked here
+    with `TAG=testcpu OUT_DIR=<dir> scripts/bench.sh W-C 3`, which wrote
+    `<dir>/serial_testcpu_W-C.csv`.
+  - `MACHINE_ID` overrides the recorded machine id.
+  - `VERSION=cuda BIN=bin/cuda-float` benchmarks the CUDA build.
+  - `OUT_DIR` and `DATA` set the output directory and token file.
+
+### Speedup table (B6.4)
+
+```bash
+scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU machine; not yet run
+```
+
+- Prints a Markdown serial-vs-CUDA table (median step, spread, speedup,
+  tok/s) from the last 3 rows of each CSV.
+- It refuses pairs that differ in workload, machine or commit.
+- It exits with status 2 if a spread exceeds ±3% or a row comes from a
+  dirty build.
+- The GPU-machine procedure and the results table are in
+  [`docs/RUNS.md`](docs/RUNS.md) (B6.4).
+- **Not yet run on real CSVs:** the GPU benchmarks are pending. The script
+  was checked here on a tagged serial W-C run paired with synthetic CUDA
+  rows, plus its error cases.
 
 ### Op benchmark: matmul (developers)
 
@@ -527,7 +552,7 @@ include/tslm/   public headers (ops.h, model.h, layout.h, backend.h, comm.h, ...
 src/            library: common/ backend/ comm/ ops/ model/ optim/ data/ train/
 apps/           command-line tools (thin main()s)
 tests/          unit tests (test_*.cpp), golden data, and a 208 KB real-data fixture (tests/fixtures/)
-configs/        presets       scripts/  data download, bench.sh, profile.sh
+configs/        presets       scripts/  data download, bench.sh, speedup.sh, profile.sh
 eval/           fixed prompts, scoring rubric and scores template       bench/  committed benchmark CSVs
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
                 HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md
