@@ -5396,6 +5396,54 @@ checkpoint/resume code (a contract change, so it needs approval).
 CLUSTER (V4, M5): Slurm itself (`sbatch`, `srun`, `squeue`, `scontrol
 requeue`), multi-node placement and the CUDA jobs are untested.
 
+## 2026-12-04: M3.2 serial vs CUDA + MPI on the M2000M machine (V3)
+
+**Machine:** i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc 12.9
+V12.9.86, Open MPI 5.0.9, CPU governor `performance`. One node × 2 ranks
+sharing the one GPU (allowed for V3 only, D-M13). Clean commit `f278246`,
+`make clean` first; every CUDA command with
+`NVCC_CCBIN=/opt/gcc-14/bin/g++-14`.
+
+**`make equiv EQUIV_B=mpi_cuda EQUIV_NP=2`: `RESULT: PASS`** (610 s; report
+`runs/equiv-mpi_cuda/report.txt`, gitignored). Side a is serial at batch 32;
+side b is `bin/mpi-cuda-float/` at 2 ranks × batch 16, the same global
+batch of 32. 0 compiler warnings.
+
+| Preset | Check | Result (bound) |
+|---|---|---|
+| smoke | step 0 | loss rel 4.043e-10 (< 1e-4); worst grad rel-L2 2.628e-06 (< 1e-3) |
+| smoke | 100 steps | val a 5.87743698, b 5.87744289, rel 1.006e-06 (< 0.01) |
+| smoke | resume a→b at 90 | 10/10 finite; val rel vs a 0, vs b 1.006e-06 |
+| smoke | resume b→a at 90 | 10/10 finite; val rel vs a 1.004e-06, vs b 1.701e-09 |
+| small | step 0 | loss rel 1.184e-09; worst grad rel-L2 1.778e-06 |
+| small | 100 steps | val a 5.91067939, b 5.91067939, rel 0.000e+00 at the printed precision |
+| small | resume a→b at 90 | 10/10 finite; val rel vs a 0, vs b 0 |
+| small | resume b→a at 90 | 10/10 finite; val rel vs a 1.692e-09, vs b 1.692e-09 |
+
+Notes on the inputs:
+- `smoke` uses the committed fixture `tests/fixtures/smoke_*.bin` on the MPI
+  sides (equiv.sh, M2.3), so its values differ from the single-GPU
+  `make equiv`.
+- `small` uses `data/`. Its step-0 loss rel equals the single-GPU B5.4
+  value; the 2-rank gradient sum changes the worst grad rel-L2 slightly
+  (1.778e-06 vs 1.795e-06).
+- Cross-build resume works both ways: CUDA + MPI at np 2 resumes a serial
+  checkpoint, and serial resumes the CUDA + MPI one.
+
+**`make BACKEND=cuda COMM=mpi sanitize`: exit 0** (661 s):
+- memcheck over suite (a): 39 passed, 0 failed;
+- synccheck on `test_equiv_ops`, and racecheck on `test_equiv_ops`,
+  `test_matmul_tiled_cuda` and `test_attention_causal_cuda`: passed;
+- every `ERROR SUMMARY: 0 errors` and `RACECHECK SUMMARY: 0 hazards`.
+
+`test_equiv_ops` skips its largest cases under the sanitizer
+(`TSLM_EQUIV_WORK_CAP`), as in the single-GPU `make sanitize` (B5.3). As
+the DoD allows, `compute-sanitizer mpirun ...` was not run.
+
+Also: `make test` (serial) 36 passed, 0 failed.
+
+**Status:** M3.2's DoD is met at V3. NOT RUN ON THE CLUSTER (V4).
+
 ## 2026-12-04: M4.2 cluster run procedure (`docs/RUNS.md` "Cluster runs (M5)")
 
 **Change.** New `docs/RUNS.md` section "Cluster runs (M5)". It covers the

@@ -367,8 +367,16 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
   The multi-rank `dump_step` alone:
   `scripts/mpi_local.sh -np 4 bin/mpi-float/dump_step --out runs/equiv-mpi/smoke_b.tsgd --config configs/smoke.cfg --batch_size 8`
   (rank 0 writes the averaged loss and gradients and the whole global
-  batch). `EQUIV_B=mpi_cuda` (CUDA + MPI, `bin/mpi-cuda-float/`) is wired
-  but has not run yet (M3.2, on a GPU).
+  batch). `EQUIV_B=mpi_cuda` (CUDA + MPI, `bin/mpi-cuda-float/`) works the
+  same way; on the M2000M, two ranks share the one GPU (M3.2: PASS for
+  `smoke` and `small`, about 10 min; output in `runs/equiv-mpi_cuda/`):
+
+  ```bash
+  make equiv EQUIV_B=mpi_cuda EQUIV_NP=2 NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+  ```
+- **CUDA + MPI sanitizer** (M3.2): `make BACKEND=cuda COMM=mpi sanitize`
+  runs memcheck over suite (a), plus the same synccheck and racecheck
+  programs as the CUDA build (about 11 min on the M2000M).
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
   On the M2000M machine it passes in about 10 minutes, mostly the serial
