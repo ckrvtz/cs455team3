@@ -5044,3 +5044,80 @@ small 1.692e-09; `test_equiv_ops` `softmax_xent_forward` probs rel-L2
   - NOT RUN ON THE CLUSTER.
   - `EQUIV_B=mpi_cuda` is NOT RUN ON A GPU. Its CUDA + MPI build still
     CHECK-fails in `comm_broadcast` until M3.1 adds host staging.
+
+## 2026-12-04: M2.4 MPI bench tooling (`bench.sh` NP/SCALING/LAUNCH, `bench_allreduce`)
+
+- **Change:**
+  - `scripts/bench.sh` gains `NP`, `SCALING=strong|weak` and `LAUNCH`.
+    With `NP` unset nothing changes.
+    - With `NP`, `bench` runs under `LAUNCH` (default
+      `scripts/mpi_local.sh -np $NP`, with `MPI_TIMEOUT` defaulting to
+      3600 s), and `BIN`/`VERSION` default to `bin/mpi-float`/`mpi`.
+    - The CSV is `<version>[_<tag>]_<W>_np<N>_<scaling>.csv`
+      (ROADMAP_MPI §7 item 2).
+  - `apps/bench_allreduce.cpp` plus its library side,
+    `include/tslm/allreduce_bench.h` and `src/train/allreduce_bench.cpp`.
+    - It times `comm_allreduce_avg` on each preset's `num_params_padded`
+      buffer. The buffer is allocated through `backend.h`, so the CUDA +
+      MPI build times the staging path.
+    - It prints a table, and `--out` appends rows to a CSV with its own
+      header.
+  - Tests: `tests/test_allreduce_bench.cpp` (singleton; 36 programs in the
+    suite now) and `tests/mpi/test_mpi_allreduce_bench.cpp` (np 2 and 4).
+  - `docs/PROFILE_MPI.md`: the skeleton, with the method only and no
+    numbers.
+  - README: an "MPI benchmarks" section.
+- **Decisions:**
+  - **Strong-scaling batch:** ROADMAP_MPI M2.4 writes `32 / NP`. `bench.sh`
+    uses the workload's own batch / NP, which is 32 / NP for W-A and W-B
+    and 4 / NP for W-C, and CHECKs divisibility. Weak scaling gives each
+    rank the workload's batch (§7 item 5).
+  - **`LAUNCH` is a whole command prefix**, word-split, and the default
+    includes `-np $NP`. This lets a Slurm job use `LAUNCH=srun`, where the
+    allocation sets the rank count.
+    - Because `LAUNCH` and `NP` can then disagree, every new row's `ranks`
+      column must equal `NP`. Otherwise `bench.sh` deletes the row that
+      `bench` just appended and fails.
+    - A mismatched launch was checked to leave the CSV byte-identical.
+  - **`bench_allreduce` timing:**
+    - Each repetition is barrier, then a clock read around one
+      `comm_allreduce_avg` on every rank.
+    - The per-rank times are gathered outside the timed region, and the
+      repetition counts the slowest rank. The median, min and max are over
+      the repetitions after the warmup.
+    - The buffer holds `k mod 16`, whose average is exact for any world
+      size up to 2^20, so a wrong collective is caught by a CHECK at the
+      end.
+    - `algbw_GBps` = bytes / median, and 0 at world 1, where nothing is
+      sent.
+    - The six presets are read from `configs/` by name.
+- **Checks:**
+  - Mutations, each caught by `test_mpi_allreduce_bench` at np 2; both
+    files were restored and touched:
+    - `comm_allreduce_avg` without the division: the buffer CHECK fires;
+    - no gathering of the per-rank times:
+      `every_rank_reports_the_same_times` fails.
+  - `bench.sh` error paths: `NP=3` on W-A (32 not divisible), an unknown
+    `SCALING`, and the `LAUNCH`/`NP` mismatch.
+  - Runs, to the scratchpad and `runs/` only:
+    - W-C serial (unchanged path), at np 2 strong (2 × 2) and weak (2 × 4);
+    - W-A at np 2 strong (2 × 16; global batch 32, `world_size: 2` in the
+      manifest);
+    - `bench_allreduce` at np 2 over all six presets.
+  - The times are container times: not recorded, not quoted (§7 item 10).
+  - Suites:
+
+    | build | singleton suite | `test-mpi` |
+    |---|---|---|
+    | `make COMM=mpi` (float) | 36/36 | 16 passed |
+    | `make COMM=mpi REAL=double` | 36/36 | 16 passed |
+    | `make COMM=mpi` debug | 36/36 | 16 passed |
+    | serial `make test` | 36/36 | n/a |
+
+  - `make BACKEND=cuda` and `make BACKEND=cuda COMM=mpi` compile
+    warning-free (nvcc 12.0, compile only).
+  - `shellcheck scripts/bench.sh` is clean.
+- **Verification level:** V2 (container, one node × 2 ranks).
+  - NOT RUN ON THE CLUSTER.
+  - `bench_allreduce` in the CUDA builds is NOT RUN ON A GPU. The CUDA +
+    MPI collective needs M3.1's staging.

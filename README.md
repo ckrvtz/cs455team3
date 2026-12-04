@@ -553,6 +553,35 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
   - `VERSION=cuda BIN=bin/cuda-float` benchmarks the CUDA build.
   - `OUT_DIR` and `DATA` set the output directory and token file.
 
+### MPI benchmarks (M2.4)
+
+```bash
+make COMM=mpi
+NP=2 OUT_DIR=runs/bench_mpi scripts/bench.sh W-A 1               # strong scaling: 2 ranks x batch 16, global 32
+NP=2 SCALING=weak OUT_DIR=runs/bench_mpi scripts/bench.sh W-C 1  # weak scaling: 2 ranks x batch 4 each
+scripts/mpi_local.sh -np 2 bin/mpi-float/bench_allreduce --presets smoke,small,base --out runs/bench_mpi/allreduce.csv
+```
+
+- `scripts/bench.sh` with `NP=<n>` launches `bin/mpi-float/bench` on n
+  ranks (`VERSION` defaults to `mpi`):
+  - `SCALING=strong` (default) keeps the workload's global batch, so each
+    rank gets batch / n, and n must divide it. `SCALING=weak` gives every
+    rank the workload's batch.
+  - Rows go to `<version>[_<tag>]_<workload>_np<n>_<strong|weak>.csv`.
+  - `LAUNCH` replaces the default launcher `scripts/mpi_local.sh -np <n>`
+    (for example `LAUNCH=srun` inside a Slurm job). A row whose `ranks`
+    column is not n is removed again, and the script fails.
+  - CUDA + MPI: `BIN=bin/mpi-cuda-float VERSION=mpi_cuda` (from M3.1).
+- `bench_allreduce` times the bare gradient collective
+  (`comm_allreduce_avg`) on each preset's parameter buffer and prints a
+  table (median of `--reps`, default 20, after `--warmup`, default 3; each
+  repetition counts the slowest rank). It covers all six presets by default.
+  `--out` appends CSV rows. The method is in
+  [`docs/PROFILE_MPI.md`](docs/PROFILE_MPI.md).
+- Container runs check the tooling only. Their times are never recorded,
+  and they go to `runs/`, not `bench/`. Scaling numbers come from the
+  cluster (M5.4).
+
 ### Speedup table (B6.4)
 
 ```bash
