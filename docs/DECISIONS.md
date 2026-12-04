@@ -3601,3 +3601,65 @@ causal triangle.
 - **Peak MB columns differ in kind:** serial is `ru_maxrss`, CUDA is
   `dev_peak_bytes()` (`src/train/bench.cpp`).
 - The CSVs and their manifests (12 files) are committed.
+
+## 2026-12-03: B6.1 W-A profile on the M2000M; cuBLAS attribution by launch order
+
+**Run:** `scripts/profile_cuda.sh` on the M2000M machine.
+- GPU: Quadro M2000M, driver 580.178.04, nvprof 12.9.79. CPU: i7-6820HQ.
+- `bin/cuda-float` was rebuilt from scratch at `f9914ea`, nvcc 12.9.86,
+  0 warnings.
+- The output, `docs/profile/cuda_W-A_nvprof.txt`, is committed. The
+  analysis is in `docs/PROFILE_CUDA.md` (B6.1).
+
+**The prepared attribution failed on the GPU** (first run, same binary):
+- **Grid z:** cuBLAS's unbatched SGEMM kernels also use grid z (3, 4, 16,
+  32, 64 for W-A's shapes), so "z = 1 is matmul, z = NH is attention" was
+  wrong. Per step it counted 3 launches with z = 1 (27 expected) and 386
+  with z = 4 (384 expected). The script's own check said FAIL, and 63.0 ms
+  per step was left "unattributed".
+- **AdamW:** the step check expected one `adamw_kernel` launch per step.
+  `src/optim/optim.cpp` launches it once per parameter tensor, 28 per step
+  for W-A, so it reported MISMATCH.
+
+**Fix** (`scripts/nvprof_ops.awk`, `scripts/profile_cuda.sh`; tooling only,
+no C++ change):
+- **Attribution by launch order** (`src/ops/attention_cuda.cu`):
+  - The B cuBLAS launches directly before and after `causal_softmax_kernel`,
+    and the 2B before and after `causal_softmax_backward_kernel`, are
+    attention.
+  - Every other cuBLAS launch is a matmul GEMM.
+  - A short or interrupted window counts as a violation.
+  - The 27/384 count check stays, with 0 violations now also required.
+- **AdamW:** expected launches = 12L + 4 per step (+1 untied), from
+  `src/model/layout.cpp`. `profile_cuda.sh` derives it from the config and
+  also passes B.
+- **Checks:**
+  - On the real trace: PASS (27.00 / 384.00, 0 violations; AdamW 28 per
+    step). The cuBLAS total is unchanged by the re-split: 114.53 ms per step
+    before and after.
+  - **Failure paths, on edited copies of the real trace:**
+    - one attention GEMM removed → FAIL, 1 violation;
+    - a memset inserted after a softmax kernel → FAIL, 1 violation;
+    - a wrong AdamW count → MISMATCH;
+    - missing `-v batch`/`exp_adamw` → exit 1.
+  - **Not rerun:** the B6.1-preparation synthetic trace. It is not in the
+    repo.
+
+**Result** (unprofiled median 210.730 ms; GPU busy 213.155 ms per step):
+
+| Family | Share of GPU time |
+|---|---|
+| matmul | 44.6% (cuBLAS 90.257 ms) |
+| softmax_xent | 28.2% (`softmax_xent_forward` alone 45.318 ms, 21.3%) |
+| attention | 15.2% |
+| everything else | under 4% each |
+
+- The GPU is busy for the whole step, so host launch overhead is not a
+  B6.2 target.
+- **B6.2 candidates, in order:**
+  1. `softmax_xent_forward`: about 2× the estimated bandwidth bound;
+     FP64 sum/divide suspected, not measured.
+  2. the attention GEMM call batching;
+  3. the memsets;
+  4. LayerNorm;
+  5. `embedding_dwte`.

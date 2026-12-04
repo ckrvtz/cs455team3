@@ -207,16 +207,25 @@ The trace is grouped per op, per op family and per kernel, as ms per step
   - `softmax_xent_backward_kernel` starts the backward;
   - a reduction after the backward is the grad norm;
   - in the forward, a reduction is the loss.
-- **cuBLAS kernels:** grid z = 1 counts as matmul (`gemm_rm`, unbatched);
-  grid z = NH counts as attention (strided-batched over heads). This
-  assumes cuBLAS puts the batch in grid z, so the script checks it:
-  - expected per step: 27 matmul GEMMs (3 × (4L + 1)) and 384 attention
-    GEMMs (6 × B × L);
-  - the output prints the result as `attribution check: PASS/FAIL`;
-  - on FAIL, the matmul/attention split of the cuBLAS time is not valid,
-    but the per-kernel table still is.
-- **Each step counts once:** `adamw_step` must launch exactly once per
-  step, and the script checks this.
+- **cuBLAS kernels are split by launch order.**
+  - `attention_forward` issues B strided-batched GEMMs, then
+    `causal_softmax_kernel`, then B more.
+  - `attention_backward` issues 2B GEMMs, then
+    `causal_softmax_backward_kernel`, then 2B more.
+  - The cuBLAS launches in those windows are attention; every other cuBLAS
+    launch is a matmul GEMM.
+  - A short or interrupted window is a violation.
+  - The script checks the per-step counts: 27 matmul GEMMs (3 × (4L + 1))
+    and 384 attention GEMMs (6 × B × L), with no violations. It prints the
+    result as `attribution check: PASS/FAIL`. On FAIL, the matmul/attention
+    split of the cuBLAS time is not valid, but the per-kernel table still is.
+  - **Why not grid z:** the first design, grid z = 1 for matmul and
+    z = NH for attention, failed on the GPU. cuBLAS's unbatched GEMM
+    kernels also use grid z: z = 3, 4, 16, 32 and 64 for W-A's shapes. Only
+    3 of the 27 matmul GEMMs had z = 1, and 2 had z = 4 = NH.
+- **Steps are checked with AdamW's launch count:** `adamw_step` launches
+  once per parameter tensor, 12L + 4 times per step (+1 untied), and the
+  script checks this. The first design expected one launch per step.
 - **The 3 warmup steps are included.** Every step launches the same
   kernels, so they don't change the shares. The one-time parameter upload
   is in the HtoD memcpy row, labelled as such.
@@ -227,44 +236,102 @@ The trace is grouped per op, per op family and per kernel, as ms per step
 
 ```bash
 make clean && make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14
-scripts/profile_cuda.sh        # a few minutes (estimate); writes docs/profile/cuda_W-A_nvprof.txt
+scripts/profile_cuda.sh        # about 10 s on the M2000M; writes docs/profile/cuda_W-A_nvprof.txt
 ```
 
-Commit the text profile. Then fill in the tables below from it, giving the
-machine, driver and commit.
-
-**Result:** NOT RUN ON A GPU yet.
+**Result** (2026-12-03). The text profile is
+`docs/profile/cuda_W-A_nvprof.txt`.
+- **Machine:**
+  - GPU: Quadro M2000M (sm_50), driver 580.178.04, nvprof 12.9.79.
+  - CPU: i7-6820HQ.
+- **Build:** `bin/cuda-float` built from scratch at `f9914ea`, nvcc 12.9.86.
+  The file's `git` line reads `f9914eae805e-dirty` because only the two
+  profiling scripts, fixed in this task, were uncommitted. The binary has
+  no uncommitted code.
+- **Attribution check:** PASS. Per step: 27 matmul GEMMs, 384 attention
+  GEMMs, 0 window violations, and AdamW 28 launches (as expected).
+- **Step time:**
+  - unprofiled median: 210.730 ms;
+  - under nvprof: 212.529 ms;
+  - under the trace: 212.631 ms;
+  - GPU time per step: 213.155 ms.
+- **The GPU is busy for the whole step** (101.2% of the unprofiled median;
+  the profiled runs are about 1% slower). The 411 cuBLAS calls and about
+  120 other launches per step cost no visible host overhead. B6.2 should
+  shorten kernels, not cut launches.
 
 ### Share by op family
 
 | Family | ms/step | Share of GPU time |
 |---|---|---|
-| matmul (cuBLAS GEMMs + bias/dbias kernels) | | |
-| attention (batched GEMMs + softmax row kernels) | | |
-| softmax_xent | | |
-| layernorm | | |
-| optimizer (grad norm, clip, AdamW) | | |
-| gelu, residual, embedding, loss sum | | |
-| memory (memset, memcpy) | | |
+| matmul (cuBLAS GEMMs + bias/dbias kernels) | 95.093 | 44.6% |
+| softmax_xent | 60.137 | 28.2% |
+| attention (batched GEMMs + softmax row kernels) | 32.378 | 15.2% |
+| memory (memset, memcpy) | 8.002 | 3.8% |
+| layernorm | 7.782 | 3.7% |
+| gelu, residual, embedding, loss sum | 8.612 | 4.0% |
+| optimizer (grad norm, clip, AdamW) | 1.151 | 0.5% |
 
 ### Share by op
 
 | Op | ms/step | Share | Serial share (`docs/PROFILE.md`) |
 |---|---|---|---|
-| `matmul_backward` | | | 56.9% |
-| `matmul_forward` | | | 24.5% |
-| `softmax_xent_forward` | | | 6.1% |
-| `attention_backward` | | | 4.3% |
-| `attention_forward` | | | 2.3% |
-| `softmax_xent_backward` | | | 1.6% |
-| `gelu_forward` + `gelu_backward` | | | 1.6% |
-| `layernorm_forward` + `layernorm_backward` | | | 1.4% |
+| `matmul_backward` (cuBLAS 63.681 + dbias 1.920) | 65.601 | 30.8% | 56.9% |
+| `matmul_forward` (cuBLAS 26.576 + bias 2.916) | 29.492 | 13.8% | 24.5% |
+| `softmax_xent_forward` | 45.318 | 21.3% | 6.1% |
+| `attention_backward` (cuBLAS 16.703 + softmax 2.716) | 19.419 | 9.1% | 4.3% |
+| `attention_forward` (cuBLAS 7.123 + softmax 5.835) | 12.958 | 6.1% | 2.3% |
+| `softmax_xent_backward` | 14.819 | 7.0% | 1.6% |
+| `gelu_forward` + `gelu_backward` | 3.057 | 1.4% | 1.6% |
+| `layernorm_forward` + `layernorm_backward` | 7.782 | 3.7% | 1.4% |
 
-- The serial shares are of gprof-sampled CPU time (Xeon, `docs/PROFILE.md`).
-  The CUDA shares are of GPU kernel time. Both rank where time goes; they
-  are not compared as times.
-- **Findings and B6.2 candidates:** to be written from the profile. The
-  ranking chooses which bespoke kernels B6.2 optimizes.
+- **The shares measure different things:**
+  - Serial shares are gprof-sampled CPU time (Xeon, `docs/PROFILE.md`).
+  - CUDA shares are GPU kernel time.
+  - Both rank where time goes; they are not compared as times.
+- **cuBLAS:** 114.083 ms per step (53.5%), 90.257 ms of it in the matmul
+  GEMMs. The model keeps cuBLAS (D-B2), so this is not B6.2's to tune
+  except for call shapes and batching.
+- Our own kernels and the memsets/memcpys take the other 46.5%.
+
+### Findings and B6.2 candidates
+
+In order of time per step. The estimates assume the M2000M's peak memory
+bandwidth of about 80 GB/s, derived from `nvidia-smi`'s 2,505 MHz maximum
+memory clock on a 128-bit GDDR5 bus. They are not measured bounds.
+
+1. **`softmax_xent_forward_kernel`: 45.3 ms, the largest single kernel**
+   (one launch per step, more than the whole matmul forward).
+   - It makes three passes over N × V = 8,192 × 10,000 floats (328 MB):
+     read logits, read logits and write `probs`, then read and write
+     `probs` again. That is about 1.6 GB, roughly 20 ms at 80 GB/s.
+   - The rest is likely FP64: pass 2 sums `e[v]` in double, and pass 3
+     divides in double per element. sm_50 runs double at 1/32 of the float
+     rate. This is a hypothesis for B6.2 to test, not measured.
+   - Any change must keep the HANDOFF tolerances and the fixed reduction
+     order (D-B3).
+2. **`softmax_xent_backward_kernel`: 14.8 ms.**
+   - It reads `probs` and reads and writes `dlogits`: about 1 GB, roughly
+     12 ms at 80 GB/s, so it is near the bandwidth bound already.
+   - Fusing it into the forward (writing `dlogits` while `probs` is in
+     hand) would need the op split of `ops.h` to change. That is a contract
+     change, not a B6.2 kernel change.
+3. **Attention: 32.4 ms.**
+   - The 384 strided-batched GEMMs, 32 per product, take 23.8 ms.
+   - The softmax row kernels take 8.6 ms, 5.8 of it the forward.
+   - Batching all B × NH heads in one call is not possible with one
+     stride, because the batch and head strides of `qkv` differ. It would
+     need `cublasSgemmBatched` with pointer arrays (a B6.2 candidate). B6.3
+     is the causal-tile alternative.
+4. **memset: 7.9 ms per step** (18 launches).
+   - It covers the grad zeroing (`train.cpp`) and the activation buffers
+     zeroed in `model.cpp`.
+   - Which buffers dominate is not measured; checking whether every
+     zeroed buffer needs it is a B6.2 candidate.
+5. **LayerNorm 7.8 ms; `embedding_dwte_kernel` 4.4 ms** (the
+   deterministic dwte without atomics, one launch). Bias add and dbias
+   kernels take 4.8 ms. GELU, residual and the optimizer are each under
+   3.1 ms.
 
 ## B6.3 (optional): causal-tile attention against cuBLAS full-tile
 

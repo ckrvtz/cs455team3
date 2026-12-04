@@ -27,8 +27,8 @@ are in [`CLAUDE.md`](CLAUDE.md).
   CUDA suite, sanitizers, the serial-vs-CUDA protocol (`make equiv`, with
   cross-build resume) and the CUDA apps. With P5.3 signed off, the B5.4 result
   counts (D-B9). B6.4 benchmarks on the M2000M laptop: CUDA is 18.9× the
-  serial build on W-A (`docs/RUNS.md`). Next are the profile and
-  optimizations (B6.1–B6.2).
+  serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
+  (`docs/PROFILE_CUDA.md`). Next are the kernel optimizations (B6.2).
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -561,7 +561,7 @@ It builds `make MODE=profile` (the release flags plus `-pg`, in
 analysis is in [`docs/PROFILE.md`](docs/PROFILE.md).
 
 ```bash
-scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) -> docs/profile/cuda_W-A_nvprof.txt; not yet run on the GPU
+scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) -> docs/profile/cuda_W-A_nvprof.txt (about 10 s on the M2000M)
 ```
 
 - **Tool:** `nvprof`, which works on the M2000M (sm_50). Nsight Systems is
@@ -570,8 +570,8 @@ scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) ->
 - **Output:** per-op, per-family and per-kernel GPU time, then nvprof's
   summary. The analysis goes in
   [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md) (B6.1).
-- **Checked here only** with a stand-in `nvprof` and a synthetic trace,
-  since the development container has no GPU.
+- **Result** (M2000M, B6.1): matmul 44.6% of GPU time (cuBLAS), softmax +
+  cross-entropy 28.2%, attention 15.2%. The GPU is busy for the whole step.
 
 ## Long runs
 
