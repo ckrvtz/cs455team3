@@ -5618,3 +5618,57 @@ could not run.
 **Status:** M4.1's DoD (V2) was already met in the container; now also
 dry-run on the GPU machine with the CUDA jobs. NOT RUN ON THE CLUSTER
 (Slurm itself, multi-node placement, `srun`, requeue).
+
+## 2026-12-04: M4.2 verified on the M2000M machine; one doc fix
+
+**What:** the `docs/RUNS.md` "Cluster runs (M5)" section reviewed against
+ROADMAP_MPI.md §7 (items 1–10) and §8 (M5.1–M5.7). Every command not
+marked cluster only was re-run as written.
+- **Machine:** i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc 12.9.86,
+  Open MPI 5.0.9.
+- **Setup:** commit `87f33b4`; the local `scripts/slurm/cluster.env.local`
+  of the M4.1 verification. Outputs are under `runs/slurm-dryrun/`, not
+  results.
+
+| Command (section) | Printed | Doc claims |
+|---|---|---|
+| fixed-budget `max_steps`, CUDA and serial (§4) | `MS=182.045` → 9591; `MS=3987.240` → 437 | 9591, 437 |
+| steps per epoch, full set gB 32 T 256 (§4) | 56620 | 56620 |
+| `grep steps_per_epoch` of a fresh `smoke-mpi-np2` run; the matching `awk` | 1811848, 1811848 | 1811848 |
+| `ckpt_every` for 182.045 ms | 4943 | 4943 |
+| jobs needed | "172 min of steps, 1 jobs" | the same |
+| `train.sbatch` smoke, budget 0.05 min, twice (§4) | stopped at 73, resumed 73 → 148 | container 98 → 204 (machine-dependent) |
+| determinism pair, `mpi` np 2, `sync_check_every 1` (§3) | both at 200; "log.csv columns 1-7 identical", "ckpt_latest.bin identical" | the same |
+| the pair with `TRAIN_VERSION=mpi_cuda`, two ranks on the GPU (added) | both at 200, no sync-check abort; both "identical" | new |
+| §5 extraction: last row, median `step_ms` | `200,51200,5.56317355,260.648708`; 32.149 | runs as written |
+| §6 plot and copy-back | `curves.svg` written; the copy into `docs/runs/` made, then removed | runs as written |
+
+The §1 job lines (`build`, `test`, `equiv`) ran in the M4.1 verification
+(previous entry), with all sets.
+
+**Doc fix.** §4 said "the third prints 4943; the fourth prints '172 min…'".
+In the five-command block those are the fourth and fifth lines (the third
+prints 1811848); corrected.
+
+**Also added to RUNS §3:** the `mpi_cuda` determinism command, as run here.
+The "How commands are marked" note now says the commands were also run on
+the M2000M.
+
+**Review.**
+- **§7:**
+  - naming: items 1 and 2;
+  - placement: item 6, the `-spread` series;
+  - the fixed-budget procedure: items 8 and 9, global batch 32 and
+    `max_steps` from each version's W-A median;
+  - never quoting container or oversubscribed timings: item 10.
+
+  Items 3–5 and 7 (the bench analysis) are left to M5.4, with the bench
+  commands in `scripts/slurm/README.md`.
+- **§8:** the job order and its gates follow M5.1–M5.7.
+- **Observation, outside M4.2:** M5.2 asks for "all four builds (and
+  `REAL=double`)". `test.sbatch` runs the CPU MPI double suite, but not a
+  CUDA `REAL=double` suite. `build.sbatch` builds `BACKEND=cuda COMM=mpi
+  REAL=double`. Left for the team to decide before M5.2.
+
+**Status:** M4.2's DoD is met; now also dry-run on the M2000M, with a
+CUDA + MPI determinism pair. NOT RUN ON THE CLUSTER.

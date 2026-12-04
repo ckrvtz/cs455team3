@@ -584,7 +584,10 @@ run on a cluster.**
   - Commands marked **cluster only** need Slurm or cluster hardware, and
     `<...>` placeholders come from `scripts/slurm/cluster.env`.
   - Every other command was dry-run in the development container (M4.1,
-    M4.2), and the numbers in its comments come from that run.
+    M4.2), and the numbers in its comments come from that run. They were
+    run again on the M2000M machine, with the same printed values (M4.2
+    verification, DECISIONS); step counts of the budget-stopped jobs depend
+    on the machine.
 - **Jobs.** They are in `scripts/slurm/`; their variables are listed in
   each job's header comment, and submitting is covered in
   `scripts/slurm/README.md`.
@@ -733,6 +736,13 @@ cut -d, -f1-7 $D/cl_deta_smoke_mpi_np2/log.csv | cmp - <(cut -d, -f1-7 $D/cl_det
 cmp $D/cl_deta_smoke_mpi_np2/ckpt_latest.bin $D/cl_detb_smoke_mpi_np2/ckpt_latest.bin && echo "ckpt_latest.bin identical"
 ```
 
+On the M2000M machine the same pair also ran on the GPU build, with two
+ranks sharing the one GPU, and both comparisons printed "identical":
+
+```bash
+for r in cl_deta_smoke_mpi_cuda_np2 cl_detb_smoke_mpi_cuda_np2; do CLUSTER_ENV=scripts/slurm/cluster.env.local TRAIN_VERSION=mpi_cuda RUN_NAME=$r TRAIN_CONFIG=configs/smoke.cfg TRAIN_MINUTES=30 TRAIN_ARGS="--max_steps 200 --sync_check_every 1" bash scripts/slurm/train.sbatch; done
+```
+
 If the cluster pair differs:
 1. Pin OpenMPI's allreduce algorithm in `cluster.env` (D-M10:
    `OMPI_MCA_coll_tuned_use_dynamic_rules=1`,
@@ -824,7 +834,7 @@ jobs and resumed (`train.sbatch`).
 
 Dry-run in the container:
 - B6.5's full `small` epoch on the M2000M as the example. The first line
-  prints 56620; the third prints 4943; the fourth prints "172 min of
+  prints 56620; the fourth prints 4943; the fifth prints "172 min of
   steps, 1 jobs", against B6.5's measured 2 h 54 min.
 - The `grep` prints the manifest line of a dry-run run (1811848 at
   gB 8, T 32), which the second `awk` reproduces.
