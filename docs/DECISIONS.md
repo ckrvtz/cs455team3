@@ -4947,3 +4947,100 @@ small 1.692e-09; `test_equiv_ops` `softmax_xent_forward` probs rel-L2
   - the abort program's rank 1 not failing: it exits 1 without the expected
     text, and the target fails.
 - NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M2.3 multi-rank `dump_step` and `make equiv EQUIV_B=mpi`
+
+- **Change:**
+  - `dump_step` (`src/train/dump_step.cpp`, `include/tslm/dump_step.h`) is a
+    collective. Each rank:
+    - loads its rows of the first global batch (loader rank `comm_rank()` of
+      `comm_size()`);
+    - runs zero, forward and backward;
+    - applies `train_step`'s reductions: `comm_allreduce_avg(grads)`, then
+      the loss summed with `comm_allreduce_sum_double` and divided by the
+      world size.
+  - The dump records the **global** batch. Every rank re-reads it from the
+    shared file with a world-1 loader at batch gB; no data is sent between
+    ranks. Each rank checks that its own rows are its slice, and the verdict
+    is agreed so that all ranks fail together. `config` holds gB, and
+    `tokens`/`targets` are [gB, T]. A serial dump at batch gB therefore
+    compares exactly on everything but the loss and gradients. At world 1
+    the file is unchanged.
+  - `apps/dump_step.cpp` calls `comm_init` and `dev_init(comm_local_rank())`.
+    Rank 0 alone writes the file and prints.
+  - `tests/test_equiv_tools.cpp` calls `ensure_comm()` before `dump_step`,
+    which now requires `comm_init`.
+  - `tests/mpi/test_mpi_dump_step.cpp` (new, np 2 and 4) checks two things:
+    - at gB 8 on the smoke fixture, the dump equals a single-process step,
+      using `compare_tensor_files` with the §10 bounds;
+    - every rank returns the same loss and gradient bits.
+  - `scripts/equiv.sh`:
+    - gains `EQUIV_B=mpi` (`bin/mpi-float/`) and `EQUIV_B=mpi_cuda`
+      (`bin/mpi-cuda-float/`);
+    - `EQUIV_NP` (default 4) and `EQUIV_GB` (default 32) set the sides. Side
+      a is serial at batch gB; side b is `EQUIV_NP` ranks at gB / NP,
+      launched by `scripts/mpi_local.sh` (`MPIRUN`, `MPIRUN_FLAGS`,
+      `MPI_TIMEOUT` default 3600 s per launch). The script exits 2 if gB is
+      not divisible by NP;
+    - `smoke` uses the committed fixture, with `val_batches` = the number of
+      global batches in `smoke_val.bin` (4 at gB 32);
+    - output goes to `runs/equiv-<EQUIV_B>/`.
+  - `make equiv` passes `EQUIV_NP`, `EQUIV_GB`, `MPIRUN` and `MPIRUN_FLAGS`
+    to the script.
+- **Decisions:**
+  - The global batch in the dump is rebuilt on every rank from the shared
+    file, not gathered. `comm.h` has no gather; adding one would be a
+    contract change, and D-M3 keeps data off the wire.
+  - In MPI mode, `smoke` uses the committed fixture instead of `data/`
+    (ROADMAP_MPI §6.3), so the smoke protocol runs without the dataset. The
+    serial-vs-CUDA modes are unchanged.
+- **Measured:** `make clean`, then
+  `make equiv EQUIV_B=mpi EQUIV_NP=4` (commit `594587e` plus this change,
+  which was committed as `1c1e762` with the same source). Container: Intel
+  Xeon Processor @ 2.10GHz, 4 cores; OpenMPI 4.1.6, mpirun with
+  `--oversubscribe`; one node × 4 ranks; CPU; global batch 32 (serial 1 ×
+  32, MPI 4 × 8). The report is `runs/equiv-mpi/report.txt` (not
+  committed).
+
+  | preset | step-0 loss rel (< 1e-4) | worst grad rel-L2 (< 1e-3) | val after 100 steps: serial / 4 ranks (rel, < 1%) | resume serial→4 ranks at 90: val (rel vs serial) | resume 4 ranks→serial at 90: val (rel vs serial) |
+  |---|---|---|---|---|---|
+  | smoke (fixture) | 0 | 6.718e-07 (`lnf_g`) | 5.87743694 / 5.87743817 (2.093e-07) | 5.87743694 (0) | 5.87743816 (2.076e-07) |
+  | small (`data/`) | 0 | 1.669e-06 (`h1.ln2_g`) | 5.91067939 / 5.91067939 (0 at 9 digits) | 5.91067939 (0) | 5.91067939 (0) |
+
+  - Every resumed run had 10 of 10 finite losses. Each run's manifest
+    confirms the geometry: `world_size` 4 with `batch_size` 8 for side b and
+    a→b, and 1 with 32 for side a and b→a.
+  - The `small` train-loss columns differ between the two sides (step 100:
+    5.98572739 vs 5.98572738), so the identical validation values are a
+    9-digit coincidence of rounding-level differences, not the same run.
+  - Smoke alone (`EQUIV_PRESETS=smoke`) also passed earlier with the same
+    numbers, in 48 s wall. The full run took about 15.5 min, part of it
+    while other builds ran. These are container timings, not results.
+- **Checks:**
+  - `test_mpi_dump_step` at np 2 / 4: worst grad rel-L2 vs the single
+    process at gB 8, loss rel 0 in float:
+    - float: 3.589e-07 / 3.582e-07;
+    - double: 6.9e-16 / 7.6e-16, loss rel 1.9e-16;
+    - debug: 2.8e-07 / 3.1e-07.
+  - Suite totals:
+
+    | build | singleton suite | `test-mpi` |
+    |---|---|---|
+    | `make COMM=mpi` (float) | 35/35 | 14 passed |
+    | `make COMM=mpi REAL=double` | 35/35 | 14 passed |
+    | `make COMM=mpi` debug | 35/35 | 14 passed |
+    | serial `make test` | 35/35 | n/a |
+
+  - Mutations in `dump_step.cpp`, each caught at np 4 (the file was then
+    restored and touched):
+    - no `comm_allreduce_avg`: grad rel-L2 1.57;
+    - no division of the loss: loss rel 3.0;
+    - every rank loading rank 0's rows: the row check aborts every rank;
+    - the last rank alone perturbs one gradient after the reductions:
+      `every_rank_returns_the_same_dump` fails on all ranks.
+  - `shellcheck scripts/equiv.sh` reports only the pre-existing SC2015 note
+    on the step-0 status line.
+- **Verification level:** V2 (container, one node × 4 ranks).
+  - NOT RUN ON THE CLUSTER.
+  - `EQUIV_B=mpi_cuda` is NOT RUN ON A GPU. Its CUDA + MPI build still
+    CHECK-fails in `comm_broadcast` until M3.1 adds host staging.
