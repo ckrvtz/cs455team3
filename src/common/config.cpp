@@ -59,6 +59,7 @@ std::vector<Field> fields(Config* c) {
         {"eval_every", Kind::Int, &t.eval_every},
         {"val_batches", Kind::Int, &t.val_batches},
         {"ckpt_every", Kind::Int, &t.ckpt_every},
+        {"max_minutes", Kind::Double, &t.max_minutes},
         {"resume", Kind::String, &t.resume},
     };
 }
@@ -273,6 +274,8 @@ bool config_validate(const Config& cfg, std::string* err) {
     if (t.eval_every < 1) return bad("eval_every must be >= 1");
     if (t.val_batches < 1) return bad("val_batches must be >= 1");
     if (t.ckpt_every < 0) return bad("ckpt_every must be >= 0 (0 = only at end)");
+    if (!(t.max_minutes >= 0) || std::isinf(t.max_minutes))
+        return bad("max_minutes must be finite and >= 0 (0 = no time limit)");
     return true;
 }
 

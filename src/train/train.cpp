@@ -91,6 +91,11 @@ TrainSummary train_run(const Config& cfg) {
     const TrainConfig& tc = cfg.train;
     const int rank = comm_rank(), world = comm_size();
     const bool lead = rank == 0;
+    // Each rank would read its own clock, and ranks that stop at different
+    // steps deadlock in the gradient allreduce. Agreeing on the stop step
+    // needs a collective, which is Phase C work.
+    CHECK(tc.max_minutes == 0 || world == 1,
+          "max_minutes (a wall-clock budget) is single-process only until Phase C; this run has %d ranks", world);
     const int B = tc.batch_size, T = tc.seq_len;
 
     DataLoader loader;
@@ -188,8 +193,22 @@ TrainSummary train_run(const Config& cfg) {
         if (step == start_step) sum.first_loss = loss;
         sum.final_loss = loss;
 
+        // The last step: max_steps, or the first step at which the loop's wall
+        // time (steps, validations, logging and checkpoints so far) reaches
+        // max_minutes. It gets the final validation and checkpoint either way.
+        // The lr schedule still spans max_steps, so a budgeted run sets
+        // max_steps near the steps the budget allows (docs/RUNS.md, B6.5).
+        const bool out_of_time = tc.max_minutes > 0 && now_seconds() - loop_t0 >= tc.max_minutes * 60.0;
+        const bool last = step == tc.max_steps || out_of_time;
+        if (out_of_time && step < tc.max_steps) {
+            sum.stopped_by_time = true;
+            if (lead)
+                log_info("time budget of %g min reached at step %d of %d; stopping after this step", tc.max_minutes,
+                         step, tc.max_steps);
+        }
+
         // Validation runs after the step's timing, so step_ms excludes it.
-        const bool eval_now = step % tc.eval_every == 0 || step == tc.max_steps;
+        const bool eval_now = step % tc.eval_every == 0 || last;
         double val_loss = std::nan("");
         if (eval_now) {
             val_loss = evaluate(model, val, tc.val_batches, x_host.data(), y_host.data(), x_dev, y_dev);
@@ -226,7 +245,7 @@ TrainSummary train_run(const Config& cfg) {
         }
 
         // Checkpoints are written after the step's timing, so step_ms excludes I/O.
-        if ((tc.ckpt_every > 0 && step % tc.ckpt_every == 0) || step == tc.max_steps) {
+        if ((tc.ckpt_every > 0 && step % tc.ckpt_every == 0) || last) {
             if (lead) {
                 CheckpointInfo ck;
                 ck.step = static_cast<uint64_t>(step);
@@ -245,6 +264,7 @@ TrainSummary train_run(const Config& cfg) {
             }
             comm_barrier();  // no rank runs ahead of a checkpoint being written
         }
+        if (last) break;
     }
     sum.wall_s = now_seconds() - loop_t0;
     if (lead) {

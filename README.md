@@ -370,6 +370,7 @@ bin/train_serial --config configs/smoke.cfg               # 200 steps of the tin
 bin/train_serial --config configs/smoke.cfg --max_steps 50 --run_name try1
 bin/train_serial --config configs/smoke.cfg --ckpt_every 100                                  # also checkpoint at step 100
 bin/train_serial --config configs/smoke.cfg --ckpt_every 100 --resume runs/smoke/ckpt_100.bin # continue from step 100
+bin/train_serial --config configs/small.cfg --run_name budget_check --max_minutes 0.25 --max_steps 100 --eval_every 100 --ckpt_every 0   # stop after 15 s of training (stopped at step 2 here)
 ```
 
 - **Outputs** go to `runs/<run_name>/` (`--out_dir` changes `runs`):
@@ -387,6 +388,16 @@ bin/train_serial --config configs/smoke.cfg --ckpt_every 100 --resume runs/smoke
   the same seed, model, `batch_size` and `seq_len` (checked). In the same
   run directory, `log.csv` rows after the checkpoint are replaced. A resumed
   run gives the same results, bit for bit, as one that was never stopped.
+- **Time budget:** `--max_minutes <m>` (default 0, meaning none) stops the
+  run after the first step at which the training loop has run for `m`
+  minutes.
+  - That step becomes the last: it gets the final validation and
+    checkpoint, which run after the budget and are not counted in it.
+  - The lr schedule still spans `max_steps`, so set `max_steps` near the
+    steps the budget allows.
+  - Single process only until Phase C.
+  - It is used for the fixed-budget serial-vs-CUDA comparison
+    (`docs/RUNS.md`, B6.5).
 - **Data:** training reads `data/train.bin` (`--train_data` to change it).
 - **Validation:** every `eval_every` steps and at the end, on the same first
   `val_batches` batches of `data/val.bin` (`--val_data`), forward only. A

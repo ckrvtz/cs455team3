@@ -9,10 +9,14 @@
 //     byte and the same log.csv loss / lr / grad_norm values. The data file
 //     has 15 steps per epoch, so the resumed segment crosses an epoch boundary.
 //   - resume with a different seed / model, or with nothing left to run, aborts
+//   - max_minutes: a budget reached at step 1 stops the run there (final
+//     validation and checkpoint), and that checkpoint equals step 1 of an
+//     unbudgeted run (B6.5)
 #include "devbuf.h"
 #include "test.h"
 #include "test_util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -326,6 +330,49 @@ TEST(resume_is_bit_exact) {
     std::string err;
     ASSERT_TRUE(config_load_file(fdir + "/manifest.txt", &reloaded, &err));
     EXPECT_EQ(reloaded.train.resume, ip.train.resume);
+}
+
+// max_minutes (B6.5): a budget of 1e-9 min (60 ns) is reached by the end of
+// step 1, so the run stops there with the final validation and checkpoint.
+// Its ckpt_1.bin equals step 1 of a run whose budget (60 min) is never
+// reached: the budget changes which step is last, not what a step computes.
+TEST(time_budget_stops_early) {
+    ensure_comm();
+    // Files from an earlier run in the same tmp_dir must not satisfy the checks.
+    for (const char* name : {"budget_ref", "budget"})
+        for (const char* f : {"/ckpt_1.bin", "/ckpt_10.bin", "/ckpt_20.bin", "/ckpt_latest.bin", "/log.csv"})
+            std::remove((tmp_dir() + "/ckruns/" + name + f).c_str());
+    Config ref = tiny_config("budget_ref");
+    ref.train.ckpt_every = 1;
+    ref.train.max_minutes = 60;
+    const TrainSummary rs = train_run(ref);
+    EXPECT_EQ(rs.steps, 20);
+    EXPECT_TRUE(!rs.stopped_by_time);
+
+    Config b = tiny_config("budget");
+    b.train.ckpt_every = 0;
+    b.train.max_minutes = 1e-9;
+    const TrainSummary bs = train_run(b);
+    EXPECT_EQ(bs.steps, 1);
+    EXPECT_TRUE(bs.stopped_by_time);
+    EXPECT_EQ(bs.tokens_seen, uint64_t(16));
+    EXPECT_TRUE(std::isfinite(bs.final_val_loss));
+    const std::string dir = run_dir(b);
+    EXPECT_TRUE(exists(dir + "/ckpt_1.bin") && exists(dir + "/ckpt_latest.bin"));
+    EXPECT_TRUE(!exists(dir + "/ckpt_10.bin"));
+    EXPECT_TRUE(read_file(dir + "/ckpt_1.bin") == read_file(run_dir(ref) + "/ckpt_1.bin"));
+    // log.csv: header and one row, for step 1, with its validation filled in.
+    const std::string log = read_file(dir + "/log.csv");
+    const size_t nl = log.find('\n');
+    ASSERT_TRUE(nl != std::string::npos);
+    const std::string row = log.substr(nl + 1);
+    EXPECT_EQ(std::count(row.begin(), row.end(), '\n'), 1);
+    EXPECT_TRUE(row.rfind("1,16,", 0) == 0);
+    std::vector<std::string> cols;
+    size_t p = 0;
+    for (size_t q; (q = row.find_first_of(",\n", p)) != std::string::npos; p = q + 1) cols.push_back(row.substr(p, q - p));
+    ASSERT_TRUE(cols.size() >= 5);
+    EXPECT_TRUE(!cols[3].empty());  // val_loss
 }
 
 TEST(resume_mismatches_abort) {

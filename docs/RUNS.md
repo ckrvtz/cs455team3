@@ -1,7 +1,8 @@
 # Real training runs
 
 Instructions and records for the long serial runs (ROADMAP P5.2) and the
-serial-vs-CUDA benchmark comparison (ROADMAP_CUDA.md B6.4). A run is recorded
+serial-vs-CUDA benchmark comparison (ROADMAP_CUDA.md B6.4), the fixed-budget
+comparison and the full-dataset CUDA runs (B6.5). A run is recorded
 here only after its `log.csv` or bench CSV is committed; nothing below is
 estimated unless it says so.
 
@@ -266,3 +267,125 @@ NOT RUN yet. Fill in from `scripts/speedup.sh` output only.
 | W-A (small, B=32, T=256, 50 steps) | | | | | | | | |
 | W-B (base, B=32, T=256, 20 steps) | | | | | | | | |
 | W-C (smoke, B=4, T=32, 200 steps) | | | | | | | | |
+
+## B6.5: fixed-budget comparison and full-dataset CUDA runs
+
+Everything here runs on the M2000M machine, with the full train set
+(`data/train.bin`: 463,833,312 tokens, 56,620 steps per epoch at 32 × 256,
+as printed by `train_serial`) and the official validation file. Use one
+`prepare_data` output for every run, so all runs share one vocabulary.
+
+**Not yet run.** The sections below are the procedure, then empty result
+tables.
+
+### 1. Fixed wall-clock budget: serial vs CUDA (ROADMAP §12, ROADMAP_CUDA.md §7)
+
+**What:** train `small` for the same number of minutes with each build.
+Record the tokens consumed and the final val loss.
+- **Budget:** 30 minutes per build, the example in §7, chosen here; change
+  it only with a DECISIONS entry.
+- **How the budget stops the run:** `max_minutes` (a config key, B6.5).
+  - The run stops after the first step at which the step loop's wall time
+    reaches the budget.
+  - That step gets the final validation and checkpoint. They run after the
+    budget is reached and are not counted against it, so the console's
+    `done: ... s` exceeds 30 min by the last step plus that validation and
+    checkpoint.
+  - The console prints `time budget of 30 min reached at step k of N`.
+- **Schedule:**
+  - The lr schedule (200 warmup steps, then cosine) spans `max_steps`, not
+    the budget.
+  - Set each build's `max_steps` to the steps it can run in the budget, so
+    that both builds finish their cosine:
+    `max_steps = floor(0.97 × 1,800,000 ms / W-A median step ms)`.
+  - Take the W-A median from that build's B6.4 CSV on this machine:
+    `bench/serial_i7-6820HQ_W-A.csv` and `bench/cuda_W-A.csv`, the median of
+    the three runs' `median_step_ms`.
+  - The 3% margin allows for logging. If the budget still ends the run
+    first, the run reports where it stopped.
+- **Validation only at the end** (`--eval_every` = `max_steps`): every
+  in-budget validation would cost the slower build a larger share of its
+  minutes. **Checkpoint only at the end** (`--ckpt_every 0`).
+- **Order:** run the two builds one after the other, never at the same
+  time, on an otherwise idle machine with AC power.
+
+```bash
+make clean && make && make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+S=...   # serial max_steps from the formula above
+G=...   # CUDA max_steps from the formula above
+bin/train_serial --config configs/small.cfg --run_name budget30_serial --max_minutes 30 --max_steps $S --eval_every $S --ckpt_every 0
+bin/cuda-float/train_cuda --config configs/small.cfg --run_name budget30_cuda --max_minutes 30 --max_steps $G --eval_every $G --ckpt_every 0
+```
+
+**Record**, from each run's `log.csv` (last row) and console:
+- the last step;
+- `tokens_seen`;
+- the final `val_loss` and `val_ppl`;
+- whether the budget stopped the run;
+- the `done:` wall time.
+
+Commit both `log.csv` and `manifest.txt` under `docs/runs/budget30_*`.
+
+| Build | max_steps | Last step | Stopped by budget | tokens_seen | Final val loss (ppl) | Ratio of tokens (CUDA ÷ serial) |
+|---|---|---|---|---|---|---|
+| serial (i7-6820HQ) | | | | | | |
+| CUDA (M2000M) | | | | | | |
+
+### 2. Full-dataset CUDA `small` run (one epoch)
+
+```bash
+bin/cuda-float/train_cuda --config configs/small.cfg --run_name cuda_small_full --max_steps 56620 --log_every 50 --eval_every 500 --ckpt_every 2000
+```
+
+- **Length:** one epoch, 56,620 steps.
+- **Time:** about 3.3 h. This is an estimate from the 210 ms/step of the
+  B5.5 tooling check (13 steps); the B6.4 median replaces it.
+- **Logging:** `log_every 50` keeps `log.csv` small enough to commit (about
+  1,100 rows). Validation runs on the fixed 20 val batches every 500 steps;
+  a checkpoint is written every 2,000 steps.
+- **If it stops**, rerun the same command with
+  `--resume runs/cuda_small_full/ckpt_latest.bin`. CUDA runs are
+  bit-identical on one GPU (D-B3), so the resumed run equals an
+  uninterrupted one (B5.4 checked cross-build resume).
+- **`base`, if time allows** (about 2 GB of device memory at B = 32; the
+  ROADMAP_CUDA §7 estimate is 5–10 h for an epoch):
+
+  ```bash
+  bin/cuda-float/train_cuda --config configs/base.cfg --run_name cuda_base_full --max_steps 56620 --log_every 50 --eval_every 500 --ckpt_every 2000
+  ```
+
+  Check `base.cfg`'s placeholders (`warmup_steps=200`, `lr=6e-4`) before
+  starting; they are the ROADMAP §2.3 starting points.
+
+Afterwards (the plot is a dev-only tool, as in P5.2):
+
+```bash
+python3 dev_only/plot_log.py runs/cuda_small_full/curves.svg runs/cuda_small_full/log.csv
+mkdir -p docs/runs/cuda_small_full && cp runs/cuda_small_full/{log.csv,manifest.txt,curves.svg} docs/runs/cuda_small_full/
+```
+
+| Run | Steps | Tokens | Wall time | Median step ms | Final val loss (ppl) | Best val loss (step) |
+|---|---|---|---|---|---|---|
+| `cuda_small_full` | | | | | | |
+| `cuda_base_full` (optional) | | | | | | |
+
+### 3. Prompt samples and scoring
+
+```bash
+bin/cuda-float/eval --ckpt runs/cuda_small_full/ckpt_56620.bin
+cp runs/cuda_small_full/samples_56620.txt docs/runs/cuda_small_full/
+```
+
+- **Vocabulary:** `eval` uses the default `data/vocab_map.txt`, which
+  belongs to the full-data `prepare_data` run. Do not pass the P5.2 subset's
+  `data/p52/vocab_map.txt`.
+- **Scoring:** two raters score the 10 temperature-0.8 completions with
+  `eval/RUBRIC.md`, appending rows to `eval/scores.csv` with milestone
+  **`cuda-small-step56620`** (`cuda-base-step<k>` for `base`).
+- **Record** the samples file and its `# prompts:` hash line (RUBRIC), and
+  the means per dimension in the table below.
+
+| Milestone | Raters | Grammar | Consistency | Sense | Samples file |
+|---|---|---|---|---|---|
+| `serial-small-2400` (P6.3, for reference) | ck, vl | 2.3, 2.3 | 2.3, 2.5 | 2.1, 2.1 | `docs/runs/small_p52/samples_2400.txt` |
+| `cuda-small-step56620` | | | | | |

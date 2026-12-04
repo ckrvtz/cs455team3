@@ -7,9 +7,11 @@
 #include "tslm/common.h"
 #include "tslm/config.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -166,6 +168,34 @@ TEST(validate) {
         Config c;
         c.train.beta2 = 1.0;
         EXPECT_TRUE(!config_validate(c, &err));
+    }
+}
+
+// max_minutes (B6.5): default 0 (no budget); parsed from files and the CLI;
+// negative, infinite and NaN budgets are invalid.
+TEST(max_minutes) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.max_minutes == 0.0);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--max_minutes", "30"}, &c, &err));
+    EXPECT_TRUE(c.train.max_minutes == 30.0);
+    EXPECT_TRUE(config_validate(c, &err));
+    EXPECT_TRUE(config_to_text(c).find("max_minutes=30") != std::string::npos);
+    {
+        Config b;
+        EXPECT_TRUE(parse_args({"--max_minutes", "-1"}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("max_minutes") != std::string::npos);
+    }
+    for (const char* bad : {"inf", "nan"}) {  // rejected by the number parser
+        Config b;
+        EXPECT_TRUE(!parse_args({"--max_minutes", bad}, &b, &err));
+    }
+    for (double bad : {std::numeric_limits<double>::infinity(), std::nan("")}) {  // set in code
+        Config b;
+        b.train.max_minutes = bad;
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("max_minutes") != std::string::npos);
     }
 }
 

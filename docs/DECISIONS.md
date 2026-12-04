@@ -3292,3 +3292,81 @@ by `make`, tests or `make dist`.
 - **Not verified:** nvprof's real output format on the GPU machine
   (columns are found by header name, so column order does not matter), and
   the grid-z assumption (the PASS/FAIL line checks it).
+
+## 2026-12-04: B6.5 preparation: `max_minutes` wall-clock budget; run procedure
+
+**Change:** a new training config key, `max_minutes` (double, default 0,
+meaning no budget), and the B6.5 procedure in `docs/RUNS.md`. The runs
+themselves are NOT RUN: they need the M2000M machine.
+
+**Why a config key, not a hand-computed step count:**
+- ROADMAP §12 defines the metric as running "each version for a fixed
+  number of minutes".
+- A step count derived from benchmark medians would not enforce the budget
+  if the actual step time drifts (thermal limits, page cache, desktop load).
+- With `max_minutes`, the budget is measured during the run itself.
+- `max_steps` still sets the lr schedule. The procedure therefore sets each
+  build's `max_steps` from its B6.4 W-A median, so both builds complete
+  their cosine, and the budget is the hard stop.
+
+**Semantics** (`include/tslm/train.h`):
+- After each step the loop compares its own wall time (steps, validations,
+  logging and checkpoints so far; not setup or the initial validation) with
+  the budget.
+- The first step at or over it becomes the last step. That step gets the
+  usual final validation, log row and checkpoint, and
+  `TrainSummary::stopped_by_time` is set.
+- The console prints `time budget of <m> min reached at step k of N`.
+- Every step up to the last is computed exactly as without a budget. Only
+  the choice of last step depends on the clock.
+- A resumed run starts a new budget.
+
+**Contracts:** `log.csv` and the checkpoint format are unchanged. The key
+appears in `manifest.txt` like every other config key, and older manifests
+load with the default 0.
+
+**Single process only until Phase C:** with several ranks, each would read
+its own clock and they could stop at different steps, deadlocking the
+gradient allreduce. `train_run` CHECK-fails if `max_minutes > 0` and the
+world size is above 1. Phase C can lift this with a broadcast of rank 0's
+decision.
+
+**Budget for B6.5:** 30 minutes per build (the ROADMAP_CUDA §7 example),
+with validation and checkpoint only at the end. More validations would
+cost the slower serial build a larger share of its budget.
+
+**Tests:**
+- `test_config` `max_minutes`: default 0, parsed from the CLI, in
+  `config_to_text`; −1, inf and NaN rejected.
+- `test_checkpoint` `time_budget_stops_early`: a 1e-9-min budget stops a
+  20-step tiny run at step 1, with the final validation in `log.csv` and
+  `ckpt_1.bin`. That checkpoint is byte-identical to step 1 of a run whose
+  60-min budget is never reached; that run goes to step 20 with
+  `stopped_by_time` false.
+- **Mutation checks**, each restored and `touch`ed:
+  - ignoring the budget fails 4 assertions;
+  - skipping the final checkpoint fails the `ckpt_1.bin` check.
+
+  The second mutation first passed: running the test binary directly
+  reused `ckpt_1.bin` from an earlier run in the same directory. The test
+  now deletes its output files first, and the mutation is caught.
+
+**Checked here** (cloud Xeon):
+- `make test` 33/33; the CUDA build compiles warning-free.
+- `bin/train_serial --config configs/small.cfg --run_name budget_check
+  --max_minutes 0.25 --max_steps 100 --eval_every 100 --ckpt_every 0` on
+  the full train set:
+  - it printed "time budget of 0.25 min reached at step 2 of 100", validated,
+    wrote `ckpt_2.bin`, and the manifest has `max_minutes=0.25`;
+  - `done:` reported 43.3 s, because the final 20-batch validation runs
+    after the budget;
+  - the run also printed 56,620 steps per epoch for the full train set.
+
+**`docs/RUNS.md` B6.5 procedure:**
+1. the fixed-budget serial and CUDA `small` runs, with the `max_steps`
+   formula;
+2. the one-epoch CUDA `small` run, plus optional `base`;
+3. `eval` and two-rater scoring as `cuda-small-step56620`.
+
+Each has an empty results table. The full-data runs use the full
+`data/vocab_map.txt`, not the P5.2 subset's.

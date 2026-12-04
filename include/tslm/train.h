@@ -36,8 +36,18 @@
 //                 `--config <run>/manifest.txt` reproduces the run's config.
 //   log.csv       logging.h format.
 //   ckpt_<step>.bin and ckpt_latest.bin (checkpoint.h) every ckpt_every
-//                 steps (0 = none) and always at max_steps; written after the
-//                 step's timing, so step_ms excludes checkpoint I/O.
+//                 steps (0 = none) and always at the last step; written after
+//                 the step's timing, so step_ms excludes checkpoint I/O.
+//
+// The last step is max_steps or, with max_minutes > 0 (ROADMAP §12 fixed
+// wall-clock budget, ROADMAP_CUDA.md B6.5), the first step at which the step
+// loop's wall time reaches max_minutes; the run then stops early
+// (TrainSummary::stopped_by_time). The budget covers the loop: steps,
+// validations, logging and checkpoints; not setup or the initial validation.
+// The lr schedule still spans max_steps. Which step is last depends on the
+// clock, but every step up to it is computed exactly as without a budget.
+// A resumed run starts a new budget. Single process only until Phase C
+// (checked): ranks would disagree on the last step.
 // Not yet produced: samples (Phase 6).
 //
 // Resume (cfg.train.resume = checkpoint path): params, m, v, the step and the
@@ -68,6 +78,7 @@ struct TrainSummary {
     double final_loss = 0.0;  // train loss at the last step
     double final_val_loss = 0.0;  // val loss at the last evaluation
     double wall_s = 0.0;      // total wall time of the step loop
+    bool stopped_by_time = false;  // max_minutes ended the run before max_steps (B6.5)
 };
 
 // Host batch buffers and their device copies, each B*T ids.
