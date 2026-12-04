@@ -173,6 +173,7 @@ the command is in `docs/DECISIONS.md` (2026-11-23).
 - `curl` and `sha256sum` (or `shasum`) for the data download
 - About 3 GB of disk for the full dataset
 - Optional, for the CUDA build: the CUDA toolkit 12.x (`nvcc`, cuBLAS)
+- Optional, for the MPI builds: OpenMPI (`mpicxx`, `mpirun`)
 - Optional, only to regenerate golden test files: Python 3 with
   `dev_only/requirements.txt`. Nothing in the build or tests uses Python.
 
@@ -187,8 +188,11 @@ make dist                # submission tarball dist/tslm.tar.gz (fails if any .py
 make clean               # remove build/, bin/, dist/
 ```
 
-- **Where apps go:** release apps are in `bin/`. Other builds put theirs in
-  `bin/<mode>-<real>/`, for example `bin/debug-float/` or `bin/release-double/`.
+- **Where apps go:** release apps are in `bin/`. Other serial builds put
+  theirs in `bin/<mode>-<real>/`, for example `bin/debug-float/` or
+  `bin/release-double/`; CUDA, MPI and CUDA + MPI builds use
+  `bin/cuda-…`, `bin/mpi-…` and `bin/mpi-cuda-…` (no two builds share a
+  directory; make checks this).
 - **Build directories:** each configuration builds in its own
   `build/<mode>-<backend>-<comm>-<real>/`, so switching builds never mixes
   object files.
@@ -240,10 +244,25 @@ make clean               # remove build/, bin/, dist/
     `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3) and
     `test_attention_causal_cuda` (the optional causal-tile attention, B6.3;
     not yet run on the GPU), for 38 in all.
-- **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
-  message. A missing `nvcc` or `mpicxx` is named in the message (select
-  them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
-  the stub `src/comm/comm_mpi.cpp`.
+- **MPI build (Phase M, in progress; `ROADMAP_MPI.md`):** needs OpenMPI
+  (`mpicxx`; 4.1.6 in the development container). Host files are compiled
+  and linked by `$(MPICXX)`.
+
+  ```bash
+  make COMM=mpi                     # apps in bin/mpi-float/ (trainer: train_mpi)
+  make COMM=mpi test                # the whole suite as singletons (an MPI world of size 1, no mpirun)
+  make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); compile only so far
+  ```
+
+  - So far only a world of size 1 works: with more ranks, broadcast and
+    allreduce stop with `not implemented` (M1.2). Multi-rank tests and the
+    local launcher arrive in M0.4.
+  - Variables: `MPICXX=` (default `mpicxx`); `MPIRUN=`, `MPIRUN_FLAGS=`,
+    `MPI_TEST_NP=` (default `2 4`) and `MPI_TEST_TIMEOUT=` (default 300 s)
+    are defined for `make test-mpi` (M0.4).
+  - `MODE=profile` is serial only; `make COMM=mpi debug` does not pass yet
+    (OpenMPI's own allocations show up as leaks).
+  - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 
 ### Gradient check
 

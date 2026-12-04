@@ -4129,3 +4129,83 @@ environment variables (cluster-specific code), so `comm_init` computes it
 Mutation checks (container, `make test`): returning 1 failed
 `comm_serial_lifecycle_and_noops`; removing the lifecycle CHECK failed
 `comm_misuse_aborts` (4 assertions); both restored and touched.
+
+## 2026-12-04: M0.3 MPI build plumbing and `comm_mpi.cpp` skeleton
+
+**Change** (ROADMAP_MPI.md M0.3, §4.2, §4.3; D-M4, D-M6, D-M8):
+- `include/tslm/build_config.h`: the two `#error` guards on `COMM=mpi`
+  are removed; every BACKEND × COMM × REAL combination compiles.
+- `include/tslm/check.h`: no longer `#error`s in MPI builds. `MPI_CHECK`
+  is defined only inside `src/comm/comm_mpi.cpp` (D-M8); elsewhere it is
+  undefined in MPI builds (a use fails to compile) and stays a
+  `static_assert` in serial builds. This header is not in the §4.1 file
+  list, but the MPI build cannot compile with the old `#error`.
+- `Makefile`:
+  - `BIN_DIR` from a `bin_dir(MODE,BACKEND,COMM,REAL)` function (D-M6):
+    `bin/` and `bin/<mode>-<real>/` for serial CPU (unchanged),
+    `bin/cuda-…` (unchanged), `bin/mpi-…`, `bin/mpi-cuda-…`. On every make
+    run, a check computes the directory of all 24 configurations and stops
+    with `$(error)` if two share one.
+  - `MPIRUN`, `MPIRUN_FLAGS`, `MPI_TEST_NP` (`2 4`), `MPI_TEST_TIMEOUT`
+    (300) defined for `test-mpi` (M0.4); `MPICXX` as before.
+  - The target stamp adds a checksum of `$(MPICXX) --showme` (`-show` for
+    MPICH) and the first line of `ompi_info --version` in MPI builds.
+  - `MODE=profile COMM=mpi` stops with `$(error)` (every rank would write
+    the same `gmon.out`).
+- `src/comm/comm_mpi.cpp` (replaces the P7.5 stub): `comm_init`
+  (`MPI_Init`, `MPI_ERRORS_RETURN`, cached rank/size, node-local rank and
+  size from `MPI_Comm_split_type(MPI_COMM_TYPE_SHARED)` with the world rank
+  as key), `comm_rank/size/local_rank`, `comm_barrier`, `comm_finalize`
+  are real, with the lifecycle CHECKs of `comm_serial.cpp`. The three data
+  collectives check their arguments (including `n <= INT_MAX`), return at
+  once with one rank, and otherwise abort with `not implemented: ... (M1.2)`.
+  `OMPI_SKIP_MPICXX`/`MPICH_SKIP_MPICXX` are defined before `<mpi.h>`
+  (the M0.1 finding).
+- `tests/test_build.cpp` and `tests/test_bench.cpp` asserted the Phase B
+  assumption that every compiling build is serial (`BUILD_COMM == "serial"`,
+  `build_version() == "serial"` on CPU). They now expect the value of each
+  build's macros (`mpi`, `mpi_cuda`); every build still checks one exact
+  string, so the tests are not weaker. Renamed case:
+  `phase_b_backends_serial_comm` → `backend_and_comm_match_macros`.
+
+**Results** (container: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores,
+g++ 13.3.0, OpenMPI 4.1.6; no GPU; nvcc 12.0 for compile checks):
+- `make clean && make`, then `make COMM=mpi`: warning-free; apps in
+  `bin/mpi-float/` (`train_mpi` and the 12 others). `sha256sum -c` of
+  `bin/train_serial` (and `bin/generate`) taken before the MPI build:
+  `OK`, so the serial `bin/` is untouched.
+- `make COMM=mpi test`: `35 passed, 0 failed` (release-cpu-mpi-float),
+  singletons with no `mpirun` and no root-allow variables in the
+  environment. Before the two test updates above it was 33 passed,
+  2 failed (exactly those assertions).
+- Serial `make test`: `35 passed, 0 failed`, with the recorded values
+  (smoke val 5.7445; final params FNV-1a `0d80323551e3bb51`).
+  `make test REAL=double`: `35 passed, 0 failed`.
+- `make BACKEND=cuda` and `make BACKEND=cuda COMM=mpi`, apps and all 38
+  test binaries: compile and link with no warning or error (V0;
+  `bin/mpi-cuda-float/train_mpi_cuda`).
+- Mutation checks (restored and touched afterwards):
+  `comm_local_rank()` returning `g_local_rank + 1` failed
+  `comm_serial_lifecycle_and_noops` in the MPI build; removing the size-1
+  return from `comm_allreduce_avg` failed it too, and `test_train` aborted
+  with `not implemented: comm_allreduce_avg with 1 ranks (M1.2)`, so the
+  singleton suite exercises `comm_mpi.cpp`. A `bin_prefix` that maps CPU +
+  MPI to `cuda-` stops make with "two configurations share an app
+  directory".
+- `make COMM=mpi MPICXX=no-such-mpicxx` stops with the one-line message.
+
+**Not passing yet: `make COMM=mpi debug`** (not in M0.3's DoD, run to
+see where it stands): 29 passed, 6 failed (`test_bench`,
+`test_checkpoint`, `test_eval`, `test_signoff`, `test_smoke`,
+`test_train`). Every failure is a LeakSanitizer report whose allocations
+come from inside `MPI_Init` (`comm_mpi.cpp:104`, reached through
+`test::ensure_comm()`, which never calls `comm_finalize`) or from PMIx /
+libevent threads that OpenMPI starts; no allocation from our own code is
+reported and UBSan reports no runtime errors. ROADMAP_MPI §4.2 plans a
+reviewed `tests/mpi/lsan.supp` limited to MPI-internal frames for this; no
+§8 task row owns it yet, so it is left open.
+
+**Verification level.** V1 (the singleton suite through the MPI build).
+NOT RUN UNDER MPIRUN: no project program has run with more than one rank
+(the data collectives do not exist yet; `test-mpi` is M0.4). CUDA + MPI:
+V0 only, NOT RUN ON A GPU.

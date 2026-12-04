@@ -9,10 +9,10 @@
 // expected control flow. Host code only. ops:: kernels must not use it,
 // because they may later run on the device.
 //
-// CUDA_CHECK / CUBLAS_CHECK exist in BACKEND=cuda builds (B0.2); MPI_CHECK is
-// a stub until Phase C. Using one in a build without that backend fails at
-// compile time (static_assert), so a misplaced call can never compile into
-// the serial build silently.
+// CUDA_CHECK / CUBLAS_CHECK exist in BACKEND=cuda builds (B0.2); MPI_CHECK
+// lives in src/comm/comm_mpi.cpp (below). Using one in a build without that
+// backend fails at compile time (static_assert), so a misplaced call can
+// never compile into the serial build silently.
 #pragma once
 
 #include "tslm/build_config.h"
@@ -61,8 +61,10 @@ namespace tslm {
 #define CUBLAS_CHECK(call) static_assert(sizeof(#call) == 0, "CUBLAS_CHECK used in a non-CUDA build")
 #endif
 
-#if defined(TSLM_COMM_MPI)
-#error "tslm: MPI_CHECK is not implemented yet (Phase C)"
-#else
+// MPI_CHECK(call) is defined only inside src/comm/comm_mpi.cpp, the one file
+// that includes <mpi.h> (ROADMAP_MPI.md D-M8, CLAUDE.md §5). Elsewhere it is
+// undefined in MPI builds (any use fails to compile) and a static_assert in
+// serial builds.
+#if !defined(TSLM_COMM_MPI)
 #define MPI_CHECK(call) static_assert(sizeof(#call) == 0, "MPI_CHECK used in a non-MPI build")
 #endif

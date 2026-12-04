@@ -4,7 +4,7 @@
 //   backend: TSLM_BACKEND_CPU   | TSLM_BACKEND_CUDA
 //   comm:    TSLM_COMM_SERIAL   | TSLM_COMM_MPI
 //   real:    TSLM_REAL_FLOAT    | TSLM_REAL_DOUBLE
-// Missing, conflicting, or not-yet-supported selections fail at build time
+// Missing or conflicting selections fail at build time
 // with #error (never at runtime). Selection is compile-time only; there is no
 // virtual dispatch. This header must stay nvcc-compatible plain C++17.
 #pragma once
@@ -20,14 +20,10 @@
 #error "tslm: define exactly one of TSLM_REAL_FLOAT / TSLM_REAL_DOUBLE (use the Makefile: REAL=float|double)"
 #endif
 
-// ---- combinations not supported in the current phase (Phase B) ------------
-// Phase B added BACKEND=cuda (B0.2); Phase C adds COMM=mpi, Phase D adds both.
-// Each phase removes the corresponding guard when its implementation lands.
-#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
-#error "tslm: BACKEND=cuda COMM=mpi is not supported yet (Phase D)"
-#elif defined(TSLM_COMM_MPI)
-#error "tslm: COMM=mpi is not supported yet (Phase C)"
-#endif
+// Every BACKEND x COMM x REAL combination is supported (the COMM=mpi guards
+// were removed in M0.3, ROADMAP_MPI.md §4.2). Combinations the Makefile does
+// not support (MODE=profile with BACKEND=cuda or COMM=mpi) stop make with
+// $(error) before anything compiles.
 
 namespace tslm {
 

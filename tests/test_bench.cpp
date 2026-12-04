@@ -83,9 +83,13 @@ TEST(row_format_and_header) {
     EXPECT_EQ(bench_id, cpu_id);
 #endif
     // The bench CSV's version column names the build (ROADMAP §12; CUDA rows
-    // record version=cuda). MPI builds still #error in build_config.h.
-#if defined(TSLM_BACKEND_CUDA)
+    // record version=cuda; MPI builds mpi / mpi_cuda, CLAUDE.md §7).
+#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
+    EXPECT_EQ(std::string(build_version()), std::string("mpi_cuda"));
+#elif defined(TSLM_BACKEND_CUDA)
     EXPECT_EQ(std::string(build_version()), std::string("cuda"));
+#elif defined(TSLM_COMM_MPI)
+    EXPECT_EQ(std::string(build_version()), std::string("mpi"));
 #else
     EXPECT_EQ(std::string(build_version()), std::string("serial"));
 #endif

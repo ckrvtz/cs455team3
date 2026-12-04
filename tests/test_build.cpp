@@ -22,17 +22,20 @@ TEST(build_description_matches_constants) {
     EXPECT_EQ(tslm::REAL_IS_DOUBLE, std::strcmp(tslm::BUILD_REAL, "double") == 0);
 }
 
-// Phase B: CPU and CUDA backends exist; MPI (Phases C/D) still #errors at
-// build time, so every build that compiles is serial.
-TEST(phase_b_backends_serial_comm) {
+// All four builds exist (Phase M removed the COMM=mpi guards, M0.3): the
+// backend and comm strings follow the -D macros the Makefile passed.
+TEST(backend_and_comm_match_macros) {
     const std::string backend = tslm::BUILD_BACKEND;
-    EXPECT_TRUE(backend == "cpu" || backend == "cuda");
 #if defined(TSLM_BACKEND_CUDA)
     EXPECT_EQ(backend, std::string("cuda"));
 #else
     EXPECT_EQ(backend, std::string("cpu"));
 #endif
+#if defined(TSLM_COMM_MPI)
+    EXPECT_EQ(std::string(tslm::BUILD_COMM), std::string("mpi"));
+#else
     EXPECT_EQ(std::string(tslm::BUILD_COMM), std::string("serial"));
+#endif
 }
 
 TEST_MAIN()

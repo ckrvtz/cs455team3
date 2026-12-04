@@ -8,7 +8,9 @@
 #   make BACKEND=cuda MODE=debug   nvcc -G and a device sync after every kernel launch
 #   make BACKEND=cuda sanitize     run the tests under compute-sanitizer --tool memcheck
 #   make equiv                 ROADMAP §10 serial vs CUDA (EQUIV_B=cpu: serial vs serial)
-#   make COMM=mpi              Phase C | BACKEND=cuda COMM=mpi: Phase D (stubs until then)
+#   make COMM=mpi              serial + MPI (Phase M) -> bin/mpi-float/train_mpi, bin/mpi-float/<app>
+#   make COMM=mpi test         the suite as singletons (an MPI world of size 1, no mpirun)
+#   make BACKEND=cuda COMM=mpi CUDA + MPI -> bin/mpi-cuda-float/train_mpi_cuda (compile only until M3.1)
 #                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
 #                              MPICXX= select the tools
 #   make dist                  submission tarball (fails if Python files remain)
@@ -16,7 +18,8 @@
 #   make clean
 #
 # Selection is compile-time only: BACKEND/COMM/REAL become -D macros checked by
-# include/tslm/build_config.h, which #errors on unsupported combinations.
+# include/tslm/build_config.h, which #errors on missing or conflicting ones;
+# unsupported combinations stop here with $(error).
 # Each configuration builds into its own build/<tag>/ directory, so switching
 # REAL or MODE never mixes object files.
 
@@ -44,11 +47,10 @@ CXX      ?= g++
 NVCC     ?= nvcc
 MPICXX   ?= mpicxx
 
-# Phase B/C/D toolchains (P7.5). BACKEND=cuda compiles src/*/*_cuda.cu with
-# $(NVCC); COMM=mpi compiles everything with the MPI wrapper $(MPICXX). A
-# missing tool stops make here with one message, before anything compiles.
-# With the tools present, COMM=mpi still stops at the stub and the guards in
-# include/tslm/build_config.h until Phases C and D are implemented.
+# Phase B/M toolchains. BACKEND=cuda compiles src/*/*_cuda.cu with $(NVCC);
+# COMM=mpi compiles and links every host file with the MPI wrapper $(MPICXX)
+# (ROADMAP_MPI.md §4.2; the .cu files never include <mpi.h> and keep nvcc).
+# A missing tool stops make here with one message, before anything compiles.
 ifneq ($(if $(MAKECMDGOALS),$(filter-out clean dist,$(MAKECMDGOALS)),all),)
 ifeq ($(BACKEND),cuda)
 ifeq ($(shell command -v $(NVCC) 2>/dev/null),)
@@ -57,11 +59,25 @@ endif
 endif
 ifeq ($(COMM),mpi)
 ifeq ($(shell command -v $(MPICXX) 2>/dev/null),)
-$(error COMM=mpi needs the MPI compiler wrapper '$(MPICXX)' (OpenMPI), which was not found; set MPICXX=/path/to/mpicxx. The MPI build itself is Phase C and not implemented yet: see src/comm/comm_mpi.cpp)
+$(error COMM=mpi needs the MPI compiler wrapper '$(MPICXX)' (OpenMPI), which was not found; set MPICXX=/path/to/mpicxx)
 endif
 CXX := $(MPICXX)
 endif
 endif
+
+# gprof under MPI would have every rank write the same gmon.out; profile the
+# serial build instead (scripts/profile.sh) and MPI runs with docs/PROFILE_MPI.md.
+ifeq ($(MODE)-$(COMM),profile-mpi)
+$(error MODE=profile is the serial gprof build; it is not supported with COMM=mpi)
+endif
+
+# Multi-rank launch (ROADMAP_MPI.md §4.2; used by `make test-mpi` from M0.4,
+# `make equiv EQUIV_B=mpi` from M2.3). The container adds --oversubscribe and
+# the root-allow environment through scripts/mpi_local.sh, never here.
+MPIRUN           ?= mpirun
+MPIRUN_FLAGS     ?=
+MPI_TEST_NP      ?= 2 4
+MPI_TEST_TIMEOUT ?= 300
 
 CXXSTD   := -std=c++17
 WARN     := -Wall -Wextra -Wpedantic
@@ -155,17 +171,30 @@ TARGET_ID    := $(shell $(CXX) $(CXXFLAGS) -dM -E -x c++ - </dev/null 2>/dev/nul
 ifeq ($(BACKEND),cuda)
 TARGET_ID    := $(TARGET_ID) $(shell $(NVCC) --version 2>/dev/null | cksum | cut -d' ' -f1) $(NVCCFLAGS)
 endif
+# MPI builds add the wrapper's underlying command line (--showme for OpenMPI,
+# -show for MPICH) and the MPI library version, so a different MPI rebuilds
+# everything (ROADMAP_MPI.md §4.2).
+ifeq ($(COMM),mpi)
+TARGET_ID    := $(TARGET_ID) mpi:$(shell { $(MPICXX) --showme 2>/dev/null || $(MPICXX) -show 2>/dev/null; \
+                  ompi_info --version 2>/dev/null | head -n 1; } | cksum | cut -d' ' -f1)
+endif
 TARGET_STAMP := $(BUILD_DIR)/target.stamp
-# The default release float CPU build puts apps in bin/ (as ROADMAP §4.1
-# names them); every other mode/precision gets its own bin/<mode>-<real>/.
-# CUDA builds never share a directory with the CPU apps (ROADMAP_CUDA §4.2):
-# bin/cuda-<real>/ for release, bin/cuda-<mode>-<real>/ otherwise.
-ifeq ($(BACKEND),cuda)
-BIN_DIR := bin/cuda-$(if $(filter release,$(MODE)),,$(MODE)-)$(REAL)
-else ifeq ($(MODE)-$(REAL),release-float)
-BIN_DIR := bin
-else
-BIN_DIR := bin/$(MODE)-$(REAL)
+# App directories (ROADMAP §4.1, ROADMAP_CUDA §4.2, ROADMAP_MPI D-M6). The
+# release float serial CPU build puts apps in bin/; every other serial CPU
+# mode/precision gets bin/<mode>-<real>/. The other builds never share a
+# directory with it or with each other: bin/<prefix><real>/ for release and
+# bin/<prefix><mode>-<real>/ otherwise, with the prefix cuda- (CUDA),
+# mpi- (CPU + MPI) or mpi-cuda- (CUDA + MPI).
+# bin_dir(MODE,BACKEND,COMM,REAL):
+bin_prefix = $(if $(filter cuda-serial,$(1)-$(2)),cuda-,$(if $(filter cpu-mpi,$(1)-$(2)),mpi-,mpi-cuda-))
+bin_dir    = $(if $(filter cpu-serial,$(2)-$(3)),$(if $(filter release-float,$(1)-$(4)),bin,bin/$(1)-$(4)),bin/$(call bin_prefix,$(2),$(3))$(if $(filter release,$(1)),,$(1)-)$(4))
+BIN_DIR   := $(call bin_dir,$(MODE),$(BACKEND),$(COMM),$(REAL))
+# Check, on every make run, that no two configurations (every MODE x BACKEND
+# x COMM x REAL, including ones make refuses) share an app directory.
+ALL_CFGS     := $(foreach m,release debug profile,$(foreach b,cpu cuda,$(foreach c,serial mpi,$(foreach r,float double,$(m):$(b):$(c):$(r)))))
+ALL_BIN_DIRS := $(foreach x,$(ALL_CFGS),$(call bin_dir,$(word 1,$(subst :, ,$(x))),$(word 2,$(subst :, ,$(x))),$(word 3,$(subst :, ,$(x))),$(word 4,$(subst :, ,$(x)))))
+ifneq ($(words $(ALL_BIN_DIRS)),$(words $(sort $(ALL_BIN_DIRS))))
+$(error Makefile: two configurations share an app directory: $(ALL_BIN_DIRS))
 endif
 
 ifeq ($(BACKEND)-$(COMM),cpu-serial)
