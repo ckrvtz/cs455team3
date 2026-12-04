@@ -5558,3 +5558,63 @@ recorded there).
 
 **Status:** M4.3's DoD is met (procedure written; the copy and prepare
 commands were dry-run locally). NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M4.1 verified on the M2000M machine; two job-script fixes
+
+**What:** the M4.1 job bodies run locally on the M2000M machine, outside
+Slurm, through `LAUNCHER=mpirun`, adding the CUDA sets that the container
+could not run.
+- **Machine:** i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc 12.9.86,
+  Open MPI 5.0.9.
+- **Setup:** commit `554a171`, clean tree; a gitignored
+  `scripts/slurm/cluster.env.local` with `GPUS_PER_NODE=1`,
+  `CUDA_ARCH=sm_50`, `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`,
+  `LAUNCHER=mpirun`; `NP=2`.
+- The commands are in `scripts/slurm/README.md`, "Local dry run". Outputs
+  are under `runs/`; nothing here is a recorded result, and no timings are
+  quoted.
+
+| Job | Result |
+|---|---|
+| `bash -n`, all seven scripts and `cluster.env.example` | clean. `shellcheck` is not installed here (the container ran 0.9.0, clean) |
+| `build.sbatch` `BUILD_SET=all` | 6 built, 0 failed (serial, mpi, mpi double, cuda, cuda+mpi, cuda+mpi double) |
+| `test.sbatch` `TEST_SET=all`, np 2 | 7 steps passed. serial 36/36, mpi 36/36, mpi double 36/36, mpi `test-mpi` np 2 8/8; cuda 39/39, cuda+mpi 39/39, cuda+mpi `test-mpi` np 2 10/10 |
+| `equiv.sbatch` `EQUIV_SET=all`, np 2, smoke | 2 passed. `mpi`: step-0 loss rel 0, worst grad rel-L2 6.075e-07, val rel 2.824e-07. `mpi_cuda`: 4.043e-10, 2.628e-06, 1.006e-06. Both resume directions ok; `report_np2_1n.txt` kept for each |
+| `bench.sbatch`, all four versions, W-C, np 1 and 2, weak | before the fix: 6 passed, 2 failed (below); after: 8 passed, 0 failed. Rows in `runs/bench_dryrun/` with `machine_id` `m2000m-local:1n x <r>r:<CPU>[:Quadro M2000M:580.178.04]` and the right `ranks` |
+| `train.sbatch` `TRAIN_VERSION=mpi_cuda`, np 2, smoke, twice | budget stop at step 301 with a checkpoint; the second job resumed 301 → 638 |
+| `train.sbatch` `TRAIN_VERSION=cuda`, np 1 | budget stop at step 1018 with a checkpoint |
+
+**Fix 1: `build.sbatch` missed nvcc warnings.** Its check grepped
+`warning:` only.
+- nvcc's front end writes `warning #177-D:`, and the nvcc/ptxas driver
+  writes `warning :`.
+- An unused variable planted in `src/ops/softmax_xent_cuda.cu` printed
+  `warning #177-D`, yet the job reported "3 built, 0 failed".
+- The pattern is now `[Ww]arning( #[0-9]+(-D)?)? ?:`. It matches all three
+  forms and not the `-W…` flags.
+- With the fix, the same mutation gives "0 built, 3 failed" for the three
+  CUDA configurations. The file was restored (`git checkout`, `touch`), and
+  `BUILD_SET=all` then built 6, 0 failed.
+- The container's mutation was a g++ warning, which the old pattern caught.
+- The earlier "0 warnings" claims made on this machine were re-scanned with
+  the new pattern where the logs still exist. The gate's `b5_check` report
+  (`30aed7a`) and the M3.1 and M3.2 build, suite, equiv and sanitize logs
+  have 0 warnings in any form. The B6.x and B7.1 build logs are gone (the
+  report was overwritten, and the scratch logs were lost in a reboot), so
+  those claims were not re-checked. The gate run rebuilt the same CUDA
+  sources warning-free, which covers the kernels they built.
+
+**Fix 2: `bench.sbatch` single-process rows inherited `NP`.**
+- The `serial` and `cuda` rows called `scripts/bench.sh` without clearing
+  `NP`. With `NP=2` in the job's environment (as in this dry run), bench.sh
+  launched 2 ranks.
+- bench.sh then rejected each row (ranks 1, expected NP 2), so the job
+  failed 2 of 8.
+- The call now passes `NP= LAUNCH=`. Re-run with `NP=2` exported: 8
+  passed, and the single-process rows have `ranks` 1.
+- Under Slurm `NP` is normally unset, but a user's exported `NP` would
+  have hit the same failure.
+
+**Status:** M4.1's DoD (V2) was already met in the container; now also
+dry-run on the GPU machine with the CUDA jobs. NOT RUN ON THE CLUSTER
+(Slurm itself, multi-node placement, `srun`, requeue).

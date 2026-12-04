@@ -20,8 +20,9 @@
 # "Clean" is per configuration: build/<mode>-<backend>-<comm>-<real>/ is
 # removed before its make (make clean would also delete every other
 # configuration's bin/). Each make's output goes to build/build-<tag>.log; a
-# configuration fails on a make error or on any "warning:" line (CLAUDE.md:
-# warning-free). All configurations are attempted; the job fails at the end
+# configuration fails on a make error or on any warning line (CLAUDE.md:
+# warning-free): g++'s "warning:", nvcc's front end "warning #177-D:", and
+# the nvcc/ptxas driver's "warning :". All configurations are attempted; the job fails at the end
 # if any failed. JOBS (default SLURM_CPUS_PER_TASK, else nproc) is make -j.
 # shellcheck source=scripts/slurm/common.sh
 . "${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
@@ -62,7 +63,7 @@ for cfg in "${CFGS[@]}"; do
     mkdir -p build
     run rm -rf "build/$tag"
     if mk -j "$JOBS" "${args[@]+"${args[@]}"}" all > "$log" 2>&1; then
-        if grep -n 'warning:' "$log"; then
+        if grep -nE '[Ww]arning( #[0-9]+(-D)?)? ?:' "$log"; then
             echo "== $tag: FAILED (compiler warnings above; full output in $log)"
             fail=$((fail + 1)) failed="$failed $tag(warnings)"
         else

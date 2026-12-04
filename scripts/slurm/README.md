@@ -4,8 +4,10 @@ Job scripts for the cluster session (ROADMAP_MPI.md §4.7, M4.1; used in M5).
 Everything cluster-specific lives in `cluster.env`. A new cluster changes that
 file, not the jobs.
 
-**Status:** written and dry-run in the development container only, through
-`LAUNCHER=mpirun` (see "Local dry run" below). NOT RUN ON THE CLUSTER.
+**Status:** written and dry-run outside Slurm through `LAUNCHER=mpirun`, in
+the development container (CPU sets) and on the M2000M machine (CPU and
+CUDA sets, two ranks sharing the GPU; see "Local dry run" below). NOT RUN ON
+THE CLUSTER.
 
 | File | What it does |
 |---|---|
@@ -249,3 +251,17 @@ CLUSTER_ENV=scripts/slurm/cluster.env.local TRAIN_CONFIG=configs/smoke.cfg TRAIN
 ```
 
 Running the last command again resumes the run from its `ckpt_latest.bin`.
+
+On a machine with a GPU (the M2000M, M4.1 verification), the same copy sets
+`GPUS_PER_NODE="1"`, `CUDA_ARCH="sm_50"`, `NVCC="nvcc"`,
+`NVCC_CCBIN="/opt/gcc-14/bin/g++-14"` and `MPICXX="mpicxx"`, and the CUDA
+sets run too. `CUDA_MPI_TEST_NP=2` and `CUDA_EQUIV_NPS=2` put two ranks on
+the one GPU (V3 only, D-M13):
+
+```bash
+CLUSTER_ENV=scripts/slurm/cluster.env.local BUILD_SET=all JOBS=8 bash scripts/slurm/build.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local TEST_SET=all MPI_TEST_NP=2 CUDA_MPI_TEST_NP=2 bash scripts/slurm/test.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local EQUIV_SET=all EQUIV_NPS=2 CUDA_EQUIV_NPS=2 EQUIV_PRESETS=smoke bash scripts/slurm/equiv.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local BENCH_VERSIONS="serial cuda mpi mpi_cuda" BENCH_WORKLOADS=W-C BENCH_RUNS=1 BENCH_NPS="1 2" BENCH_SCALING=weak bash scripts/slurm/bench.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local NP=2 TRAIN_VERSION=mpi_cuda TRAIN_CONFIG=configs/smoke.cfg TRAIN_MINUTES=0.05 TRAIN_ARGS="--max_steps 100000 --eval_every 1000 --val_batches 4" bash scripts/slurm/train.sbatch
+```
