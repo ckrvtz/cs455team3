@@ -310,8 +310,10 @@ make clean               # remove build/, bin/, dist/
     not fatal. Not yet run on a cluster.
   - **Cluster jobs** (M4.1): `scripts/slurm/{build,test,equiv,bench,train}.sbatch`
     plus `common.sh`. `scripts/slurm/README.md` covers how to fill
-    `cluster.env`, get the data onto the cluster (M4.3), submit each job, where output lands and what to copy
-    back. They have been dry-run in the container only, with a gitignored
+    `cluster.env`, get the data onto the cluster (M4.3), submit each job,
+    where output lands and what to copy back. They have been dry-run outside
+    Slurm, in the container and on the M2000M machine (with the CUDA jobs),
+    with a gitignored
     `scripts/slurm/cluster.env.local` (`LAUNCHER="mpirun"`), for example
     `CLUSTER_ENV=scripts/slurm/cluster.env.local MPI_TEST_NP=2 bash scripts/slurm/test.sbatch`.
     Not yet run on a cluster.

@@ -99,7 +99,9 @@ for v in $BENCH_VERSIONS; do
         for w in $BENCH_WORKLOADS; do
             echo "== $v $w (1 process)"
             t=$(launch_timeout) || die "no launch timeout"
-            record env BIN="$bin" VERSION="$v" TAG="$TAG" MACHINE_ID="$(machine_id 1 1 "$v")" OUT_DIR="$OUT_DIR" \
+            # NP= and LAUNCH=: one process even when the job's environment
+            # sets NP (bench.sh would otherwise launch NP ranks).
+            record env NP= LAUNCH= BIN="$bin" VERSION="$v" TAG="$TAG" MACHINE_ID="$(machine_id 1 1 "$v")" OUT_DIR="$OUT_DIR" \
                 DATA="$TRAIN_BIN" timeout -k 30 "$t" scripts/bench.sh "$w" "$BENCH_RUNS"
         done
         continue

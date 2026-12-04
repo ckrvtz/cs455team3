@@ -16,6 +16,9 @@
 #         node, and, when the job has 2 or more nodes, again with consecutive
 #         ranks on different nodes (--map-by node)
 #   cuda  make BACKEND=cuda test; make BACKEND=cuda COMM=mpi test;
+#         make BACKEND=cuda COMM=mpi REAL=double test (the double kernels
+#         and the gradient check on the GPU; team decision 2026-12-04, so
+#         M5.2's "REAL=double" covers the CUDA builds too);
 #         make BACKEND=cuda COMM=mpi test-mpi at CUDA_MPI_TEST_NP (one rank
 #         per GPU, D-M13)
 #   all   cpu, then cuda
@@ -71,6 +74,7 @@ for set in $SETS; do
         nps=$(fit "${CUDA_MPI_TEST_NP:-$(gpu_count)}")
         step "cuda: make BACKEND=cuda test" BACKEND=cuda test
         step "cuda+mpi singletons: make BACKEND=cuda COMM=mpi test" BACKEND=cuda COMM=mpi test
+        step "cuda+mpi double singletons: make BACKEND=cuda COMM=mpi REAL=double test" BACKEND=cuda COMM=mpi REAL=double test
         step "cuda+mpi multi-rank: np $nps" BACKEND=cuda COMM=mpi test-mpi MPI_TEST_NP="$nps" \
             MPIRUN_FLAGS="$(mpirun_flags spread)"
     fi

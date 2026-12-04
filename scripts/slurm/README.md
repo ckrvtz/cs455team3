@@ -4,8 +4,10 @@ Job scripts for the cluster session (ROADMAP_MPI.md §4.7, M4.1; used in M5).
 Everything cluster-specific lives in `cluster.env`. A new cluster changes that
 file, not the jobs.
 
-**Status:** written and dry-run in the development container only, through
-`LAUNCHER=mpirun` (see "Local dry run" below). NOT RUN ON THE CLUSTER.
+**Status:** written and dry-run outside Slurm through `LAUNCHER=mpirun`, in
+the development container (CPU sets) and on the M2000M machine (CPU and
+CUDA sets, two ranks sharing the GPU; see "Local dry run" below). NOT RUN ON
+THE CLUSTER.
 
 | File | What it does |
 |---|---|
@@ -13,7 +15,7 @@ file, not the jobs.
 | `survey.sh` | Read-only survey of the cluster (M0.5, M5.1); it fills `cluster.env`. |
 | `common.sh` | Sourced by every job. It loads `cluster.env` (refusing `__FILL_ME__`), runs `module load`, prints the job header (date, commit, host, Slurm geometry, CPU, compilers, OpenMPI, nvcc, GPUs), and launches ranks with a timeout (`launch`). |
 | `build.sbatch` | Clean release builds (`BUILD_SET=cpu`, `cuda`, `all` or `auto`): serial, `COMM=mpi`, `COMM=mpi REAL=double`, `BACKEND=cuda`, `BACKEND=cuda COMM=mpi`, `BACKEND=cuda COMM=mpi REAL=double`. Any compiler warning fails the build. |
-| `test.sbatch` | `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test`, and `make COMM=mpi test-mpi` (ranks packed on one node, then spread across nodes when the job has two or more). The CUDA variants run at one rank per GPU (`TEST_SET`). |
+| `test.sbatch` | `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test`, and `make COMM=mpi test-mpi` (ranks packed on one node, then spread across nodes when the job has two or more). The CUDA variants (`TEST_SET`): `make BACKEND=cuda test`, `make BACKEND=cuda COMM=mpi test`, `make BACKEND=cuda COMM=mpi REAL=double test` (double kernels and the gradient check on the GPU) and `test-mpi` at one rank per GPU. |
 | `equiv.sbatch` | `make equiv EQUIV_B=mpi` at np 2, 4, 8 and `EQUIV_B=mpi_cuda` at np = GPUs (`EQUIV_SET`). Each report is kept as `runs/equiv-<B>/report_np<np>_<nodes>n.txt`. |
 | `bench.sbatch` | The ROADMAP_MPI.md §7 grid, on exclusive nodes. For each version, workload, world size and scaling mode it runs `scripts/bench.sh` with `BIN`, `VERSION`, `NP`, `SCALING`, `TAG`, `MACHINE_ID` and `LAUNCH` set, then runs `bench_allreduce`. |
 | `train.sbatch` | A resumable training run. `max_minutes` is the job's time left minus a margin. It resumes from `ckpt_latest.bin`, is `--requeue` friendly, and runs one rank per core (CPU) or per GPU (CUDA). |
@@ -122,7 +124,10 @@ byte for byte.
   (463,833,312 train tokens; 4,667,152 val tokens).
 - Before route B, confirm the M2000M's `data/` matches with `sha256sum
   data/train.bin data/val.bin data/vocab_map.txt`. If it differs, its
-  B6.5 runs used other data: stop and record that.
+  B6.5 runs used other data: stop and record that. Checked on 2026-12-04
+  (M4.3 verification): all five files and the `meta.txt` hash lines match,
+  so the M2000M, the container and the cluster share one `prepare_data`
+  output.
 
 Link `data/` in the checkout to `DATA_DIR`. `scripts/bench.sh`, `make equiv`,
 `eval` and the tokenizer test read `data/`. The link is gitignored.
@@ -169,6 +174,16 @@ sha256sum data/train.bin data/val.bin data/vocab_map.txt data/vocab.json data/me
   `OK` for all six files.
 - The `ln -s` link and the free-space check ran as written.
 - Not run here: the network copy itself, `srun`, and the quota tools.
+
+**Re-run on the M2000M machine (M4.3 verification).** The same steps ran
+here, with the same results:
+- Route A: `download_data.sh` found all four files cached and verified
+  them; `prepare_data` into a scratch directory took about a minute and
+  matched the reference (`sha256sum -c` OK, `meta.txt` hash lines
+  identical).
+- Route B: `SHA256SUMS`, then `cp` and `sha256sum -c`, six `OK`.
+- The link, the free-space check, and the smoke, small and base
+  checkpoint sizes in the table also matched.
 
 ## 3. Submit
 
@@ -249,3 +264,17 @@ CLUSTER_ENV=scripts/slurm/cluster.env.local TRAIN_CONFIG=configs/smoke.cfg TRAIN
 ```
 
 Running the last command again resumes the run from its `ckpt_latest.bin`.
+
+On a machine with a GPU (the M2000M, M4.1 verification), the same copy sets
+`GPUS_PER_NODE="1"`, `CUDA_ARCH="sm_50"`, `NVCC="nvcc"`,
+`NVCC_CCBIN="/opt/gcc-14/bin/g++-14"` and `MPICXX="mpicxx"`, and the CUDA
+sets run too. `CUDA_MPI_TEST_NP=2` and `CUDA_EQUIV_NPS=2` put two ranks on
+the one GPU (V3 only, D-M13):
+
+```bash
+CLUSTER_ENV=scripts/slurm/cluster.env.local BUILD_SET=all JOBS=8 bash scripts/slurm/build.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local TEST_SET=all MPI_TEST_NP=2 CUDA_MPI_TEST_NP=2 bash scripts/slurm/test.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local EQUIV_SET=all EQUIV_NPS=2 CUDA_EQUIV_NPS=2 EQUIV_PRESETS=smoke bash scripts/slurm/equiv.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local BENCH_VERSIONS="serial cuda mpi mpi_cuda" BENCH_WORKLOADS=W-C BENCH_RUNS=1 BENCH_NPS="1 2" BENCH_SCALING=weak bash scripts/slurm/bench.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local NP=2 TRAIN_VERSION=mpi_cuda TRAIN_CONFIG=configs/smoke.cfg TRAIN_MINUTES=0.05 TRAIN_ARGS="--max_steps 100000 --eval_every 1000 --val_batches 4" bash scripts/slurm/train.sbatch
+```

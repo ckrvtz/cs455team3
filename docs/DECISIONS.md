@@ -5559,6 +5559,188 @@ recorded there).
 **Status:** M4.3's DoD is met (procedure written; the copy and prepare
 commands were dry-run locally). NOT RUN ON THE CLUSTER.
 
+## 2026-12-04: M4.1 verified on the M2000M machine; two job-script fixes
+
+**What:** the M4.1 job bodies run locally on the M2000M machine, outside
+Slurm, through `LAUNCHER=mpirun`, adding the CUDA sets that the container
+could not run.
+- **Machine:** i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc 12.9.86,
+  Open MPI 5.0.9.
+- **Setup:** commit `554a171`, clean tree; a gitignored
+  `scripts/slurm/cluster.env.local` with `GPUS_PER_NODE=1`,
+  `CUDA_ARCH=sm_50`, `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`,
+  `LAUNCHER=mpirun`; `NP=2`.
+- The commands are in `scripts/slurm/README.md`, "Local dry run". Outputs
+  are under `runs/`; nothing here is a recorded result, and no timings are
+  quoted.
+
+| Job | Result |
+|---|---|
+| `bash -n`, all seven scripts and `cluster.env.example` | clean. `shellcheck` is not installed here (the container ran 0.9.0, clean) |
+| `build.sbatch` `BUILD_SET=all` | 6 built, 0 failed (serial, mpi, mpi double, cuda, cuda+mpi, cuda+mpi double) |
+| `test.sbatch` `TEST_SET=all`, np 2 | 7 steps passed. serial 36/36, mpi 36/36, mpi double 36/36, mpi `test-mpi` np 2 8/8; cuda 39/39, cuda+mpi 39/39, cuda+mpi `test-mpi` np 2 10/10 |
+| `equiv.sbatch` `EQUIV_SET=all`, np 2, smoke | 2 passed. `mpi`: step-0 loss rel 0, worst grad rel-L2 6.075e-07, val rel 2.824e-07. `mpi_cuda`: 4.043e-10, 2.628e-06, 1.006e-06. Both resume directions ok; `report_np2_1n.txt` kept for each |
+| `bench.sbatch`, all four versions, W-C, np 1 and 2, weak | before the fix: 6 passed, 2 failed (below); after: 8 passed, 0 failed. Rows in `runs/bench_dryrun/` with `machine_id` `m2000m-local:1n x <r>r:<CPU>[:Quadro M2000M:580.178.04]` and the right `ranks` |
+| `train.sbatch` `TRAIN_VERSION=mpi_cuda`, np 2, smoke, twice | budget stop at step 301 with a checkpoint; the second job resumed 301 → 638 |
+| `train.sbatch` `TRAIN_VERSION=cuda`, np 1 | budget stop at step 1018 with a checkpoint |
+
+**Fix 1: `build.sbatch` missed nvcc warnings.** Its check grepped
+`warning:` only.
+- nvcc's front end writes `warning #177-D:`, and the nvcc/ptxas driver
+  writes `warning :`.
+- An unused variable planted in `src/ops/softmax_xent_cuda.cu` printed
+  `warning #177-D`, yet the job reported "3 built, 0 failed".
+- The pattern is now `[Ww]arning( #[0-9]+(-D)?)? ?:`. It matches all three
+  forms and not the `-W…` flags.
+- With the fix, the same mutation gives "0 built, 3 failed" for the three
+  CUDA configurations. The file was restored (`git checkout`, `touch`), and
+  `BUILD_SET=all` then built 6, 0 failed.
+- The container's mutation was a g++ warning, which the old pattern caught.
+- The earlier "0 warnings" claims made on this machine were re-scanned with
+  the new pattern where the logs still exist. The gate's `b5_check` report
+  (`30aed7a`) and the M3.1 and M3.2 build, suite, equiv and sanitize logs
+  have 0 warnings in any form. The B6.x and B7.1 build logs are gone (the
+  report was overwritten, and the scratch logs were lost in a reboot), so
+  those claims were not re-checked. The gate run rebuilt the same CUDA
+  sources warning-free, which covers the kernels they built.
+
+**Fix 2: `bench.sbatch` single-process rows inherited `NP`.**
+- The `serial` and `cuda` rows called `scripts/bench.sh` without clearing
+  `NP`. With `NP=2` in the job's environment (as in this dry run), bench.sh
+  launched 2 ranks.
+- bench.sh then rejected each row (ranks 1, expected NP 2), so the job
+  failed 2 of 8.
+- The call now passes `NP= LAUNCH=`. Re-run with `NP=2` exported: 8
+  passed, and the single-process rows have `ranks` 1.
+- Under Slurm `NP` is normally unset, but a user's exported `NP` would
+  have hit the same failure.
+
+**Status:** M4.1's DoD (V2) was already met in the container; now also
+dry-run on the GPU machine with the CUDA jobs. NOT RUN ON THE CLUSTER
+(Slurm itself, multi-node placement, `srun`, requeue).
+
+## 2026-12-04: M4.2 verified on the M2000M machine; one doc fix
+
+**What:** the `docs/RUNS.md` "Cluster runs (M5)" section reviewed against
+ROADMAP_MPI.md §7 (items 1–10) and §8 (M5.1–M5.7). Every command not
+marked cluster only was re-run as written.
+- **Machine:** i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc 12.9.86,
+  Open MPI 5.0.9.
+- **Setup:** commit `87f33b4`; the local `scripts/slurm/cluster.env.local`
+  of the M4.1 verification. Outputs are under `runs/slurm-dryrun/`, not
+  results.
+
+| Command (section) | Printed | Doc claims |
+|---|---|---|
+| fixed-budget `max_steps`, CUDA and serial (§4) | `MS=182.045` → 9591; `MS=3987.240` → 437 | 9591, 437 |
+| steps per epoch, full set gB 32 T 256 (§4) | 56620 | 56620 |
+| `grep steps_per_epoch` of a fresh `smoke-mpi-np2` run; the matching `awk` | 1811848, 1811848 | 1811848 |
+| `ckpt_every` for 182.045 ms | 4943 | 4943 |
+| jobs needed | "172 min of steps, 1 jobs" | the same |
+| `train.sbatch` smoke, budget 0.05 min, twice (§4) | stopped at 73, resumed 73 → 148 | container 98 → 204 (machine-dependent) |
+| determinism pair, `mpi` np 2, `sync_check_every 1` (§3) | both at 200; "log.csv columns 1-7 identical", "ckpt_latest.bin identical" | the same |
+| the pair with `TRAIN_VERSION=mpi_cuda`, two ranks on the GPU (added) | both at 200, no sync-check abort; both "identical" | new |
+| §5 extraction: last row, median `step_ms` | `200,51200,5.56317355,260.648708`; 32.149 | runs as written |
+| §6 plot and copy-back | `curves.svg` written; the copy into `docs/runs/` made, then removed | runs as written |
+
+The §1 job lines (`build`, `test`, `equiv`) ran in the M4.1 verification
+(previous entry), with all sets.
+
+**Doc fix.** §4 said "the third prints 4943; the fourth prints '172 min…'".
+In the five-command block those are the fourth and fifth lines (the third
+prints 1811848); corrected.
+
+**Also added to RUNS §3:** the `mpi_cuda` determinism command, as run here.
+The "How commands are marked" note now says the commands were also run on
+the M2000M.
+
+**Review.**
+- **§7:**
+  - naming: items 1 and 2;
+  - placement: item 6, the `-spread` series;
+  - the fixed-budget procedure: items 8 and 9, global batch 32 and
+    `max_steps` from each version's W-A median;
+  - never quoting container or oversubscribed timings: item 10.
+
+  Items 3–5 and 7 (the bench analysis) are left to M5.4, with the bench
+  commands in `scripts/slurm/README.md`.
+- **§8:** the job order and its gates follow M5.1–M5.7.
+- **Observation, outside M4.2:** M5.2 asks for "all four builds (and
+  `REAL=double`)". `test.sbatch` runs the CPU MPI double suite, but not a
+  CUDA `REAL=double` suite. `build.sbatch` builds `BACKEND=cuda COMM=mpi
+  REAL=double`. Left for the team to decide before M5.2.
+
+**Status:** M4.2's DoD is met; now also dry-run on the M2000M, with a
+CUDA + MPI determinism pair. NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: `test.sbatch` runs the CUDA `REAL=double` suite (team decision)
+
+**Decision (team, 2026-12-04):** M5.2's "all four builds (and
+`REAL=double`)" covers the CUDA builds too. The M4.2 verification above
+had found that `test.sbatch` ran only the CPU MPI double suite, although
+`build.sbatch` already built `BACKEND=cuda COMM=mpi REAL=double`.
+
+**Change:**
+- **`scripts/slurm/test.sbatch`:** the `cuda` set now also runs
+  `make BACKEND=cuda COMM=mpi REAL=double test`, after the float singletons
+  and before `test-mpi`. The double kernels and the full-model gradient
+  check therefore run on the cluster GPU.
+- **Docs:** the job's header comment, the `scripts/slurm/README.md` job
+  table, `ROADMAP_MPI.md` (the `test.sbatch` row and M5.2) and
+  `docs/RUNS.md` (job order step 3) now say so.
+- No code or contract change.
+
+**Run on the M2000M** (i7-6820HQ, Quadro M2000M, driver 580.178.04, nvcc
+12.9.86, Open MPI 5.0.9; commit `71e0bd7` plus this change):
+`CLUSTER_ENV=scripts/slurm/cluster.env.local TEST_SET=cuda CUDA_MPI_TEST_NP=2 bash scripts/slurm/test.sbatch`.
+- `== test.sbatch: 4 steps passed, 0 failed`:
+
+  | Step | Result |
+  |---|---|
+  | cuda | 39/39 |
+  | cuda+mpi singletons | 39/39 |
+  | cuda+mpi double singletons (new) | 39/39 |
+  | cuda+mpi `test-mpi` np 2 | 10/10 |
+
+- `test_gradcheck` in the double build: "gradcheck: PASS" for
+  `gradcheck_tiny_tied` and `gradcheck_tiny_untied`.
+- The log has 0 warning lines in the build.sbatch pattern.
+
+**Status:** NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M4.3 verified on the M2000M machine; its `data/` matches the reference
+
+**What:** the `scripts/slurm/README.md` section 2 procedure, re-run on the
+M2000M machine.
+- **Machine:** i7-6820HQ, Fedora 44.
+- **Setup:** commit `c0142f7`; scratch directories under `runs/`, deleted
+  afterwards. `data/` was not changed.
+
+**The open check from the M4.3 entry: the M2000M's `data/`.**
+- `sha256sum -c` against the README's reference table: `OK` for
+  `train.bin`, `val.bin`, `vocab_map.txt`, `vocab.json` and `merges.txt`.
+- The `meta.txt` hash lines are identical: `dfbb9b66b38c31e0`,
+  `8c13bedf6e94cb38`, `4491c5cd732d6706`.
+- The token counts are identical: 463,833,312 train and 4,667,152 val.
+- So the B6.5 runs used the reference data, and route B may copy from this
+  machine.
+
+| Step | Result |
+|---|---|
+| Route A 1: `DATA_DIR=data scripts/download_data.sh` | rc 0; all four inputs `[cached]` and verified against the pinned SHA-256 values; nothing downloaded |
+| Route A 3: `prepare_data` with the README's command into a scratch `DATA_DIR` | rc 0, about 1 min. It printed val 4,667,152 tokens with 5,544 `<unk>` and 29,362 distinct GPT tokens |
+| Route A 4: check | `sha256sum -c`: three `OK`; `meta.txt` hash lines identical |
+| Route B 1–3: `SHA256SUMS`, `cp` in place of `scp`, `sha256sum -c` | six `OK`. The list was written into the scratch directory, not `data/` |
+| `ln -s` link, then `sha256sum` through it | the five reference values |
+| Free-space check | "space ok" |
+| Size table | six files 938,531,134; the two `.txt` sources 1,943,728,838; `SCRATCH_LOCAL` copy 937,000,992. Checkpoints: smoke 4,005,632, small 20,514,944 (four runs), base 69,421,184 (`cuda_base_full`): all as in the table |
+
+**Not run:** the network copy, `srun`, and the quota tools (`quota` is
+installed here, but a laptop has no per-user quota to check).
+
+**Status:** M4.3's DoD is met; now also verified on the M2000M. NOT RUN ON
+THE CLUSTER.
+
 ## 2026-12-04: M3.5 token-grouped `embedding_backward` (D-M16), code; NOT RUN ON A GPU
 
 **Change.**
