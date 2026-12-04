@@ -251,17 +251,23 @@ make clean               # remove build/, bin/, dist/
   ```bash
   make COMM=mpi                     # apps in bin/mpi-float/ (trainer: train_mpi)
   make COMM=mpi test                # the whole suite as singletons (an MPI world of size 1, no mpirun)
+  make COMM=mpi test-mpi            # multi-rank programs (tests/mpi/) at np 2 and 4, each under a timeout
+  make COMM=mpi debug               # ASan/UBSan suite; OpenMPI's own leaks suppressed (tests/mpi/lsan.supp)
   make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); compile only so far
   ```
 
-  - So far only a world of size 1 works: with more ranks, broadcast and
-    allreduce stop with `not implemented` (M1.2). Multi-rank tests and the
-    local launcher arrive in M0.4.
-  - Variables: `MPICXX=` (default `mpicxx`); `MPIRUN=`, `MPIRUN_FLAGS=`,
-    `MPI_TEST_NP=` (default `2 4`) and `MPI_TEST_TIMEOUT=` (default 300 s)
-    are defined for `make test-mpi` (M0.4).
-  - `MODE=profile` is serial only; `make COMM=mpi debug` does not pass yet
-    (OpenMPI's own allocations show up as leaks).
+  - Training needs a world of size 1 so far: with more ranks, broadcast
+    and `allreduce_avg` stop with `not implemented` (M1.2).
+  - `scripts/mpi_local.sh` launches a program on this machine, for example
+    `scripts/mpi_local.sh -np 4 build/release-cpu-mpi-float/tests/mpi/test_mpi_comm`.
+    It wraps `mpirun` in `timeout` (`MPI_TIMEOUT`, default 300 s), adds
+    `--tag-output` and (outside Slurm) `--oversubscribe`, and sets OpenMPI's
+    run-as-root variables only when run as root (the container).
+    `make test-mpi` uses it for every program.
+  - Variables: `MPICXX=` (default `mpicxx`), `MPIRUN=` (default `mpirun`),
+    `MPIRUN_FLAGS=`, `MPI_TEST_NP=` (default `2 4`), `MPI_TEST_TIMEOUT=`
+    (default 300 s per program).
+  - `MODE=profile` is serial only.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 
 ### Gradient check

@@ -10,6 +10,7 @@
 #   make equiv                 ROADMAP §10 serial vs CUDA (EQUIV_B=cpu: serial vs serial)
 #   make COMM=mpi              serial + MPI (Phase M) -> bin/mpi-float/train_mpi, bin/mpi-float/<app>
 #   make COMM=mpi test         the suite as singletons (an MPI world of size 1, no mpirun)
+#   make COMM=mpi test-mpi     tests/mpi/test_mpi_*.cpp at np = MPI_TEST_NP, via scripts/mpi_local.sh
 #   make BACKEND=cuda COMM=mpi CUDA + MPI -> bin/mpi-cuda-float/train_mpi_cuda (compile only until M3.1)
 #                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
 #                              MPICXX= select the tools
@@ -230,8 +231,24 @@ TEST_BINS := $(TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 # docs/DECISIONS.md (B2.1).
 TEST_CU_SRCS := $(if $(filter cuda,$(BACKEND)),$(wildcard tests/test_*_cuda.cu))
 TEST_BINS    += $(TEST_CU_SRCS:tests/%.cu=$(BUILD_DIR)/tests/%)
+# Multi-rank programs (ROADMAP_MPI.md §6.2; MPI builds only): tests/mpi/
+# test_mpi_*.cpp, with *_cuda* programs only in BACKEND=cuda builds.
+MPI_TEST_SRCS := $(if $(filter mpi,$(COMM)),$(filter-out $(if $(filter cuda,$(BACKEND)),,tests/mpi/%_cuda.cpp),$(wildcard tests/mpi/test_mpi_*.cpp)))
+MPI_TEST_BINS := $(MPI_TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 
-.PHONY: all test debug sanitize equiv dist clean
+# ASan/UBSan under MPI (MODE=debug COMM=mpi): OpenMPI's own allocations made
+# inside MPI_Init and by its PMIx/libevent threads are reported as leaks. The
+# reviewed suppression file names only MPI-internal libraries (see its
+# header); never one of our frames. fast_unwind_on_malloc=0: the default
+# frame-pointer unwinder loses the stack inside OpenMPI's dlopen'ed plugins
+# and libevent thread (a 2-frame stack ending in _rtld_global), so no
+# suppression can match it; the slower full unwinder records the real frames
+# (docs/DECISIONS.md, M0.4).
+ifeq ($(MODE)-$(COMM),debug-mpi)
+SAN_ENV := LSAN_OPTIONS=suppressions=$(CURDIR)/tests/mpi/lsan.supp:print_suppressions=0 ASAN_OPTIONS=fast_unwind_on_malloc=0
+endif
+
+.PHONY: all test test-mpi debug sanitize equiv dist clean
 # Keep intermediate objects (e.g. test .o files) so rebuilds stay incremental.
 .SECONDARY:
 .DEFAULT_GOAL := all
@@ -240,13 +257,37 @@ all: $(LIB) $(APP_BINS)
 
 # Tests run from the repo root (golden files are referenced as tests/golden/...).
 test: $(TEST_BINS)
-	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp; \
+	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp $(SAN_ENV); \
 	pass=0; fail=0; failed=""; \
 	for t in $(TEST_BINS); do \
 	  echo "== $$t"; \
 	  if ./$$t; then pass=$$((pass+1)); else fail=$$((fail+1)); failed="$$failed $$t"; fi; \
 	done; \
 	echo "== [$(CFG_TAG)] $$pass passed, $$fail failed"; \
+	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
+
+# The multi-rank suite (ROADMAP_MPI.md §4.2, D-M15): every program at every
+# world size in MPI_TEST_NP, launched by scripts/mpi_local.sh (timeout
+# MPI_TEST_TIMEOUT; on OpenMPI's mpirun --tag-output, plus --oversubscribe
+# outside Slurm; the root-allow variables only when run as root). MPIRUN and
+# MPIRUN_FLAGS pass through. A timeout (deadlock) is reported as TIMEOUT.
+test-mpi: $(MPI_TEST_BINS)
+	@if [ "$(COMM)" != mpi ]; then echo "make test-mpi needs COMM=mpi"; exit 1; fi
+	@if [ -z "$(MPI_TEST_BINS)" ]; then echo "make test-mpi: no tests/mpi/test_mpi_*.cpp programs"; exit 1; fi
+	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp $(SAN_ENV); \
+	pass=0; fail=0; failed=""; \
+	for n in $(MPI_TEST_NP); do \
+	  for t in $(MPI_TEST_BINS); do \
+	    echo "== $$t (np $$n)"; \
+	    MPIRUN='$(MPIRUN)' MPIRUN_FLAGS='$(MPIRUN_FLAGS)' MPI_TIMEOUT=$(MPI_TEST_TIMEOUT) \
+	      scripts/mpi_local.sh -np $$n ./$$t; rc=$$?; \
+	    if [ $$rc -eq 0 ]; then pass=$$((pass+1)); \
+	    else fail=$$((fail+1)); \
+	      if [ $$rc -eq 124 ]; then failed="$$failed $$t(np $$n: TIMEOUT after $(MPI_TEST_TIMEOUT) s)"; \
+	      else failed="$$failed $$t(np $$n: exit $$rc)"; fi; fi; \
+	  done; \
+	done; \
+	echo "== [$(CFG_TAG) test-mpi, np $(MPI_TEST_NP)] $$pass passed, $$fail failed"; \
 	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
 
 debug:
@@ -425,4 +466,4 @@ dist:
 clean:
 	rm -rf build bin $(DIST_DIR)
 
--include $(LIB_OBJS:.o=.d) $(REF_OBJS:.o=.d) $(TEST_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)
+-include $(LIB_OBJS:.o=.d) $(REF_OBJS:.o=.d) $(TEST_BINS:=.d) $(MPI_TEST_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)

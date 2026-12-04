@@ -35,10 +35,11 @@
 // num_params_padded reals, allocated on the first device collective and
 // never reallocated (B7.1, D-M12).
 //
-// M0.3 skeleton: init, rank, size, local rank, barrier, finalize and the
-// size-1 short-circuit are real. The three data collectives with more than
-// one rank abort with "not implemented" until M1.2 (host memory) and M3.1
-// (CUDA staging). M1.1 verifies the lifecycle and local rank at np 2 and 4.
+// Status: init, rank, size, local rank, barrier, finalize and the size-1
+// short-circuit are real (M0.3); comm_allreduce_sum_double is real at any
+// size (M0.4: the multi-rank test harness agrees on pass/fail through it).
+// comm_broadcast and comm_allreduce_avg with more than one rank abort with
+// "not implemented" until M1.2 (host memory) and M3.1 (CUDA staging).
 
 // Only the C API is used. OpenMPI's deprecated C++ bindings (pulled in by
 // <mpi.h> otherwise) do not compile warning-free under -Wextra
@@ -150,8 +151,8 @@ void comm_allreduce_sum_double(double* data, int n) {
     require_active("comm_allreduce_sum_double");
     CHECK(n >= 0, "comm_allreduce_sum_double: negative n=%d", n);
     CHECK(n == 0 || data != nullptr, "comm_allreduce_sum_double: null data with n=%d", n);
-    if (g_size == 1) return;
-    CHECK(false, "not implemented: comm_allreduce_sum_double with %d ranks (M1.2)", g_size);
+    if (g_size == 1 || n == 0) return;
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, data, n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD));
 }
 
 void comm_barrier() {

@@ -177,6 +177,51 @@ TEST(comm_misuse_aborts) {
     EXPECT_TRUE(err.find("comm_local_rank called after comm_finalize") != std::string::npos);
 }
 
+// ---- test harness: child processes under MPI (test.h; ROADMAP_MPI M0.4) -------
+
+static const char* const kLauncherProbes[] = {"OMPI_TSLM_PROBE", "PMIX_TSLM_PROBE", "PMI_TSLM_PROBE",
+                                              "SLURM_STEP_TSLM_PROBE"};
+
+TEST(run_in_child_scrubs_launcher_env_and_refuses_multi_rank) {
+    // Set only in the parent: the exec'd child re-runs this body up to its
+    // call and must see what it inherited, not what its own re-run sets.
+    const bool parent = std::getenv("TSLM_TEST_CHILD_CASE") == nullptr;
+    if (parent) {
+        for (const char* v : kLauncherProbes) setenv(v, "1", 1);
+        setenv("TSLM_KEEP_PROBE", "1", 1);
+    }
+    std::string err;
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            for (const char* v : kLauncherProbes) CHECK(std::getenv(v) == nullptr, "%s reached the child", v);
+            CHECK(std::getenv("TSLM_KEEP_PROBE") != nullptr, "TSLM_KEEP_PROBE was dropped");
+            CHECK(false, "env scrub ok");
+        },
+        &err));
+    EXPECT_TRUE(err.find("env scrub ok") != std::string::npos);
+    if (parent) {
+        for (const char* v : kLauncherProbes) unsetenv(v);
+        unsetenv("TSLM_KEEP_PROBE");
+    }
+
+    // One rank of a multi-rank job: run_in_child aborts instead of forking.
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            test::comm_size_hook() = [] { return 2; };
+            std::string inner;
+            (void)test::run_in_child([] {}, &inner);
+        },
+        &err));
+    EXPECT_TRUE(err.find("refusing to fork in a multi-rank MPI job (world size 2)") != std::string::npos);
+    // A singleton (the hook reports 1) may still start children.
+    err.clear();
+    test::comm_size_hook() = [] { return 1; };
+    EXPECT_TRUE(test::dies_with_abort([] { CHECK(false, "singleton child ok"); }, &err));
+    test::comm_size_hook() = nullptr;
+    EXPECT_TRUE(err.find("singleton child ok") != std::string::npos);
+}
+
 // ---- timer ---------------------------------------------------------------------
 
 static double spin_ms(double ms) {

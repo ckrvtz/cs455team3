@@ -19,6 +19,15 @@
 // run_in_child(fn, &stderr_text) runs fn in a child process and returns its
 // wait status. Children are fork + exec of this binary (see "child processes").
 // POSIX-only, as are all target platforms (Linux workstations and cluster).
+//
+// MPI (ROADMAP_MPI.md §2.2 item 4, M0.4): a child is always a singleton. Its
+// environment is scrubbed of the launcher's variables (OMPI_*, PMIX_*, PMI_*,
+// SLURM_STEP_*), so an exec'd child never tries to join the parent's MPI job,
+// and run_in_child refuses (CHECK) to start one at all when the process is
+// one rank of a multi-rank job: a program that has called comm_init registers
+// comm_size through comm_size_hook() (tests/mpi/mpi_test.h does), and
+// run_in_child aborts if it reports more than one rank. Death tests therefore
+// never run under mpirun (CLAUDE.md §10).
 #pragma once
 
 #include <cmath>
@@ -33,6 +42,8 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "tslm/check.h"
 
 namespace tslm {
 namespace test {
@@ -148,6 +159,24 @@ inline ChildState& child_state() {
     return s;
 }
 
+// Set by a program that has called comm_init (tests/mpi/mpi_test.h sets it to
+// comm_size); nullptr means "not an MPI-aware test program". test.h itself
+// never calls comm.h, so it works in programs that never call comm_init.
+using CommSizeFn = int (*)();
+inline CommSizeFn& comm_size_hook() {
+    static CommSizeFn f = nullptr;
+    return f;
+}
+
+// Environment variables an exec'd child must not inherit: the MPI launcher's
+// (OpenMPI, PMIx, PMI, Slurm job step) and the harness's own child markers.
+inline bool scrubbed_from_child(const std::string& kv) {
+    static const char* const prefixes[] = {"TSLM_TEST_CHILD_", "OMPI_", "PMIX_", "PMI_", "SLURM_STEP_"};
+    for (const char* p : prefixes)
+        if (kv.rfind(p, 0) == 0) return true;
+    return false;
+}
+
 // Parent side: fork, point the child's stderr at a pipe (when capturing) and
 // exec this binary into test case `name`, call `index`. Returns the wait
 // status, or -1 if the child could not be started.
@@ -158,7 +187,7 @@ inline int exec_child(const char* name, int index, std::string* captured_stderr)
     std::vector<std::string> env_store;
     for (char** e = ::environ; *e; ++e) {
         const std::string kv(*e);
-        if (kv.rfind("TSLM_TEST_CHILD_", 0) != 0) env_store.push_back(kv);
+        if (!scrubbed_from_child(kv)) env_store.push_back(kv);
     }
     env_store.push_back(std::string("TSLM_TEST_CHILD_CASE=") + name);
     env_store.push_back("TSLM_TEST_CHILD_INDEX=" + std::to_string(index));
@@ -206,6 +235,11 @@ inline int exec_child(const char* name, int index, std::string* captured_stderr)
 // CHILD_NO_CASE and CHILD_EXEC_FAILED are reported here as test failures.
 template <typename Fn>
 int run_in_child(Fn fn, std::string* captured_stderr) {
+    const CommSizeFn world = comm_size_hook();
+    CHECK(world == nullptr || world() == 1,
+          "run_in_child: refusing to fork in a multi-rank MPI job (world size %d); death tests and child "
+          "processes run only in singleton tests (CLAUDE.md §10)",
+          world ? world() : 0);
     ChildState& cs = child_state();
     const int index = cs.next_index++;
     if (cs.target >= 0) {  // inside an exec'd child

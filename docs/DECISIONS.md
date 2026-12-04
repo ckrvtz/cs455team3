@@ -4209,3 +4209,110 @@ reviewed `tests/mpi/lsan.supp` limited to MPI-internal frames for this; no
 NOT RUN UNDER MPIRUN: no project program has run with more than one rank
 (the data collectives do not exist yet; `test-mpi` is M0.4). CUDA + MPI:
 V0 only, NOT RUN ON A GPU.
+
+## 2026-12-04: M0.4 multi-rank test harness; `comm_allreduce_sum_double` and the `lsan.supp` review moved into M0.4
+
+**Scope changes (team decisions, 2026-12-04).**
+- `comm_allreduce_sum_double` moves from M1.2 to M0.4. ROADMAP_MPI §6.2
+  has `mpi_test.h` agree on pass/fail with that collective, but it aborted
+  with more than one rank until M1.2, so M0.4's DoD ("a failure on rank 1
+  only makes every rank report failure") could not be met. The user chose
+  to implement it here, with its multi-rank cases and a mutation check
+  (CLAUDE.md §6). `comm_broadcast` and `comm_allreduce_avg` stay in M1.2.
+- The review of `tests/mpi/lsan.supp` (§4.2, owned by no task row) is
+  assigned to M0.4 by the user.
+ROADMAP_MPI.md M0.4 and M1.2 rows and §4.2 are updated to match.
+
+**Change.**
+- `src/comm/comm_mpi.cpp`: `comm_allreduce_sum_double` = one
+  `MPI_Allreduce(MPI_IN_PLACE, p, n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD)`
+  through `MPI_CHECK`; world 1 or `n == 0` returns without calling MPI.
+- `tests/mpi/mpi_test.h` (new): `MPI_TEST_CASE`, `MPI_EXPECT(cond, fmt,
+  ...)`, `MPI_TEST_REQUIRE(cond)`, `MPI_TEST_MAIN()`. After each case one
+  `comm_allreduce_sum_double` over a world-sized vector of per-rank failure
+  counts gives every rank the same verdict and the failing ranks; rank 0
+  prints the case lines and `N cases, M failed (world W)`; every rank exits
+  with the same status, and ranks other than 0 print one stderr line when
+  the program failed. Uses only `comm.h`. Registers `comm_size` as
+  `test.h`'s `comm_size_hook()`.
+- `tests/mpi/test_mpi_comm.cpp` (new): `MPI_TEST_REQUIRE(comm_size() >= 2)`;
+  cases `rank_in_range`, `size_agrees_on_every_rank`,
+  `ranks_are_distinct_and_cover_the_world`, `sum_double_n1`,
+  `sum_double_n3_rank_dependent` (exact values plus a bit-identity check
+  across ranks), `sum_double_n0_is_a_noop`.
+- `tests/test.h`: an exec'd child's environment drops `OMPI_*`, `PMIX_*`,
+  `PMI_*` and `SLURM_STEP_*` (besides the harness's own
+  `TSLM_TEST_CHILD_*`); `run_in_child` CHECK-fails ("refusing to fork in a
+  multi-rank MPI job") when `comm_size_hook()` is set and reports more than
+  one rank. The hook is how `test.h` asks `comm_size()` without calling
+  `comm.h` in programs that never call `comm_init`; no contract change.
+  The check runs before the exec'd-child branch, so it holds at every
+  nesting level. `tests/test_runtime.cpp` adds
+  `run_in_child_scrubs_launcher_env_and_refuses_multi_rank`.
+- `scripts/mpi_local.sh` (new): `timeout -k 10 $MPI_TIMEOUT $MPIRUN
+  [--tag-output, and --oversubscribe outside Slurm, for OpenMPI's mpirun]
+  $MPIRUN_FLAGS args`; OpenMPI's root-allow variables only when run as
+  root; exit 124 with a `TIMEOUT` line when the timeout fires.
+- `Makefile`: `make COMM=mpi test-mpi` builds `tests/mpi/test_mpi_*.cpp`
+  (`*_cuda*` only with `BACKEND=cuda`) and runs each at every N in
+  `MPI_TEST_NP` through `scripts/mpi_local.sh` with `MPI_TIMEOUT =
+  $(MPI_TEST_TIMEOUT)`, reporting `TIMEOUT` or the exit status per program
+  and world size; `make test-mpi` without `COMM=mpi` stops with one
+  message. In `MODE=debug COMM=mpi`, `make test` and `make test-mpi` export
+  `LSAN_OPTIONS=suppressions=tests/mpi/lsan.supp` and
+  `ASAN_OPTIONS=fast_unwind_on_malloc=0`.
+- `tests/mpi/lsan.supp` (new): `libmpi.so`, `libopen-pal.so`,
+  `libopen-rte.so`, `libpmix.so`, `libevent_core`, `libevent_pthreads`,
+  `libhwloc.so`, and OpenMPI's plugin directory `/openmpi/lib/openmpi3/`.
+
+**`lsan.supp` review.** Before the file (M0.3 run), `make COMM=mpi debug`
+failed 6 programs on leak reports only. Grouping every report by its
+allocating frames: `hwloc_bitmap_alloc` (libhwloc, from
+`orte_ess_base_proc_binding`), PMIx (`pmix_hash_fetch`,
+`pmix_gds_shmem_fetch`), `opal_argv_append` (libopen-pal), the
+`mca_coll_*`/`mca_osc_rdma` plugins, and stacks through `comm_init` →
+`MPI_Init`. With the file, 3 programs still failed on one 9-byte `strdup`
+leak whose stack the default unwinder cut to two frames (`<unknown
+module>`, `_rtld_global`). Rerun with `fast_unwind_on_malloc=0` and no
+suppressions, its stack is `strdup` ← (unloaded plugin) ← `libevent_core`
+← `event_base_loop` ← thread start: OpenMPI's progress thread. With full
+unwinding it is suppressed by `libevent_core`; the suppression counts of
+one np-2 rank were libmpi.so 15 (9662 bytes), libopen-pal.so 3 (15),
+libopen-rte.so 7 (384), libevent_core 31 (4854), libhwloc.so 395 (24103).
+No suppressed report was checked to contain only our frames; instead a
+planted `std::malloc(77)` in `comm_init` (after `MPI_Init`) was reported on
+both ranks with the frame `tslm::comm_init(int*, char***)
+src/comm/comm_mpi.cpp:108` and failed the target, so our own leaks still
+surface. UBSan reported no runtime error in any run.
+
+**Results** (container: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores,
+g++ 13.3.0, OpenMPI 4.1.6, launcher `mpirun` through
+`scripts/mpi_local.sh`; 1 node × 2 and × 4 ranks; no timings recorded):
+- `make COMM=mpi test-mpi`: `test_mpi_comm` 6 cases, 0 failed at world 2
+  and at world 4; `2 passed, 0 failed`. Case lines come from rank 0 only.
+- Planted failure on rank 1 only (`MPI_EXPECT(comm_rank() != 1, ...)`):
+  rank 0 printed `[FAIL] planted_rank1_failure (failures on rank 1: 1)`;
+  at np 4 ranks 1, 2 and 3 each printed `program failed` on stderr (at
+  np 2, rank 1); every rank exited 1; target `0 passed, 2 failed`, make
+  exit non-zero.
+- Planted deadlock (rank 0 alone enters `comm_barrier`), np 2,
+  `MPI_TEST_TIMEOUT=20`: `mpi_local.sh: TIMEOUT: killed after 20 s`,
+  reported as `TIMEOUT after 20 s`, make returned after 22 s, and no
+  `test_mpi_comm`/`mpirun`/`orted` process was left.
+- Mutations of `comm_allreduce_sum_double`: `MPI_MAX` for `MPI_SUM` failed
+  `sum_double_n1` and `sum_double_n3_rank_dependent` on every rank at np 2
+  and 4; skipping the allreduce failed four cases. `MPI_TEST_NP=1`:
+  `requirement comm_size() >= 2 does not hold at world 1`, program failed.
+- `test.h` mutations: not scrubbing `OMPI_` and removing the refusal each
+  failed the new `test_runtime` case.
+- `make COMM=mpi debug`: `35 passed, 0 failed`; `make COMM=mpi MODE=debug
+  test-mpi`: `2 passed, 0 failed`. Serial `make debug`: 35/35.
+- After `make clean`: serial `make test` 35/35 (smoke val 5.7445, FNV-1a
+  `0d80323551e3bb51`), `make test REAL=double` 35/35, `make COMM=mpi
+  test` 35/35, all builds warning-free. `BACKEND=cuda` (38 test programs)
+  and `BACKEND=cuda COMM=mpi` (38 + `test_mpi_comm`) compile and link with
+  no warning (V0).
+
+**Verification level.** V2 for the CPU MPI build (multi-rank under
+`mpirun` in the container, np 2 and 4). CUDA + MPI: V0, NOT RUN ON A
+GPU. NOT RUN ON THE CLUSTER (no cluster task yet).
