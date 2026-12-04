@@ -395,8 +395,11 @@ Everything here runs on the M2000M machine, with the full train set
 as printed by `train_serial`) and the official validation file. Use one
 `prepare_data` output for every run, so all runs share one vocabulary.
 
-**Not yet run.** The sections below are the procedure, then empty result
-tables.
+**Run 2026-12-03/04** at `9682972` (clean build, 0 warnings) on the
+i7-6820HQ with the Quadro M2000M, driver 580.178.04, nvcc 12.9.86. Both
+builds use cuBLAS full-tile attention (the model's path; causal-tile is
+`bench_attention` only, B6.3); serial computes only the causal triangle.
+The CPU governor read `performance` throughout (B6.4: `powersave`).
 
 ### 1. Fixed wall-clock budget: serial vs CUDA (ROADMAP §12, ROADMAP_CUDA.md §7)
 
@@ -452,8 +455,20 @@ Commit both `log.csv` and `manifest.txt` under `docs/runs/budget30_*`.
 
 | Build | max_steps | Last step | Stopped by budget | tokens_seen | Final val loss (ppl) | Ratio of tokens (CUDA ÷ serial) |
 |---|---|---|---|---|---|---|
-| serial (i7-6820HQ) | | | | | | |
-| CUDA (M2000M) | | | | | | |
+| serial (i7-6820HQ) | 437 | 437 | no (`done:` 1743.2 s) | 3,579,904 | 3.6920 (40.13) | |
+| CUDA (M2000M) | 9,591 | 9,591 | no (`done:` 1742.3 s) | 78,569,472 | 2.2588 (9.57) | 21.95× |
+
+- **max_steps:** S = floor(0.97 × 1,800,000 / 3987.240) = 437 from
+  `bench/serial_i7-6820HQ_W-A.csv`. G = floor(0.97 × 1,800,000 / 182.045)
+  = 9,591 from **`bench/cuda_post-b62_W-A.csv`**, not `bench/cuda_W-A.csv`
+  (210.520 ms, G = 8,293): the B6.4 CSV predates B6.2, and the budget is
+  meant to fill 97% of 30 min with the build as it is now (DECISIONS).
+- Both runs reached `max_steps` inside the budget, so both finished their
+  cosine schedule; neither printed `time budget ... reached`.
+- Measured step time: median of the logged `step_ms`, serial 3888.3 ms,
+  CUDA 181.4 ms.
+- Files: `docs/runs/budget30_serial/`, `docs/runs/budget30_cuda/`
+  (`log.csv`, `manifest.txt`, `curves.svg`).
 
 ### 2. Full-dataset CUDA `small` run (one epoch)
 
@@ -462,8 +477,8 @@ bin/cuda-float/train_cuda --config configs/small.cfg --run_name cuda_small_full 
 ```
 
 - **Length:** one epoch, 56,620 steps.
-- **Time:** about 3.3 h. This is an estimate from the 210 ms/step of the
-  B5.5 tooling check (13 steps); the B6.4 median replaces it.
+- **Time (measured):** `small` 2 h 54 min (10,435.8 s); `base` 7 h 16 min
+  (26,164.2 s). Both are inside the ROADMAP_CUDA §7 planning ranges.
 - **Logging:** `log_every 50` keeps `log.csv` small enough to commit (about
   1,100 rows). Validation runs on the fixed 20 val batches every 500 steps;
   a checkpoint is written every 2,000 steps.
@@ -490,8 +505,15 @@ mkdir -p docs/runs/cuda_small_full && cp runs/cuda_small_full/{log.csv,manifest.
 
 | Run | Steps | Tokens | Wall time | Median step ms | Final val loss (ppl) | Best val loss (step) |
 |---|---|---|---|---|---|---|
-| `cuda_small_full` | | | | | | |
-| `cuda_base_full` (optional) | | | | | | |
+| `cuda_small_full` | 56,620 | 463,831,040 | 10,435.8 s (2 h 54 min) | 181.6 | 2.0375 (7.67) | 2.0363 (56,500) |
+| `cuda_base_full` | 56,620 | 463,831,040 | 26,164.2 s (7 h 16 min) | 455.3 | 1.6451 (5.18) | 1.6448 (55,500) |
+
+- Median step ms: the median of the logged `step_ms` rows (every 50 steps).
+- `base` used `configs/base.cfg` unchanged (`lr=6e-4`, `warmup_steps=200`,
+  the ROADMAP §2.3 starting points, not tuned); peak device memory about
+  2.1 GB of 4 GB (`nvidia-smi`).
+- Files: `docs/runs/cuda_small_full/`, `docs/runs/cuda_base_full/`
+  (`log.csv`, `manifest.txt`, `curves.svg`, `samples_56620.txt`).
 
 ### 3. Prompt samples and scoring
 
@@ -500,16 +522,24 @@ bin/cuda-float/eval --ckpt runs/cuda_small_full/ckpt_56620.bin
 cp runs/cuda_small_full/samples_56620.txt docs/runs/cuda_small_full/
 ```
 
+For `base` (same prompts, same seeds; the checkpoint carries its config):
+
+```bash
+bin/cuda-float/eval --ckpt runs/cuda_base_full/ckpt_56620.bin
+cp runs/cuda_base_full/samples_56620.txt docs/runs/cuda_base_full/
+```
+
 - **Vocabulary:** `eval` uses the default `data/vocab_map.txt`, which
   belongs to the full-data `prepare_data` run. Do not pass the P5.2 subset's
   `data/p52/vocab_map.txt`.
 - **Scoring:** two raters score the 10 temperature-0.8 completions with
   `eval/RUBRIC.md`, appending rows to `eval/scores.csv` with milestone
-  **`cuda-small-step56620`** (`cuda-base-step<k>` for `base`).
+  **`cuda-small-step56620`** (`cuda-base-step56620` for `base`).
 - **Record** the samples file and its `# prompts:` hash line (RUBRIC), and
   the means per dimension in the table below.
 
 | Milestone | Raters | Grammar | Consistency | Sense | Samples file |
 |---|---|---|---|---|---|
 | `serial-small-2400` (P6.3, for reference) | ck, vl | 2.3, 2.3 | 2.3, 2.5 | 2.1, 2.1 | `docs/runs/small_p52/samples_2400.txt` |
-| `cuda-small-step56620` | | | | | |
+| `cuda-small-step56620` | not yet scored | | | | `docs/runs/cuda_small_full/samples_56620.txt` (`# prompts: eval/prompts.txt \| 10 prompts \| fnv1a64 51700c15ae06f2f6`) |
+| `cuda-base-step56620` | not yet scored | | | | `docs/runs/cuda_base_full/samples_56620.txt` (same `# prompts:` hash) |
