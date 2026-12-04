@@ -2,7 +2,8 @@
 
 Instructions and records for the long serial runs (ROADMAP P5.2) and the
 serial-vs-CUDA benchmark comparison (ROADMAP_CUDA.md B6.4), the fixed-budget
-comparison and the full-dataset CUDA runs (B6.5). A run is recorded
+comparison and the full-dataset CUDA runs (B6.5), and the procedure for the
+cluster runs (ROADMAP_MPI.md M5; written in M4.2). A run is recorded
 here only after its `log.csv` or bench CSV is committed; nothing below is
 estimated unless it says so.
 
@@ -572,3 +573,346 @@ cp runs/cuda_base_full/samples_56620.txt docs/runs/cuda_base_full/
 | `serial-small-step2400` (P6.3, for reference) | ck, vl | 2.3, 2.3 | 2.3, 2.5 | 2.1, 2.1 | `docs/runs/small_p52/samples_2400.txt` |
 | `cuda-small-step56620` | not yet scored | | | | `docs/runs/cuda_small_full/samples_56620.txt` (`# prompts: eval/prompts.txt \| 10 prompts \| fnv1a64 51700c15ae06f2f6`) |
 | `cuda-base-step56620` | not yet scored | | | | `docs/runs/cuda_base_full/samples_56620.txt` (same `# prompts:` hash) |
+
+## Cluster runs (M5)
+
+The procedure for the cluster session (ROADMAP_MPI.md M5.1–M5.7), written in
+M4.2 before the cluster was available. **Nothing in this section has been
+run on a cluster.**
+
+- **How commands are marked.**
+  - Commands marked **cluster only** need Slurm or cluster hardware, and
+    `<...>` placeholders come from `scripts/slurm/cluster.env`.
+  - Every other command was dry-run in the development container (M4.1,
+    M4.2), and the numbers in its comments come from that run.
+- **Jobs.** They are in `scripts/slurm/`; their variables are listed in
+  each job's header comment, and submitting is covered in
+  `scripts/slurm/README.md`.
+- **Results.** They are recorded here (runs) and in `docs/DECISIONS.md`
+  (verification), only from committed files.
+
+### 0. Before the session
+
+- **Team questions** (ROADMAP_MPI.md §3). Their facts come from M5.1/M5.4
+  and the team decides them; the procedure below uses placeholders until
+  then:
+  - **T-M3:** the official scaling grid;
+  - **T-M4:** the large-dataset preset and token budget;
+  - **T-M5:** the default attention mode of the cluster CUDA runs.
+- **Causal-tile attention.** The causal-tile builds and rows (D-M17) exist
+  only after M3.6. Until then, every CUDA row is full-tile cuBLAS, and the
+  tables say so.
+- **Data.** The token files go onto the cluster by the M4.3 procedure.
+  - Use one `prepare_data` output for everything (the same
+    `vocab_map.txt`), as in B6.5.
+  - `DATA_DIR` must hold `train.bin` and `val.bin`.
+  - Link `data` to it so `scripts/bench.sh` and `make equiv` find them.
+- **Code.** Run on a pushed commit with a clean tree. Every job header
+  prints the commit (`-dirty` if not clean).
+  - A code change made during the session is verified at V1/V2 in the
+    container before it is trusted on the cluster (CLAUDE.md §2).
+  - Parameters (`cluster.env`, job variables) change before code.
+
+### 1. Job order
+
+Each step starts only when the one before it passed; a failure is fixed
+first.
+
+| Step | Task | Jobs | Gate to go on |
+|---|---|---|---|
+| 1 | M5.1 | `bash scripts/slurm/survey.sh`, then `--private` to fill `cluster.env` (login node) | `cluster.env` complete; survey facts in DECISIONS |
+| 2 | M5.2 | `build.sbatch` on a CPU node, then `BUILD_SET=cuda` on a GPU node | all builds, 0 warnings |
+| 3 | M5.2 | `test.sbatch`: 1 node, then 2 nodes; `TEST_SET=cuda` on a GPU node | every suite green; TF32 confirmed off (D-M14) |
+| 4 | M5.3 | `equiv.sbatch`: 1 node and 2 nodes at np 2, 4, 8; `EQUIV_SET=mpi_cuda` at np = GPUs | §10 protocol PASS in every configuration |
+| 5 | M5.3 | determinism: two identical `train.sbatch` jobs; the `sync_check_every=1` run (§3 below) | bit-identical; no sync-check abort |
+| 6 | M5.4 | `bench.sbatch`: CPU (exclusive, largest allocation), the placement comparison, GPU | CSVs committed; T-M3/T-M5 facts to the team |
+| 7 | M5.5 | fixed-budget runs of the four versions (§4 below) | table below filled |
+| 8 | M5.6 | large-dataset run(s) with the T-M4 preset (§5 below), samples, scoring | table below filled |
+| 9 | M5.7 | README, the "MPI Complete" gate | gate ticked |
+
+Submission (**cluster only**; add `-A <ACCOUNT> --qos <QOS>` where the
+cluster uses them):
+
+```bash
+sbatch -p <PARTITION_CPU> scripts/slurm/build.sbatch
+sbatch -p <PARTITION_GPU> --gres=<GPU_GRES> --export=ALL,BUILD_SET=cuda scripts/slurm/build.sbatch
+sbatch -p <PARTITION_CPU> -N 1 -n 4 scripts/slurm/test.sbatch
+sbatch -p <PARTITION_CPU> -N 2 -n 4 scripts/slurm/test.sbatch
+sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,TEST_SET=cuda scripts/slurm/test.sbatch
+sbatch -p <PARTITION_CPU> -N 1 -n 8 scripts/slurm/equiv.sbatch
+sbatch -p <PARTITION_CPU> -N 2 -n 8 scripts/slurm/equiv.sbatch
+sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,EQUIV_SET=mpi_cuda scripts/slurm/equiv.sbatch
+```
+
+The same jobs, dry-run in the container (M4.1), with no Slurm:
+
+```bash
+CLUSTER_ENV=scripts/slurm/cluster.env.local BUILD_SET=cpu JOBS=4 bash scripts/slurm/build.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local MPI_TEST_NP=2 bash scripts/slurm/test.sbatch
+CLUSTER_ENV=scripts/slurm/cluster.env.local EQUIV_NPS=2 EQUIV_PRESETS=smoke bash scripts/slurm/equiv.sbatch
+```
+
+### 2. Naming
+
+**Bench CSVs** (ROADMAP_MPI.md §7 item 2):
+`bench/<version>_<TAG>_<workload>[_np<N>_<strong|weak>].csv`, plus
+`bench/allreduce_<version>_<TAG>.csv`. `bench.sh` writes a
+`.manifest.txt` beside each CSV.
+
+- **Versions:** `serial`, `cuda`, `mpi`, `mpi_cuda`. With M3.6, also
+  `cuda_causal` and `mpi_cuda_causal`.
+- **TAG:** one series per submission, so that `scripts/speedup.sh`, which
+  reads the last rows of a file, never mixes geometries.
+  - `<CLUSTER_NAME>` (bench.sbatch's default): the main series. This is
+    the CPU job with the largest allocation, ranks packed (one node first,
+    then more nodes), and the GPU job.
+  - `<CLUSTER_NAME>-spread`: the §7 item 6 placement comparison
+    (`BENCH_PLACEMENT=spread`, one rank per node).
+  - `<CLUSTER_NAME>-gpunode`: serial re-run on a GPU node's CPU, only if
+    it differs from the CPU nodes' (the ablation compares one machine's
+    CPU and GPU, as B6.4 did).
+- **machine_id:** written by `bench.sbatch`; it states the geometry of
+  every row:
+  `<cluster>:<nodes>n x <ranks per node>r:<CPU>[:<GPU>:<driver>]`.
+- **Rows:** never edited or deleted after a run (ROADMAP §12). A
+  repeated measurement appends, and the DECISIONS entry names the rows it
+  uses.
+
+**Training runs:**
+- **Run names.** `RUN_NAME` is `cl_<purpose>_<preset>_<version>_np<N>`,
+  with `<purpose>`:
+  - `budget<M>` for M5.5 (`M` = minutes);
+  - `full` for M5.6;
+  - `deta`/`detb` for the determinism pair;
+  - `sync` for the sync-check run.
+
+  Examples: `cl_budget30_small_mpi_np8`, `cl_full_large_mpi_cuda_np4`.
+- **Where they live.** The run is written to `RUNS_DIR/<RUN_NAME>/` on the
+  cluster and committed to `docs/runs/<RUN_NAME>/` (see §6).
+- **Milestones.** `eval/scores.csv` milestones follow `eval/RUBRIC.md`
+  (`<version>-<preset>-step<step>`). Cluster runs use the version
+  `<version>@<cluster>`, for example
+  `mpi_cuda@<CLUSTER_NAME>-large-step28310`, so they never collide with an
+  M2000M milestone of the same preset and step. `<cluster>` is
+  `CLUSTER_NAME` with any `-` written as `_`.
+
+### 3. Determinism and the sync check (M5.3)
+
+- **Determinism (D-M10):** two jobs with the same build, seed, world size
+  and geometry must give bit-identical results.
+  - Compare the deterministic columns of `log.csv` (`step` …
+    `grad_norm`, columns 1–7; the rest are timings) and the final
+    checkpoint.
+  - The time budget must not end these runs: give a large `TRAIN_MINUTES`
+    and a fixed `max_steps`.
+- **Sync check:** a 200-step `small` run with `sync_check_every=1`. Every
+  rank's params are hashed after every step; the run aborts on a mismatch
+  (D-M11).
+
+**Cluster only** (np 8 on one node; repeat with `-N 2` and `_2n` in the run
+names):
+
+```bash
+sbatch -p <PARTITION_CPU> -N 1 -n 8 --export=ALL,RUN_NAME=cl_deta_small_mpi_np8,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=60,TRAIN_ARGS="--max_steps 200 --batch_size 4" scripts/slurm/train.sbatch
+sbatch -p <PARTITION_CPU> -N 1 -n 8 --export=ALL,RUN_NAME=cl_detb_small_mpi_np8,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=60,TRAIN_ARGS="--max_steps 200 --batch_size 4" scripts/slurm/train.sbatch
+sbatch -p <PARTITION_CPU> -N 1 -n 8 --export=ALL,RUN_NAME=cl_sync_small_mpi_np8,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=60,TRAIN_ARGS="--max_steps 200 --batch_size 4 --sync_check_every 1" scripts/slurm/train.sbatch
+```
+
+`--batch_size 4` keeps the global batch at 32 (4 × 8 ranks).
+
+Dry-run in the container, on `smoke` at np 2: both runs reached step 200,
+and the two comparisons below printed "identical".
+
+```bash
+for r in cl_deta_smoke_mpi_np2 cl_detb_smoke_mpi_np2; do CLUSTER_ENV=scripts/slurm/cluster.env.local RUN_NAME=$r TRAIN_CONFIG=configs/smoke.cfg TRAIN_MINUTES=30 TRAIN_ARGS="--max_steps 200 --sync_check_every 1" bash scripts/slurm/train.sbatch; done
+D=runs/slurm-dryrun
+cut -d, -f1-7 $D/cl_deta_smoke_mpi_np2/log.csv | cmp - <(cut -d, -f1-7 $D/cl_detb_smoke_mpi_np2/log.csv) && echo "log.csv columns 1-7 identical"
+cmp $D/cl_deta_smoke_mpi_np2/ckpt_latest.bin $D/cl_detb_smoke_mpi_np2/ckpt_latest.bin && echo "ckpt_latest.bin identical"
+```
+
+If the cluster pair differs:
+1. Pin OpenMPI's allreduce algorithm in `cluster.env` (D-M10:
+   `OMPI_MCA_coll_tuned_use_dynamic_rules=1`,
+   `OMPI_MCA_coll_tuned_allreduce_algorithm=<n>`).
+2. Record it in DECISIONS.
+3. Repeat the pair.
+
+### 4. Choosing `max_steps` and `max_minutes`
+
+#### Fixed-budget runs (M5.5, ROADMAP_MPI.md §7 item 8)
+
+This is the B6.5 procedure, applied per version on the cluster.
+
+- **Budget.** All four versions train `small` for the same `M` minutes
+  (`TRAIN_MINUTES=M`; B6.5 used 30). The budget is fixed before the
+  first run and recorded in DECISIONS.
+- **Global batch.** The global batch stays 32, as in every strong-scaling
+  row, so the lr is unchanged (§7 item 9). MPI runs pass
+  `--batch_size $((32 / N))`. A run at another global batch states its lr.
+- **max_steps.** Each version's `max_steps` is set so its cosine finishes
+  inside the budget: `floor(0.97 × M × 60,000 / W-A median ms)`.
+  - The median comes from that version's committed cluster CSV at the
+    world size used: the median of the last three rows' `median_step_ms`.
+  - For `mpi` and `mpi_cuda`, use the `_np<N>_strong` CSV of the chosen
+    world size N: the fastest row of the T-M3 table, or the team's choice.
+- **Validation and checkpoints.** Validation only at the end
+  (`--eval_every <max_steps>`). Checkpoint only at the end
+  (`--ckpt_every 0`; the budget stop still writes one).
+- **Order.** One run after another on exclusive nodes.
+  - Never resume a budget run: a resumed job would get `M` more minutes.
+    Submit with `--no-requeue`.
+  - If a run is interrupted, delete its run directory and run it again.
+  - Give the job `--time` = M + 20 minutes (start-up, data staging, final
+    validation).
+
+Dry-run in the container: B6.5's numbers from the committed M2000M CSVs.
+The two `awk` lines print 9591 and 437, B6.5's G and S.
+
+```bash
+MS=$(tail -n 3 bench/cuda_post-b62_W-A.csv | cut -d, -f7 | sort -g | sed -n 2p)   # 182.045
+awk -v ms="$MS" -v min=30 'BEGIN { print int(0.97 * min * 60000 / ms) }'
+MS=$(tail -n 3 bench/serial_i7-6820HQ_W-A.csv | cut -d, -f7 | sort -g | sed -n 2p)  # 3987.240
+awk -v ms="$MS" -v min=30 'BEGIN { print int(0.97 * min * 60000 / ms) }'
+```
+
+**Cluster only**. `S`, `C`, `P` and `Q` are the four `max_steps` from the
+formula. `N` is the MPI world size and `G` the GPU count.
+
+```bash
+sbatch -p <PARTITION_CPU> --exclusive --no-requeue -N 1 -n 1 --time=<M+20> --export=ALL,TRAIN_VERSION=serial,RUN_NAME=cl_budget<M>_small_serial_np1,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=<M>,TRAIN_ARGS="--max_steps <S> --eval_every <S> --ckpt_every 0" scripts/slurm/train.sbatch
+sbatch -p <PARTITION_GPU> --exclusive --no-requeue -N 1 -n 1 --gres=<GPU_GRES> --time=<M+20> --export=ALL,TRAIN_VERSION=cuda,RUN_NAME=cl_budget<M>_small_cuda_np1,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=<M>,TRAIN_ARGS="--max_steps <C> --eval_every <C> --ckpt_every 0" scripts/slurm/train.sbatch
+sbatch -p <PARTITION_CPU> --exclusive --no-requeue -N <nodes> -n <N> --time=<M+20> --export=ALL,TRAIN_VERSION=mpi,RUN_NAME=cl_budget<M>_small_mpi_np<N>,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=<M>,TRAIN_ARGS="--max_steps <P> --eval_every <P> --ckpt_every 0 --batch_size <32/N>" scripts/slurm/train.sbatch
+sbatch -p <PARTITION_GPU> --exclusive --no-requeue -N 1 -n <G> --gres=<GPU_GRES> --time=<M+20> --export=ALL,TRAIN_VERSION=mpi_cuda,RUN_NAME=cl_budget<M>_small_mpi_cuda_np<G>,TRAIN_CONFIG=configs/small.cfg,TRAIN_MINUTES=<M>,TRAIN_ARGS="--max_steps <Q> --eval_every <Q> --ckpt_every 0 --batch_size <32/G>" scripts/slurm/train.sbatch
+```
+
+A CUDA build in the T-M5 attention mode replaces `cuda`/`mpi_cuda` with
+the causal binaries once M3.6 exists.
+
+#### Large-dataset runs (M5.6)
+
+The preset, epochs and global batch come from T-M4. Runs are split across
+jobs and resumed (`train.sbatch`).
+
+- **max_steps** = epochs × steps per epoch. Steps per epoch =
+  `floor(floor((train_tokens − 1) / T) / gB)` (`src/data/dataset.cpp`).
+  - The authoritative value is the `# steps_per_epoch:` line that `train`
+    writes to `manifest.txt` for the run's global batch.
+  - `max_steps` is fixed before the first job, because the cosine spans
+    it, and never changed between jobs.
+- **max_minutes** is per job, not per run. `train.sbatch` sets it to the
+  job's minutes left minus `TRAIN_MARGIN_MIN`.
+  - The default margin of 10 min covers start-up, the final validation and
+    the checkpoint. Raise it for presets whose validation takes longer.
+  - Submit with the partition's longest `--time` (from the survey).
+- **Jobs needed** = ceil(max_steps × step ms / 60,000 / (job minutes −
+  margin)), with the step ms from the matching bench CSV.
+  `TRAIN_AUTO_REQUEUE=1` requeues the job after each time-budget stop;
+  otherwise resubmit by hand.
+- **ckpt_every** is set so that a crash loses at most about 15 minutes:
+  `floor(15 × 60,000 / step ms)`. Log every 50 steps and validate every
+  500 (as B6.5), so `log.csv` stays small enough to commit.
+- **Same settings in every job.** Keep the same `TRAIN_VERSION`,
+  `TRAIN_CONFIG`, `TRAIN_ARGS`, `RUN_NAME`, rank count, geometry and
+  `DATA_DIR`.
+  - The checkpoint enforces only the seed, T and global batch. It does not
+    record the training file (DECISIONS, M4.1), so a changed `DATA_DIR`
+    would resume silently on other data.
+  - A job finding the run complete exits 0.
+
+Dry-run in the container:
+- B6.5's full `small` epoch on the M2000M as the example. The first line
+  prints 56620; the third prints 4943; the fourth prints "172 min of
+  steps, 1 jobs", against B6.5's measured 2 h 54 min.
+- The `grep` prints the manifest line of a dry-run run (1811848 at
+  gB 8, T 32), which the second `awk` reproduces.
+
+```bash
+awk -v tok=463833312 -v t=256 -v gb=32 'BEGIN { printf "%d\n", int(int((tok - 1) / t) / gb) }'
+grep steps_per_epoch runs/slurm-dryrun/smoke-mpi-np2/manifest.txt
+awk -v tok=463833312 -v t=32 -v gb=8 'BEGIN { printf "%d\n", int(int((tok - 1) / t) / gb) }'
+awk -v ms=182.045 'BEGIN { print int(15 * 60000 / ms) }'
+awk -v steps=56620 -v ms=182.045 -v job=480 -v margin=10 'BEGIN { m = steps * ms / 60000; n = m / (job - margin); printf "%.0f min of steps, %d jobs\n", m, (n == int(n)) ? n : int(n) + 1 }'
+CLUSTER_ENV=scripts/slurm/cluster.env.local TRAIN_CONFIG=configs/smoke.cfg TRAIN_MINUTES=0.05 TRAIN_ARGS="--max_steps 100000 --eval_every 1000 --val_batches 4" bash scripts/slurm/train.sbatch
+```
+
+The last command is the resumable job itself. Run twice, the first job
+stopped on its budget at step 98 with a checkpoint and the second resumed
+98 → 204 (M4.1).
+
+**Cluster only** (`<P>` = max_steps, `<K>` = ckpt_every, `<B>` = per-rank
+batch):
+
+```bash
+sbatch -p <PARTITION_GPU> -N 1 -n <G> --gres=<GPU_GRES> --time=<partition max> --export=ALL,TRAIN_VERSION=mpi_cuda,RUN_NAME=cl_full_<preset>_mpi_cuda_np<G>,TRAIN_CONFIG=configs/<preset>.cfg,TRAIN_AUTO_REQUEUE=1,TRAIN_ARGS="--max_steps <P> --batch_size <B> --log_every 50 --eval_every 500 --ckpt_every <K>" scripts/slurm/train.sbatch
+bin/mpi-cuda-float/eval --ckpt <RUNS_DIR>/cl_full_<preset>_mpi_cuda_np<G>/ckpt_<P>.bin
+```
+
+- **Placement.** Run `eval` inside a job on a GPU node, or with any build
+  after copying the checkpoint back.
+- **Vocabulary.** It reads `data/vocab_map.txt`, which must belong to the
+  same `prepare_data` output as the token files.
+- **Preset placeholders.** Set the preset's placeholder keys (`max_steps`,
+  `warmup_steps`, `eval_every`, `ckpt_every`; see the config header) on
+  the command line, and state the lr in the record.
+
+### 5. Recording
+
+#### Fixed-budget table (M5.5)
+
+| Version | World | gB | max_steps | Last step | Stopped by budget | tokens_seen | Final val loss (ppl) | Tokens ÷ serial | Attention |
+|---|---|---|---|---|---|---|---|---|---|
+| serial | 1 | 32 | not run | | | | | | causal triangle |
+| cuda | 1 | 32 | not run | | | | | | |
+| mpi | | 32 | not run | | | | | | causal triangle |
+| mpi_cuda | | 32 | not run | | | | | | |
+
+#### Large-dataset table (M5.6)
+
+| Run | Steps | Tokens | Jobs | Wall time (sum of `done:`) | Median step ms | Final val loss (ppl) | Best val loss (step) |
+|---|---|---|---|---|---|---|---|
+| not run | | | | | | | |
+
+How to fill the columns:
+- Last step, `tokens_seen`, final val loss and ppl: the last row of
+  `log.csv` (`tail -n 1 log.csv | cut -d, -f1,2,4,5`).
+- Median step ms: the median of the logged `step_ms` (column 9):
+  `tail -n +2 log.csv | cut -d, -f9 | sort -g | awk '{ a[NR] = $1 } END { print a[int((NR + 1) / 2)] }'`.
+- Stopped by budget: the console's `time budget ... reached` line.
+
+All three commands were dry-run on a container run. On the cluster, the
+wall time of a resumed run is the sum of its jobs' `done:` lines.
+
+### 6. What to copy back
+
+Copy back only public facts: no account names, user names or host names
+(CLAUDE.md §1.7). The job logs (`slurm-*.out`) print host names, so quote
+lines from them; never commit them.
+
+| From | To | Task |
+|---|---|---|
+| `survey.sh` report (default mode, already scrubbed); cluster OpenMPI version | DECISIONS; THIRD_PARTY | M5.1 |
+| job-header lines: commit, `cluster:`, `slurm:` geometry, CPU, compiler, OpenMPI, nvcc, GPU, driver, compute capability | DECISIONS (each M5.2–M5.4 entry) | all |
+| `== ... passed, ... failed` summaries of build/test jobs; TF32 check | DECISIONS | M5.2 |
+| `runs/equiv-<B>/report_np<np>_<nodes>n.txt` tables; determinism `cmp` results; sync-check run outcome | DECISIONS | M5.3 |
+| `bench/*_<TAG>_*.csv` and their `.manifest.txt`, `bench/allreduce_*_<TAG>.csv`, as written | `bench/` (committed unchanged) | M5.4 |
+| tables computed from those CSVs | `docs/PROFILE_MPI.md`, speedup tables | M5.4 |
+| `RUNS_DIR/<RUN_NAME>/{log.csv,manifest.txt}` and the curve plot | `docs/runs/<RUN_NAME>/`; the tables above | M5.5, M5.6 |
+| `samples_<step>.txt` from `eval` | `docs/runs/<RUN_NAME>/`; scores in `eval/scores.csv` | M5.6 |
+
+- **speedup.sh.** `scripts/speedup.sh` currently expects the B6.4
+  `machine_id` form (the CUDA id is the serial id plus `" | <GPU>"`).
+  Extending it to the cluster `machine_id` form is part of M5.4 (§7
+  item 7).
+- **Never copy back:** checkpoints (except temporarily, for `eval`),
+  `cluster.env`, whole `slurm-*.out` files, or container or oversubscribed
+  timings.
+
+After copying a run's directory back to `RUNS_DIR` here, plot it and stage
+it for commit. This was dry-run on a container run; the copy into
+`docs/runs/` was removed again, since container runs are never committed.
+
+```bash
+RUNS_DIR=runs/slurm-dryrun RUN=cl_deta_smoke_mpi_np2
+python3 dev_only/plot_log.py "$RUNS_DIR/$RUN/curves.svg" "$RUNS_DIR/$RUN/log.csv"
+mkdir -p "docs/runs/$RUN" && cp "$RUNS_DIR/$RUN"/{log.csv,manifest.txt,curves.svg} "docs/runs/$RUN/"
+```

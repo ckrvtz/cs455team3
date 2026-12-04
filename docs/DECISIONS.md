@@ -5395,3 +5395,60 @@ checkpoint/resume code (a contract change, so it needs approval).
 **Status:** M4.1's DoD is met at V2 (container dry runs). NOT RUN ON THE
 CLUSTER (V4, M5): Slurm itself (`sbatch`, `srun`, `squeue`, `scontrol
 requeue`), multi-node placement and the CUDA jobs are untested.
+
+## 2026-12-04: M4.2 cluster run procedure (`docs/RUNS.md` "Cluster runs (M5)")
+
+**Change.** New `docs/RUNS.md` section "Cluster runs (M5)". It covers the
+order of the M5 jobs with a gate for each step, naming, the determinism
+and sync-check runs, how to choose `max_steps` and `max_minutes`, empty
+tables for the M5.5 and M5.6 results, and what to copy back. No code,
+script or contract change. It was reviewed against ROADMAP_MPI.md §7
+(items 1–10) and §8 (M5.1–M5.7).
+
+**Conventions set here** (documentation only; the team may change them
+before M5):
+- **Bench TAG.** One series per submission:
+  - `<CLUSTER_NAME>` is the main series (largest CPU allocation packed,
+    and the GPU job);
+  - `<CLUSTER_NAME>-spread` is the §7 item 6 placement comparison;
+  - `<CLUSTER_NAME>-gpunode` is serial on a GPU node, if its CPU differs.
+
+  `scripts/speedup.sh` reads the last rows of a file, so one file never
+  mixes geometries.
+- **Run names.** `cl_<purpose>_<preset>_<version>_np<N>`, with purpose
+  `budget<M>`, `full`, `deta`/`detb` or `sync`. Runs are committed under
+  `docs/runs/<RUN_NAME>/`.
+- **Score milestones.** Cluster runs extend `eval/RUBRIC.md`'s
+  `<version>-<preset>-step<step>` with the version `<version>@<cluster>`
+  (`-` in `CLUSTER_NAME` written as `_`), so they never collide with an
+  M2000M milestone.
+- **Fixed-budget runs (M5.5).**
+  - They keep the global batch at 32 (MPI: `--batch_size 32/N`) so the lr
+    is unchanged.
+  - Each version's `max_steps` = floor(0.97 × M × 60,000 / its cluster W-A
+    median ms) (the B6.5 rule).
+  - Runs are never resumed (`--no-requeue`, `--time` = M + 20 min).
+- **Large-dataset runs (M5.6).**
+  - `max_steps` = epochs × the manifest's `steps_per_epoch`, fixed before
+    the first job.
+  - `max_minutes` is per job (`train.sbatch`).
+  - `ckpt_every` = floor(15 × 60,000 / step ms); log every 50 steps,
+    validate every 500.
+  - All settings, including `DATA_DIR`, stay the same across jobs (the
+    checkpoint does not record the training file; M4.1 entry).
+
+**Dry runs** (container; outputs under `runs/`, not recorded as results):
+- The `max_steps` formula on the committed M2000M CSVs reproduces B6.5's
+  G = 9,591 (182.045 ms) and S = 437 (3,987.240 ms).
+- The steps-per-epoch formula gives 56,620 (gB 32, T 256) and 1,811,848
+  (gB 8, T 32). The second equals the dry-run manifest's
+  `# steps_per_epoch:` line.
+- The determinism pair (`train.sbatch`, smoke, np 2, 200 steps,
+  `sync_check_every 1`) printed "log.csv columns 1-7 identical" and
+  "ckpt_latest.bin identical".
+- The plot, copy-back and `log.csv` extraction commands ran as written.
+  The copy into `docs/runs/` was removed.
+
+Every `sbatch` and `eval` line is marked cluster only.
+
+**Status:** M4.2's DoD is met. NOT RUN ON THE CLUSTER.
