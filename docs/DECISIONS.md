@@ -3225,3 +3225,70 @@ NOT RUN, since they need the M2000M machine):
   3,623.4 ms and ±1.2% spread through the script.
 - `bench.sh` rejects a bad `TAG`, 0 runs, a missing binary and an unknown
   workload.
+
+## 2026-12-04: B6.1 preparation: `nvprof` profile script and per-op attribution
+
+**Tool decision: `nvprof`.** On the M2000M machine (reported by the
+teammate):
+- `nsys --version` fails: "Nsight Systems 2025.1.3 hasn't been installed with
+  CUDA Toolkit 12.9";
+- `nvprof --version` works.
+
+Nsight Compute is not used: as far as we know it does not support sm_50,
+and that has not been tested. ROADMAP_CUDA §7 names nsys/ncu; for this GPU,
+nvprof takes their place. Like gprof, it is a dev-time tool, never called
+by `make`, tests or `make dist`.
+
+**Change** (tooling and docs only; no C++ change):
+- **`scripts/profile_cuda.sh`:** W-A (`small`, B=32), shortened to 13 steps
+  as in the serial profile, run three times:
+  1. unprofiled, for the reference median;
+  2. `nvprof` summary;
+  3. `nvprof --print-gpu-trace --csv --demangling off --normalized-time-unit us`.
+
+  It writes `docs/profile/cuda_W-A_nvprof.txt`: a header (command, git, GPU
+  and driver, CPU, nvprof version, bench medians), then the per-op,
+  per-family and per-kernel tables, then the nvprof summary verbatim. Work
+  files go in `runs/profile_cuda/` (gitignored).
+- **`scripts/nvprof_ops.awk`:** the per-op attribution.
+  - **Our kernels** by name, with a quote-aware CSV split.
+  - **Phase** from launch order on the single stream. Forward starts at
+    `embedding_forward_kernel`, backward at `softmax_xent_backward_kernel`.
+    A reduction is the loss in the forward and the grad norm after the
+    backward.
+  - **cuBLAS kernels** by grid z: 1 is matmul, NH is attention (batched
+    over heads). This assumes cuBLAS puts the batch in grid z, so it is
+    checked: the per-step launch counts must equal 3·(4L+1) = 27 matmul
+    GEMMs and 6·B·L = 384 attention GEMMs for W-A. The output prints
+    `attribution check: PASS/FAIL`; on FAIL only the per-kernel table is
+    valid.
+  - **Per-step normalisation** by the step count, checked by exactly one
+    `adamw_kernel` launch per step. The 3 warmup steps launch the same
+    kernels and so do not change the shares.
+- **GPU busy ÷ unprofiled step:** the fraction of the step the GPU is busy.
+  W-A makes 411 cuBLAS GEMM calls per step (from the code: 27 matmul, 384
+  per-batch-row attention calls) and copies two scalars to the host, so this tells
+  whether host overhead matters for B6.2.
+- **`docs/PROFILE_CUDA.md`:** a B6.1 section with the method, the commands
+  and empty result tables. The op table carries a serial-share column for
+  reference.
+
+**Checked here** (no GPU):
+- `nvprof_ops.awk` on a synthetic trace in nvprof's CSV layout
+  (`==PID==` lines, quoted header, units row, mangled names), following
+  the model's launch order for L=1, B=2, NH=4 over 2 steps. Every per-op
+  figure matched a hand sum, for example matmul forward 0.250 ms/step over
+  5 launches. The attribution check passed.
+- **Failure paths:**
+  - one attention GEMM moved to z = 1 → check FAIL;
+  - an out-of-order row → warning;
+  - bad arguments or no header → exit 1.
+- **`profile_cuda.sh` end to end** with the CPU `bench` (`BIN=bin`) and a
+  stand-in `nvprof` that runs the command and writes the synthetic trace:
+  the output file is assembled with every section. Its check reports FAIL,
+  as it should, against W-A's expected 27/384.
+- **Argument checks:** STEPS ≤ 3, a missing binary and a missing nvprof
+  each stop the script.
+- **Not verified:** nvprof's real output format on the GPU machine
+  (columns are found by header name, so column order does not matter), and
+  the grid-z assumption (the PASS/FAIL line checks it).

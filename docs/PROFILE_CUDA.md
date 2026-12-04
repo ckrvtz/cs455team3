@@ -174,3 +174,93 @@ serial kernel, which visits only the causal lower triangle
 Every CUDA timing that includes attention must therefore say
 **"full-tile attention"** until B6.3 (an optional bespoke causal-tile GEMM)
 is measured against it. No timing is recorded yet (NOT RUN ON A GPU).
+
+## B6.1: profile of the W-A step
+
+**Tool: `nvprof`.** On the M2000M machine:
+- `nsys --version` fails: "Nsight Systems 2025.1.3 hasn't been installed
+  with CUDA Toolkit 12.9";
+- `nvprof --version` works.
+
+Nsight Compute (`ncu`) is not used: as far as we know it does not support
+the sm_50 GPU, and that has not been tested. `nvprof` traces every kernel
+launch on sm_50. Like gprof, it is a dev-time tool only.
+
+**How.** `scripts/profile_cuda.sh` (with `scripts/nvprof_ops.awk`) runs the
+W-A workload (`small`, B=32, T=256), shortened to 13 steps as in the serial
+profile, through `bin/cuda-float/bench` three times:
+1. **unprofiled,** for the reference median step;
+2. **under `nvprof`:** the GPU-activity and API summary, kept verbatim in
+   the output;
+3. **under `nvprof --print-gpu-trace`:** every launch with its duration and
+   grid.
+
+The trace is grouped per op, per op family and per kernel, as ms per step
+(total over the 13 steps ÷ 13) and share of total GPU time. The output is
+`docs/profile/cuda_W-A_nvprof.txt`.
+
+**Attribution** (details in `scripts/nvprof_ops.awk`):
+- **Our kernels** are recognised by name.
+- **Phase** comes from launch order on the one stream:
+  - `embedding_forward_kernel` starts the forward;
+  - `softmax_xent_backward_kernel` starts the backward;
+  - a reduction after the backward is the grad norm;
+  - in the forward, a reduction is the loss.
+- **cuBLAS kernels:** grid z = 1 counts as matmul (`gemm_rm`, unbatched);
+  grid z = NH counts as attention (strided-batched over heads). This
+  assumes cuBLAS puts the batch in grid z, so the script checks it:
+  - expected per step: 27 matmul GEMMs (3 × (4L + 1)) and 384 attention
+    GEMMs (6 × B × L);
+  - the output prints the result as `attribution check: PASS/FAIL`;
+  - on FAIL, the matmul/attention split of the cuBLAS time is not valid,
+    but the per-kernel table still is.
+- **Each step counts once:** `adamw_step` must launch exactly once per
+  step, and the script checks this.
+- **The 3 warmup steps are included.** Every step launches the same
+  kernels, so they don't change the shares. The one-time parameter upload
+  is in the HtoD memcpy row, labelled as such.
+- **GPU busy time ÷ unprofiled step time** shows how much of the step the
+  GPU is idle (host launch overhead, synchronising scalar copies).
+
+**Commands** (on the GPU machine, from a clean committed tree):
+
+```bash
+make clean && make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+scripts/profile_cuda.sh        # a few minutes (estimate); writes docs/profile/cuda_W-A_nvprof.txt
+```
+
+Commit the text profile. Then fill in the tables below from it, giving the
+machine, driver and commit.
+
+**Result:** NOT RUN ON A GPU yet.
+
+### Share by op family
+
+| Family | ms/step | Share of GPU time |
+|---|---|---|
+| matmul (cuBLAS GEMMs + bias/dbias kernels) | | |
+| attention (batched GEMMs + softmax row kernels) | | |
+| softmax_xent | | |
+| layernorm | | |
+| optimizer (grad norm, clip, AdamW) | | |
+| gelu, residual, embedding, loss sum | | |
+| memory (memset, memcpy) | | |
+
+### Share by op
+
+| Op | ms/step | Share | Serial share (`docs/PROFILE.md`) |
+|---|---|---|---|
+| `matmul_backward` | | | 56.9% |
+| `matmul_forward` | | | 24.5% |
+| `softmax_xent_forward` | | | 6.1% |
+| `attention_backward` | | | 4.3% |
+| `attention_forward` | | | 2.3% |
+| `softmax_xent_backward` | | | 1.6% |
+| `gelu_forward` + `gelu_backward` | | | 1.6% |
+| `layernorm_forward` + `layernorm_backward` | | | 1.4% |
+
+- The serial shares are of gprof-sampled CPU time (Xeon, `docs/PROFILE.md`).
+  The CUDA shares are of GPU kernel time. Both rank where time goes; they
+  are not compared as times.
+- **Findings and B6.2 candidates:** to be written from the profile. The
+  ranking chooses which bespoke kernels B6.2 optimizes.

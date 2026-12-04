@@ -524,6 +524,19 @@ It builds `make MODE=profile` (the release flags plus `-pg`, in
 `bin/profile-float/`; never used by `make test` or `make dist`). The
 analysis is in [`docs/PROFILE.md`](docs/PROFILE.md).
 
+```bash
+scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) -> docs/profile/cuda_W-A_nvprof.txt; not yet run on the GPU
+```
+
+- **Tool:** `nvprof`, which works on the M2000M (sm_50). Nsight Systems is
+  not installed with its CUDA 12.9.
+- **Needs** a built `bin/cuda-float/bench` (`make BACKEND=cuda`).
+- **Output:** per-op, per-family and per-kernel GPU time, then nvprof's
+  summary. The analysis goes in
+  [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md) (B6.1).
+- **Checked here only** with a stand-in `nvprof` and a synthetic trace,
+  since the development container has no GPU.
+
 ## Long runs
 
 Real training runs and their results are recorded in
@@ -552,7 +565,7 @@ include/tslm/   public headers (ops.h, model.h, layout.h, backend.h, comm.h, ...
 src/            library: common/ backend/ comm/ ops/ model/ optim/ data/ train/
 apps/           command-line tools (thin main()s)
 tests/          unit tests (test_*.cpp), golden data, and a 208 KB real-data fixture (tests/fixtures/)
-configs/        presets       scripts/  data download, bench.sh, speedup.sh, profile.sh
+configs/        presets       scripts/  data download, bench.sh, speedup.sh, profile.sh, profile_cuda.sh
 eval/           fixed prompts, scoring rubric and scores template       bench/  committed benchmark CSVs
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
                 HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md
