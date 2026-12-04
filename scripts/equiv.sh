@@ -146,6 +146,7 @@ say "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)  git: $(git rev-parse --short HEAD 2>/
 say "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
 if [ "$EQUIV_B" = cuda ] || [ "$EQUIV_B" = mpi_cuda ]; then
     say "gpu: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || echo 'nvidia-smi unavailable')"
+    say "nvcc: $("${NVCC:-nvcc}" --version 2>/dev/null | tail -n 1 || echo 'nvcc unavailable')"
 fi
 if [ "$MPI_SIDE" = 1 ]; then
     say "mpi: $("${MPIRUN:-mpirun}" --version 2>/dev/null | head -n 1); host $(hostname -s 2>/dev/null || echo '?'), $(nproc 2>/dev/null || echo '?') cores; launcher: ${B_LAUNCH[*]} (MPIRUN=${MPIRUN:-mpirun}, MPIRUN_FLAGS=${MPIRUN_FLAGS:-}, MPI_TIMEOUT=$MPI_TIMEOUT s)"
