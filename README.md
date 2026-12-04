@@ -26,7 +26,9 @@ are in [`CLAUDE.md`](CLAUDE.md).
   cross-entropy and attention (B3.1–B4.2). B5 passes on the M2000M: the whole
   CUDA suite, sanitizers, the serial-vs-CUDA protocol (`make equiv`, with
   cross-build resume) and the CUDA apps. With P5.3 signed off, the B5.4 result
-  counts (D-B9). Next are the CUDA benchmarks and profile (B6).
+  counts (D-B9). B6.4 benchmarks on the M2000M laptop: CUDA is 18.9× the
+  serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
+  (`docs/PROFILE_CUDA.md`). Next are the kernel optimizations (B6.2).
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -491,7 +493,7 @@ scripts/bench.sh W-A        # small, 50 steps, B=32, 3 runs (about 10 min serial
 ### Speedup table (B6.4)
 
 ```bash
-scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU machine; not yet run
+scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU machine
 ```
 
 - Prints a Markdown serial-vs-CUDA table (median step, spread, speedup,
@@ -501,9 +503,10 @@ scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU 
   dirty build.
 - The GPU-machine procedure and the results table are in
   [`docs/RUNS.md`](docs/RUNS.md) (B6.4).
-- **Not yet run on real CSVs:** the GPU benchmarks are pending. The script
-  was checked here on a tagged serial W-C run paired with synthetic CUDA
-  rows, plus its error cases.
+- **Result** (2026-12-03, i7-6820HQ serial vs Quadro M2000M CUDA, same
+  laptop, CUDA attention full-tile): W-A **18.9×**, W-B **23.1×**,
+  W-C **9.4×**, every spread within ±3%. Rows are in
+  `bench/serial_i7-6820HQ_W-*.csv` and `bench/cuda_W-*.csv`.
 
 ### Op benchmark: matmul (developers)
 
@@ -558,7 +561,7 @@ It builds `make MODE=profile` (the release flags plus `-pg`, in
 analysis is in [`docs/PROFILE.md`](docs/PROFILE.md).
 
 ```bash
-scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) -> docs/profile/cuda_W-A_nvprof.txt; not yet run on the GPU
+scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) -> docs/profile/cuda_W-A_nvprof.txt (about 10 s on the M2000M)
 ```
 
 - **Tool:** `nvprof`, which works on the M2000M (sm_50). Nsight Systems is
@@ -567,8 +570,8 @@ scripts/profile_cuda.sh     # CUDA: nvprof profile of the W-A step (13 steps) ->
 - **Output:** per-op, per-family and per-kernel GPU time, then nvprof's
   summary. The analysis goes in
   [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md) (B6.1).
-- **Checked here only** with a stand-in `nvprof` and a synthetic trace,
-  since the development container has no GPU.
+- **Result** (M2000M, B6.1): matmul 44.6% of GPU time (cuBLAS), softmax +
+  cross-entropy 28.2%, attention 15.2%. The GPU is busy for the whole step.
 
 ## Long runs
 

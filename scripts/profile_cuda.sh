@@ -39,11 +39,15 @@ command -v "$NVPROF" > /dev/null || { echo "'$NVPROF' not found (set NVPROF=/pat
 cfg() { sed -n "s/^$1=//p" "$CONFIG" | tail -1; }
 L=$(cfg n_layer)
 NH=$(cfg n_head)
-[[ -n "$L" && -n "$NH" ]] || { echo "cannot read n_layer/n_head from $CONFIG" >&2; exit 1; }
+TIED=$(cfg tie_embeddings)
+[[ -n "$L" && -n "$NH" && -n "$TIED" ]] || { echo "cannot read n_layer/n_head/tie_embeddings from $CONFIG" >&2; exit 1; }
 # Per step: 4 matmuls per layer + the head, each one GEMM forward and two
 # backward; attention 2 strided-batched GEMMs per batch row forward, 4 backward.
 EXP_MM=$((3 * (4 * L + 1)))
 EXP_ATT=$((6 * BATCH * L))
+# AdamW runs once per parameter tensor (src/optim/optim.cpp): wte, wpe, 12 per
+# layer, lnf_g, lnf_b, plus head_w when untied (src/model/layout.cpp).
+EXP_ADAMW=$((12 * L + 4 + (TIED == 0 ? 1 : 0)))
 
 mkdir -p "$WORK" "$(dirname "$OUT")"
 rm -f "$WORK"/*.csv "$WORK"/*.txt "$WORK"/*.log
@@ -57,7 +61,7 @@ echo "== 3/3 nvprof GPU trace"
 "$NVPROF" --print-gpu-trace --csv --demangling off --normalized-time-unit us --log-file "$WORK/trace.csv" \
   "${CMD[@]}" --out "$WORK/trace_run.csv" > "$WORK/trace_run.log" 2>&1
 
-awk -f "$HERE/nvprof_ops.awk" -v steps="$STEPS" -v nh="$NH" -v exp_mm="$EXP_MM" -v exp_att="$EXP_ATT" \
+awk -f "$HERE/nvprof_ops.awk" -v steps="$STEPS" -v nh="$NH" -v batch="$BATCH" -v exp_adamw="$EXP_ADAMW" -v exp_mm="$EXP_MM" -v exp_att="$EXP_ATT" \
   "$WORK/trace.csv" > "$WORK/ops.txt"
 
 median() { tail -n 1 "$1" | cut -d, -f7; }

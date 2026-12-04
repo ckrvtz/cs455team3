@@ -3561,3 +3561,105 @@ warnings.
   the whole run. No README number was changed.
 - The W-A/W-C CSVs name the cloud Xeon, as §14 requires. A same-machine
   serial baseline for the CUDA speedups is B6.4's job.
+
+## 2026-12-03: B6.4 serial vs CUDA benchmarks on the M2000M machine
+
+**Machine:** one laptop.
+- CPU: i7-6820HQ @ 2.70GHz, 8 threads, 15 GB. g++ 16.2.1;
+  `intel_pstate` `powersave` (dynamic), turbo on, AC power.
+- GPU: Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), nvcc 12.9.86,
+  CUDA runtime 12.9.
+
+**Procedure:** exactly the `docs/RUNS.md` B6.4 commands.
+- Clean checkout `e20ad74`; `make clean`, then both builds, 0 warnings.
+- For each of W-C, W-A and W-B: `VERSION=cuda BIN=bin/cuda-float
+  scripts/bench.sh`, then `TAG=i7-6820HQ scripts/bench.sh`, 3 runs each.
+- The GPU was idle (P8, 47 °C) before. Wall time 23 min.
+
+**Result** (`scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B
+W-C`, exit 0). Every spread is within ±3% and every row comes from
+`e20ad74bbe22` without `-dirty`. CUDA attention is full-tile; serial is the
+causal triangle.
+
+| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup |
+|---|---|---|---|
+| W-A | 3987.2 (±1.3%) | 210.5 (±0.0%) | 18.9× |
+| W-B | 11463.0 (±0.4%) | 496.4 (±0.1%) | 23.1× |
+| W-C | 27.7 (±1.0%) | 2.9 (±0.2%) | 9.4× |
+
+**Notes.**
+- **Consistent with earlier runs:**
+  - The serial W-A median (3,987 ms) agrees with the P5.2 log's 3.95 s/step
+    on this machine.
+  - The CUDA W-A median (210.5 ms) agrees with the B5.5 tooling check's
+    210 ms/step.
+- **Not comparable with the Xeon:** the i7's serial W-A is 10% slower than
+  the reference Xeon's 3,623 ms (`bench/serial_W-A.csv`). The two are
+  different machines, and B6.4 speedups use only the i7 rows.
+- **W-C is launch- and latency-bound:** B=4, T=32, 2.9 ms per step. Its
+  9.4× says little about kernel throughput.
+- **Peak MB columns differ in kind:** serial is `ru_maxrss`, CUDA is
+  `dev_peak_bytes()` (`src/train/bench.cpp`).
+- The CSVs and their manifests (12 files) are committed.
+
+## 2026-12-03: B6.1 W-A profile on the M2000M; cuBLAS attribution by launch order
+
+**Run:** `scripts/profile_cuda.sh` on the M2000M machine.
+- GPU: Quadro M2000M, driver 580.178.04, nvprof 12.9.79. CPU: i7-6820HQ.
+- `bin/cuda-float` was rebuilt from scratch at `f9914ea`, nvcc 12.9.86,
+  0 warnings.
+- The output, `docs/profile/cuda_W-A_nvprof.txt`, is committed. The
+  analysis is in `docs/PROFILE_CUDA.md` (B6.1).
+
+**The prepared attribution failed on the GPU** (first run, same binary):
+- **Grid z:** cuBLAS's unbatched SGEMM kernels also use grid z (3, 4, 16,
+  32, 64 for W-A's shapes), so "z = 1 is matmul, z = NH is attention" was
+  wrong. Per step it counted 3 launches with z = 1 (27 expected) and 386
+  with z = 4 (384 expected). The script's own check said FAIL, and 63.0 ms
+  per step was left "unattributed".
+- **AdamW:** the step check expected one `adamw_kernel` launch per step.
+  `src/optim/optim.cpp` launches it once per parameter tensor, 28 per step
+  for W-A, so it reported MISMATCH.
+
+**Fix** (`scripts/nvprof_ops.awk`, `scripts/profile_cuda.sh`; tooling only,
+no C++ change):
+- **Attribution by launch order** (`src/ops/attention_cuda.cu`):
+  - The B cuBLAS launches directly before and after `causal_softmax_kernel`,
+    and the 2B before and after `causal_softmax_backward_kernel`, are
+    attention.
+  - Every other cuBLAS launch is a matmul GEMM.
+  - A short or interrupted window counts as a violation.
+  - The 27/384 count check stays, with 0 violations now also required.
+- **AdamW:** expected launches = 12L + 4 per step (+1 untied), from
+  `src/model/layout.cpp`. `profile_cuda.sh` derives it from the config and
+  also passes B.
+- **Checks:**
+  - On the real trace: PASS (27.00 / 384.00, 0 violations; AdamW 28 per
+    step). The cuBLAS total is unchanged by the re-split: 114.53 ms per step
+    before and after.
+  - **Failure paths, on edited copies of the real trace:**
+    - one attention GEMM removed → FAIL, 1 violation;
+    - a memset inserted after a softmax kernel → FAIL, 1 violation;
+    - a wrong AdamW count → MISMATCH;
+    - missing `-v batch`/`exp_adamw` → exit 1.
+  - **Not rerun:** the B6.1-preparation synthetic trace. It is not in the
+    repo.
+
+**Result** (unprofiled median 210.730 ms; GPU busy 213.155 ms per step):
+
+| Family | Share of GPU time |
+|---|---|
+| matmul | 44.6% (cuBLAS 90.257 ms) |
+| softmax_xent | 28.2% (`softmax_xent_forward` alone 45.318 ms, 21.3%) |
+| attention | 15.2% |
+| everything else | under 4% each |
+
+- The GPU is busy for the whole step, so host launch overhead is not a
+  B6.2 target.
+- **B6.2 candidates, in order:**
+  1. `softmax_xent_forward`: about 2× the estimated bandwidth bound;
+     FP64 sum/divide suspected, not measured.
+  2. the attention GEMM call batching;
+  3. the memsets;
+  4. LayerNorm;
+  5. `embedding_dwte`.
