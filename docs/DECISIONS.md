@@ -3370,3 +3370,83 @@ cost the slower serial build a larger share of its budget.
 
 Each has an empty results table. The full-data runs use the full
 `data/vocab_map.txt`, not the P5.2 subset's.
+
+## 2026-12-04: B6.3 (optional) causal-tile attention, `bench_attention`
+
+**Change.**
+- **Code:** a bespoke batched GEMM with causal modes, and
+  `causal::attention_forward/backward` on it, in
+  `src/ops/attention_causal_cuda.cu`, declared in
+  `include/tslm/attention_causal.h` (namespace `tslm::causal`). Method and
+  GPU commands are in `docs/PROFILE_CUDA.md` (B6.3).
+- **Benchmark:** a new dev tool `bench_attention`
+  (`apps/bench_attention.cpp`, `include/tslm/attention_bench.h`,
+  `src/train/attention_bench.cpp`), in every build.
+
+**Decisions:**
+- **Not used by the model (D-B2).** As with the B2.3 tiled matmul:
+  - the model's attention stays on cuBLAS full-tile;
+  - `ops.h` is unchanged, and `attention_causal.h` is not a contract header;
+  - the `.cu` exists only in CUDA builds, compiled by the existing
+    `src/*/*_cuda.cu` rule.
+- **Shared softmax kernels.** The two masked-softmax row kernels stay in
+  `attention_cuda.cu`. Two launchers, `ops::detail::causal_softmax` and
+  `causal_softmax_backward`, declared in the internal
+  `src/ops/attention_softmax.cuh`, let both versions run the same kernels.
+  - `ops::attention_*` behave exactly as before; only the launch moved into
+    the launchers.
+  - A timing difference between the versions is therefore the GEMMs alone.
+- **What makes skipping safe.** Both row kernels read row t only at
+  t2 ≤ t and write exact zeros above the diagonal. Hence:
+  - an `att` or `datt` tile that `OUT_LOWER` never writes is never read and
+    ends up 0;
+  - `att` and `dpre` are exactly 0 above the diagonal, so the terms the
+    `K_LE_ROW` and `K_GE_ROW` modes skip are exact zeros.
+- **Exactness.** The `K_*` modes give the bits of `Mode::NONE`, because
+  adding an exact 0 by FMA leaves the accumulator unchanged (an exactly zero
+  sum could differ only in its sign). Against cuBLAS, only the summation
+  order differs, so the tolerance is the attention one (rel-L2 ≤ 1e-5), not
+  a looser one.
+- **One launch over all heads.** Grid z = B·NH, with per-operand batch and
+  head strides, where the cuBLAS version makes one call per batch row.
+- **Tiles:** 64 rows; 32 or 64 columns (32 when N ≤ 32, i.e. the T × hs
+  products at hs = 32); k-step 16; 256 threads, each with 4 × (BN/16)
+  register accumulators in ascending-k FMA order (D-B3); rows padded by 2.
+  These are chosen for simplicity and correctness, not tuned.
+- **Benchmark.** `bench_attention --impl cublas|causal`, default `cublas`.
+  - Times `attention_forward` and `attention_backward` at one shape: one
+    W-A layer by default.
+  - Writes its own CSV (`version,device,machine_id,git_hash,B,T,C,NH,
+    warmup,reps,fwd_median_ms,bwd_median_ms`). Causal rows have
+    `version=cuda_causal`.
+  - Every other build refuses `--impl causal` with
+    `exists only in the CUDA build`.
+- **Tests:**
+  - The new CUDA-only `test_attention_causal_cuda` and the new
+    `test_attention_bench` (every build) give 37 test programs in CUDA
+    builds and 34 in the CPU build (182 test cases).
+  - `test_equiv_ops`: the attention sweeps became templates over the op, and
+    the CUDA build adds the rows `causal_attention_forward` and
+    `causal_attention_backward`. The existing `attention_forward` and
+    `attention_backward` rows are unchanged.
+  - `make sanitize` stage 4 now racechecks `test_attention_causal_cuda` as
+    well as `test_matmul_tiled_cuda`, with no kernel excluded.
+
+**Status.**
+- **Built and checked here** (cloud dev container, nvcc 12.0, compile only):
+  - all three CUDA configurations (release, `REAL=double`, `MODE=debug`)
+    and every test binary compile warning-free;
+  - `ptxas -v` reports 0 spills (float: 39–61 registers; double: up to 120);
+  - `make test` passes 34/34, and `test_attention_bench` is clean under
+    `MODE=debug` (ASan/UBSan).
+- **Host simulation of the kernel's indexing:** a throwaway program
+  (scratchpad, not committed) transcribed the kernel's load, store, compute
+  and skip logic per barrier phase. It checked 768 problems against a
+  direct triple loop (every mode and transpose, T up to 256, hs up to 100):
+  - every shared-tile element is written exactly once per k-step;
+  - no padding or skipped element changed;
+  - 767 of the 768 problems were within rel-L2 1e-5. The other is a
+    single-element sum of 100 terms at rel 1.5e-5: float rounding against
+    a double reference, not an indexing error.
+- **NOT RUN ON A GPU:** equivalence, the new test, sanitize and the timings
+  wait for the M2000M run.

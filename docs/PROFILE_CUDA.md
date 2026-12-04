@@ -172,8 +172,9 @@ serial kernel, which visits only the causal lower triangle
 (`docs/PROFILE.md`).
 
 Every CUDA timing that includes attention must therefore say
-**"full-tile attention"** until B6.3 (an optional bespoke causal-tile GEMM)
-is measured against it. No timing is recorded yet (NOT RUN ON A GPU).
+**"full-tile attention"**: the model always uses it (D-B2). The optional
+causal-tile version (B6.3, below) is a separate comparison and never
+replaces it in a model timing.
 
 ## B6.1: profile of the W-A step
 
@@ -264,3 +265,85 @@ machine, driver and commit.
   are not compared as times.
 - **Findings and B6.2 candidates:** to be written from the profile. The
   ranking chooses which bespoke kernels B6.2 optimizes.
+
+## B6.3 (optional): causal-tile attention against cuBLAS full-tile
+
+**What.** `causal::attention_forward/backward`
+(`src/ops/attention_causal_cuda.cu`, `include/tslm/attention_causal.h`).
+These have the `ops.h` attention semantics and the same masked-softmax
+kernels as the model's attention (`src/ops/attention_softmax.cuh`). The
+difference is that their five products run on a bespoke batched GEMM that
+skips the causal zeros:
+- **`OUT_LOWER`** (scores `Q·Kᵀ` and `datt = dY·Vᵀ`): output tiles entirely
+  above the diagonal are not computed. With 64×64 tiles at T = 256, 10 of
+  the 16 tiles run.
+- **`K_LE_ROW`** (`att·V`, `dQ = dpre·K`): a 64-row tile's k loop stops
+  after its last row.
+- **`K_GE_ROW`** (`dV = attᵀ·dY`, `dK = dpreᵀ·Q`): the k loop starts at the
+  tile's first row.
+
+Each product is one launch over all B·NH heads (grid z), where the cuBLAS
+version makes one strided-batched call per batch row (B = 32 calls per
+product). The model keeps the cuBLAS attention (D-B2); this version is a
+comparison for the report, like B2.3.
+
+**Expected effect, not measured.**
+- At T = 256 the skipped work is 6/16 of the full-tile arithmetic. 64-row
+  tiles still do 1.25× the exact triangle (0.502 of T²).
+- Against that saving, the bespoke GEMM is simpler than cuBLAS: 4 × 2 or
+  4 × 4 outputs per thread, against B2.3's 8 × 8. Its per-flop speed is
+  unknown until measured; B2.3's tiled GEMM ran its forward at 0.66× cuBLAS.
+- The scores and `att·V` GEMMs have K or N = hs = 32, so they are dominated
+  by reading and writing `att`, which both versions do in full. The
+  softmax kernels are shared, so their time is identical in both versions.
+
+**Tests** (CUDA builds only, except `test_attention_bench`):
+- **`test_equiv_ops`** adds `causal_attention_forward` (out, att, the
+  exact-zero upper triangle) and `causal_attention_backward` (dQ, dK, dV).
+  It uses the attention sweep and tolerances (rel-L2 ≤ 1e-5) against the
+  serial kernels, with NaN-filled out, att and scratch, and a repeat
+  bit-identity check.
+- **`tests/test_attention_causal_cuda.cu`:**
+  - `Mode::NONE` against a double host reference (all transposes, batched
+    strides, padding untouched);
+  - each causal mode against `NONE`: `K_*` bit-identical; `OUT_LOWER`
+    bit-identical in computed tiles, with skipped tiles untouched;
+  - op-level causality (memcmp of out and att rows ≤ t0 after perturbing
+    positions > t0);
+  - repeat bit-identity;
+  - argument checks.
+- **`make BACKEND=cuda sanitize`:** stage 4 racechecks this test with no
+  kernel excluded (the `kns=gemm` exclusion of stage 3 would skip
+  `gemm_tiled_batched_kernel` in `test_equiv_ops`).
+
+**How.** On the GPU machine, from a clean build, interleaving the two
+versions so that both see the same clock state (`bench_attention`,
+`include/tslm/attention_bench.h`; median of 10 after 3 warmup calls):
+
+```bash
+make clean && make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14
+for i in 1 2 3; do
+  bin/cuda-float/bench_attention --impl causal --out bench/attention_cuda.csv
+  bin/cuda-float/bench_attention --out bench/attention_cuda.csv
+  bin/cuda-float/bench_attention --impl causal --C 256 --NH 8 --out bench/attention_cuda.csv
+  bin/cuda-float/bench_attention --C 256 --NH 8 --out bench/attention_cuda.csv
+done
+```
+
+- The defaults are one W-A attention layer (B = 32, T = 256, C = 128,
+  NH = 4). `--C 256 --NH 8` is a base layer.
+- The causal rows have `version=cuda_causal`; the cuBLAS (full-tile) rows
+  have `version=cuda`.
+- Commit `bench/attention_cuda.csv` and fill in the table from it (the
+  median of the three runs).
+
+**Result:** NOT RUN ON A GPU. The code compiles warning-free in the cloud
+container (nvcc 12.0, compile only; `ptxas -v` reports 0 spills), and
+nothing is timed yet.
+
+| Machine | Shape | Op | Full-tile (cuBLAS) ms | Causal-tile ms | Causal / full-tile speedup | CSV |
+|---|---|---|---|---|---|---|
+| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | forward | | | | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | W-A layer (C=128, NH=4) | backward | | | | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | forward | | | | `bench/attention_cuda.csv` |
+| M2000M, driver 580.178.04 | base layer (C=256, NH=8) | backward | | | | `bench/attention_cuda.csv` |

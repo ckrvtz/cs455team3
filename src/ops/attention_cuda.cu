@@ -88,6 +88,7 @@
 
 #include "blas_cuda.cuh"
 #include "cuda_common.cuh"
+#include "attention_softmax.cuh"
 
 namespace tslm {
 namespace ops {
@@ -152,6 +153,23 @@ unsigned att_grid(size_t rows) {
 
 }  // namespace
 
+// Launchers shared with causal::attention_* (attention_softmax.cuh, B6.3).
+namespace detail {
+
+void causal_softmax(real_t* att, size_t rows, size_t T) {
+    if (rows == 0) return;
+    causal_softmax_kernel<<<att_grid(rows), cuda::ELEMENTWISE_BLOCK>>>(att, rows, T);
+    CUDA_LAUNCH_CHECK();
+}
+
+void causal_softmax_backward(real_t* d, const real_t* att, size_t rows, size_t T) {
+    if (rows == 0) return;
+    causal_softmax_backward_kernel<<<att_grid(rows), cuda::ELEMENTWISE_BLOCK>>>(d, att, rows, T);
+    CUDA_LAUNCH_CHECK();
+}
+
+}  // namespace detail
+
 void attention_forward(real_t* out, real_t* att, const real_t* qkv, int B, int T, int C, int NH) {
     if (B <= 0 || T <= 0 || C <= 0) return;
     CHECK(NH > 0 && C % NH == 0, "attention_forward: C=%d not divisible by NH=%d", C, NH);
@@ -168,8 +186,7 @@ void attention_forward(real_t* out, real_t* att, const real_t* qkv, int B, int T
     }
 
     const size_t rows = size_t(B) * size_t(NH) * Ts;
-    causal_softmax_kernel<<<att_grid(rows), cuda::ELEMENTWISE_BLOCK>>>(att, rows, Ts);
-    CUDA_LAUNCH_CHECK();
+    detail::causal_softmax(att, rows, Ts);
 
     for (int b = 0; b < B; ++b) {
         const real_t* v = qkv + size_t(b) * Ts * 3 * Cs + 2 * Cs;
@@ -204,8 +221,7 @@ void attention_backward(real_t* dqkv, real_t* scratch, const real_t* dout, const
 
     // Stage 2: softmax backward in place in scratch, exact zeros above the diagonal.
     const size_t rows = size_t(B) * size_t(NH) * Ts;
-    causal_softmax_backward_kernel<<<att_grid(rows), cuda::ELEMENTWISE_BLOCK>>>(scratch, att, rows, Ts);
-    CUDA_LAUNCH_CHECK();
+    detail::causal_softmax_backward(scratch, att, rows, Ts);
 
     // Stage 3: dQ += scale dpre K;  dK += scale dpre^T Q.
     for (int b = 0; b < B; ++b) {

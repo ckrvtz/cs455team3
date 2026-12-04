@@ -40,6 +40,7 @@
 #include "tslm/ops.h"
 #include "tslm/rng.h"
 #if defined(TSLM_BACKEND_CUDA)
+#include "tslm/attention_causal.h"
 #include "tslm/matmul_tiled.h"
 #endif
 #include "tslm_ref/ops_ref.h"
@@ -613,12 +614,15 @@ std::vector<AttCase> attention_cases() {
     return cases;
 }
 
-TEST(attention_forward) {
-    run_sweep([] {
+// fwd has the signature of ops::attention_forward (the cuBLAS op, or the B6.3
+// causal-tile causal::attention_forward).
+template <class Fwd>
+void attention_fwd_sweep(const char* name, Fwd fwd) {
+    run_sweep([&] {
         Table table;
-        Row& fo = table.add("attention_forward", "out", Row::REL_L2, 1e-5);
-        Row& fa = table.add("attention_forward", "att", Row::REL_L2, 1e-5);
-        Row& fz = table.add("attention_forward", "att_up", Row::EXACT, 0);  // upper triangle exactly 0
+        Row& fo = table.add(name, "out", Row::REL_L2, 1e-5);
+        Row& fa = table.add(name, "att", Row::REL_L2, 1e-5);
+        Row& fz = table.add(name, "att_up", Row::EXACT, 0);  // upper triangle exactly 0
         Rng rng(1009);
         for (const AttCase& c : attention_cases()) {
             const int B = c.B, T = c.T, C = c.C, NH = c.NH;
@@ -636,7 +640,7 @@ TEST(attention_forward) {
                 // NaN-filled outputs: every element must be written.
                 const real_t nan = std::numeric_limits<real_t>::quiet_NaN();
                 DevBuf<real_t> d_out(Vec(BT * C, nan)), d_att(Vec(A, nan));
-                ops::attention_forward(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
+                fwd(d_out.ptr(), d_att.ptr(), d_qkv.ptr(), B, T, C, NH);
                 go[rep] = d_out.to_host();
                 ga[rep] = d_att.to_host();
             }
@@ -653,12 +657,13 @@ TEST(attention_forward) {
     });
 }
 
-TEST(attention_backward) {
-    run_sweep([] {
+template <class Bwd>
+void attention_bwd_sweep(const char* name, Bwd bwd) {
+    run_sweep([&] {
         Table table;
-        Row& bq = table.add("attention_backward", "dQ", Row::REL_L2, 1e-5);
-        Row& bk = table.add("attention_backward", "dK", Row::REL_L2, 1e-5);
-        Row& bv = table.add("attention_backward", "dV", Row::REL_L2, 1e-5);
+        Row& bq = table.add(name, "dQ", Row::REL_L2, 1e-5);
+        Row& bk = table.add(name, "dK", Row::REL_L2, 1e-5);
+        Row& bv = table.add(name, "dV", Row::REL_L2, 1e-5);
         Rng rng(1009);
         for (const AttCase& c : attention_cases()) {
             const int B = c.B, T = c.T, C = c.C, NH = c.NH;
@@ -678,7 +683,7 @@ TEST(attention_backward) {
             Vec gd[2];
             for (int rep = 0; rep < 2; ++rep) {
                 DevBuf<real_t> d_dqkv(dqkv0), d_scratch(Vec(A, std::numeric_limits<real_t>::quiet_NaN()));
-                ops::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), d_dout.ptr(), d_qkv.ptr(), d_att_ref.ptr(), B,
+                bwd(d_dqkv.ptr(), d_scratch.ptr(), d_dout.ptr(), d_qkv.ptr(), d_att_ref.ptr(), B,
                                         T, C, NH);
                 gd[rep] = d_dqkv.to_host();
             }
@@ -690,6 +695,18 @@ TEST(attention_backward) {
         }
     });
 }
+
+TEST(attention_forward) { attention_fwd_sweep("attention_forward", ops::attention_forward); }
+TEST(attention_backward) { attention_bwd_sweep("attention_backward", ops::attention_backward); }
+
+#if defined(TSLM_BACKEND_CUDA)
+// B6.3 (optional): the causal-tile attention (include/tslm/attention_causal.h)
+// against the serial kernels, same cases and tolerances, including the
+// exact-zero upper triangle of att (its skipped tiles are written only by the
+// softmax kernel) and the NaN-filled out/att/scratch. CUDA build only.
+TEST(causal_attention_forward) { attention_fwd_sweep("causal_attention_forward", causal::attention_forward); }
+TEST(causal_attention_backward) { attention_bwd_sweep("causal_attention_backward", causal::attention_backward); }
+#endif
 
 // ---- softmax + cross-entropy (HANDOFF: losses max rel 1e-6; probs and
 // dlogits rel-L2 1e-6) --------------------------------------------------------

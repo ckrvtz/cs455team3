@@ -46,7 +46,7 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 33 test programs in about a minute (51–73 s on
+- **`make test`** runs all 34 test programs in about a minute (51–73 s on
   an already-built tree, of which `test_equiv_ops` is 34–41 s), including the
   gradient check, the PyTorch golden comparisons, the overfit and smoke
   training tests, and `test_equiv_ops` (every op against the serial
@@ -194,10 +194,11 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
-  make BACKEND=cuda test            # all 35 test programs on the GPU (about 4 min on the M2000M)
+  make BACKEND=cuda test            # all 37 test programs on the GPU (the 35 before B6.3: about 4 min on the M2000M)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
   make BACKEND=cuda sanitize        # memcheck over every test, synccheck and racecheck on
-                                    # test_equiv_ops, racecheck on test_matmul_tiled_cuda (about 8 min)
+                                    # test_equiv_ops, racecheck on test_matmul_tiled_cuda and
+                                    # test_attention_causal_cuda (about 8 min before B6.3)
   ```
 
   The CUDA apps take the same options as the serial ones (run on the
@@ -229,9 +230,11 @@ make clean               # remove build/, bin/, dist/
     check and the overfit, smoke, determinism and resume tests, and so does
     the serial-vs-CUDA protocol (`make equiv`, B5.4).
     `test_equiv_ops` prints the worst error of each op against the serial
-    kernels. CUDA builds add two programs,
-    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1) and
-    `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3), for 35 in all.
+    kernels. CUDA builds add three programs,
+    `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1),
+    `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3) and
+    `test_attention_causal_cuda` (the optional causal-tile attention, B6.3;
+    not yet run on the GPU), for 37 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at
@@ -524,6 +527,25 @@ bin/cuda-float/bench_matmul --impl tiled --out bench/matmul_tiled_cuda.csv   # t
   `bench/matmul_tiled_cuda.csv`). Other builds refuse it
   (`bin/bench_matmul --impl tiled` aborts with "exists only in the CUDA
   build").
+
+### Op benchmark: attention (developers)
+
+```bash
+bin/bench_attention --B 2 --T 64 --out runs/attention_bench.csv   # serial (triangular) attention at a reduced shape
+```
+
+- Times `attention_forward` and `attention_backward` alone at one shape
+  (default one W-A layer: `--B 32 --T 256 --C 128 --NH 4`; also `--warmup
+  --reps --seed --machine_id`) and appends one row to the CSV: median ms
+  of each, device, machine and git hash.
+- `--impl causal` (CUDA build only; optional task B6.3) times the
+  causal-tile attention (`include/tslm/attention_causal.h`) instead of the
+  model's cuBLAS full-tile one; its rows have `version=cuda_causal`. It is a
+  comparison for the report, not used by the model. Other builds refuse it
+  (`bin/bench_attention --impl causal` aborts with "exists only in the CUDA
+  build"). The CUDA commands (`bin/cuda-float/bench_attention`, both
+  `--impl` values) are in [`docs/PROFILE_CUDA.md`](docs/PROFILE_CUDA.md)
+  (B6.3); not yet run on the GPU.
 
 ### Profiling (developers)
 
