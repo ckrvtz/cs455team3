@@ -123,6 +123,8 @@ have_header {
     if (name ~ /softmax_xent_backward_kernel/) { phase = "bwd"; add("softmax_xent_backward", "softmax_xent", us); next }
     if (name ~ /softmax_xent_forward_kernel/) { add("softmax_xent_forward", "softmax_xent", us); next }
     if (name ~ /embedding_dw(te|pe)_kernel/)  { add("embedding_backward", "embedding", us); next }
+    # M3.5 (D-M16): the token-grouped dwte path (key sort, then segments).
+    if (name ~ /embedding_cuda_cu.*(sort_tile|merge_global|merge_tile|dwte_segment)_kernel/) { add("embedding_backward", "embedding", us); next }
     if (name ~ /causal_softmax_backward_kernel/) { add("attention_backward: softmax row kernel", "attention", us); next }
     if (name ~ /causal_softmax_kernel/)       { add("attention_forward: softmax row kernel", "attention", us); next }
     if (name ~ /layernorm_forward_kernel/)    { add("layernorm_forward", "layernorm", us); next }

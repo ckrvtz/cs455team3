@@ -656,7 +656,7 @@ done
 - **Numerics.** Still bit-exact vs serial, deterministic, no atomics.
 - **Estimate (from B6.2's candidate table, not measured):** about 4 ms per step saved.
 
-**Measurement (B6.2 procedure, on the M2000M; NOT RUN ON A GPU yet).**
+**Measurement (B6.2 procedure, on the M2000M).**
 - **Before:** the parent commit `3cbf3f4`, with
   `docs/profile/cuda_W-A_nvprof_m35_before.txt` and
   `bench/cuda_pre-m35_W-{A,B}.csv`.
@@ -669,7 +669,39 @@ done
   later edits to `cuda_common.cuh` and `train.cpp`, so they are not a clean
   "before".
 
-**Results:** none yet. Filled in from the committed files above:
-- the per-op `embedding_backward` ms (before and after);
-- the W-A and W-B median step ms;
-- tokens/s.
+**Results** (2026-12-04, Quadro M2000M, driver 580.178.04, nvcc 12.9.86,
+i7-6820HQ on `performance`; clean builds of `3cbf3f4` and `e35e46a`, run
+back to back; attention full-tile cuBLAS in both).
+
+Per op, from the nvprof W-A traces (13 steps, per step):
+
+| Op | Before | After |
+|---|---|---|
+| `embedding_backward` | 4.473 ms (2 launches: `embedding_dwte_kernel` 4.407, `embedding_dwpe_kernel` 0.066) | 0.560 ms (8 launches: `dwte_segment_kernel` 0.407, `embedding_dwpe_kernel` 0.065, `sort_tile_kernel` 0.057, 2 × `merge_tile_kernel` 0.023, 3 × `merge_global_kernel` 0.007) |
+| Share of GPU time | 2.5% | 0.3% |
+
+- **Saving:** 3.913 ms per step of GPU time (−87.5% for the op).
+- **Attribution:** `scripts/nvprof_ops.awk` now attributes the four new
+  kernels to `embedding_backward`. The after file's `git:` line says
+  `-dirty` only because of that uncommitted edit; the binary was a clean
+  build of `e35e46a`.
+
+Model level, from the committed CSVs. Each value is the median of the three
+rows' `median_step_ms`; the `pre-m35-repeat` rows re-ran the before binary
+after the after rows (A-B-A):
+
+| Workload | `pre-m35` | `post-m35` | `pre-m35-repeat` | Change (vs each before) | tok/s before → after |
+|---|---|---|---|---|---|
+| W-A | 174.762 ms | 172.035 ms | 175.695 ms | −2.73 / −3.66 ms (−1.6% / −2.1%) | 46,875 → 47,618 |
+| W-B | 453.584 ms | 452.314 ms | 456.130 ms | −1.27 / −3.82 ms (−0.3% / −0.8%) | 18,061 → 18,111 |
+
+- **Drift.** The before binary itself was 0.5–0.6% slower on its repeat. The
+  SM clock read 1137 MHz (its maximum) before and after the repeat, and the
+  temperature rose from 52 to 64 °C.
+- **In the traces,** the unchanged kernels were 0.4–1.4% slower in the
+  after run: the matmul GEMMs +0.37 ms and `softmax_xent_forward` +0.39 ms.
+  This is why W-A's first comparison (−2.73 ms) is smaller than the op's
+  3.91 ms.
+- **The change** lies between the two "before" rows: about 3 ms per step on
+  both workloads. This is close to D-M16's estimate of about 4 ms, which
+  counted the op alone.

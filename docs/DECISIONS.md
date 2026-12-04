@@ -5827,3 +5827,57 @@ New tests:
 - `sanitize` (including racecheck and synccheck on the shared-memory sort);
 - `make equiv`;
 - the before/after profile and bench CSVs (`docs/PROFILE_CUDA.md`, M3.5).
+
+## 2026-12-04: M3.5 verified on the M2000M (V3)
+
+**What:** the M3.5 kernel (`214de92`, tested at the merge `e35e46a`) run on
+the GPU.
+- **Machine:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+  i7-6820HQ, governor `performance`.
+- **Builds:** clean, with `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`; 0 compiler
+  warnings in any build log.
+
+**DoD checks**
+
+| Check | Result |
+|---|---|
+| `test_equiv_ops` `embedding_backward` | `dwte` and `dwpe` exact, worst 0.00e+00 over 10 cases, repeat bit-identical, in float and double. `dwte+hd` (tied head) exact over 2 cases, repeat bit-identical |
+| `embedding_backward_scratch_cap` | ok (65,537 rows hit the CHECK) |
+| `make BACKEND=cuda test` | 39 passed, 0 failed |
+| `make BACKEND=cuda REAL=double test` | 39 passed, 0 failed; gradcheck PASS, tied and untied |
+| `make BACKEND=cuda sanitize` | memcheck 39 passed, 0 failed; synccheck on the full `test_equiv_ops` sweep passed; racecheck on `test_equiv_ops`, `test_matmul_tiled_cuda` and `test_attention_causal_cuda` passed, 0 hazards. Every `ERROR SUMMARY` is 0 errors |
+| `make equiv` (serial vs CUDA, smoke and small) | PASS. These are the gate's values digit for digit (step-0 loss rel 8.081e-10 / 1.184e-09; worst grad rel-L2 2.421e-06 / 1.795e-06; 100-step val rel 3.360e-03 / 1.692e-09), as expected: both kernels are bit-exact vs serial |
+| CPU `make test` | 36 passed, 0 failed |
+
+**Measurement** (the B6.2 procedure; details in `docs/PROFILE_CUDA.md`,
+M3.5):
+- **Before:** `3cbf3f4` in a separate worktree.
+- **After:** `e35e46a`.
+- **Same conditions:** both clean builds, run back to back.
+- **Profiles:** `docs/profile/cuda_W-A_nvprof_m35_{before,after}.txt`.
+  `embedding_backward` went from 4.473 to 0.560 ms per W-A step.
+- **CSVs:**
+  - `bench/cuda_pre-m35_W-{A,B}.csv`;
+  - `bench/cuda_post-m35_W-{A,B}.csv`;
+  - `bench/cuda_pre-m35-repeat_W-{A,B}.csv`, the before binary re-run
+    after the after rows (A-B-A), because the unchanged kernels had slowed
+    by 0.4–1.4% between the runs.
+- **Medians:**
+  - W-A: 174.762 → 172.035 ms (repeat 175.695);
+  - W-B: 453.584 → 452.314 ms (repeat 456.130).
+
+  That is about 3 ms per step, between −1.27 and −3.82 ms depending on the
+  "before" row.
+- The B6.4 and post-B6.2 CSVs are unchanged.
+
+**Tool fix.** `scripts/nvprof_ops.awk` attributed only the old
+`embedding_dw(te|pe)_kernel` names. The four new kernels showed as "other
+project kernel", so `embedding_backward` read 0.065 ms. They are now
+matched as `embedding_cuda_cu.*(sort_tile|merge_global|merge_tile|dwte_segment)_kernel`,
+which is anchored on the file so other files' kernels cannot match. The
+after profile was regenerated with the fix, and the cuBLAS window check
+still reads 0 violations, PASS. Its `git:` line reads `-dirty` only because
+of this awk edit.
+
+**Status:** M3.5's DoD is met at V3. The ROADMAP_MPI §12 gate item "M3.5
+and M3.6 verified on a GPU" stays open until M3.6.
