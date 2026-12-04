@@ -5500,3 +5500,61 @@ before M5):
 Every `sbatch` and `eval` line is marked cluster only.
 
 **Status:** M4.2's DoD is met. NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M4.3 data on the cluster (procedure)
+
+**Change.** New section 2 "Data on the cluster (M4.3)" in
+`scripts/slurm/README.md`; the following sections are renumbered 3–5. One
+pointer each in `docs/RUNS.md` and `README.md`. No code or script change.
+
+**The procedure**
+- **Files in `DATA_DIR`:** `train.bin`, `val.bin`, `vocab_map.txt`,
+  `meta.txt`, `vocab.json` and `merges.txt`. `eval` and the full-vocabulary
+  tokenizer test also need the last two. `data/` in the checkout is a
+  symlink to `DATA_DIR`.
+- **Route A (download and prepare on the cluster):**
+  `scripts/download_data.sh` on the login node, then `prepare_data` with
+  explicit paths.
+- **Route B (copy from the M2000M machine):** `SHA256SUMS` of the six
+  files, `scp`, then `sha256sum -c`.
+- **Reference check.** Both routes end with a check against reference
+  SHA-256 values and the `meta.txt` hash lines. `meta.txt` records the
+  input paths, so only its hash lines are compared.
+- **Size check.** It covers:
+  - 938,531,134 bytes for the six files;
+  - 2,882,259,972 bytes while route A prepares;
+  - checkpoints of 12 × padded params + 128 bytes (small 20.5 MB to full
+    669.6 MB each; every `ckpt_<step>.bin` is kept);
+  - one 937,000,992-byte copy per node in `SCRATCH_LOCAL`;
+  - `df` against the cluster's own quota tool.
+
+**Reference values.** These are the container's `prepare_data` output from
+the pinned download:
+
+| File | SHA-256 |
+|---|---|
+| `train.bin` | `9a1912fc…2f120b` |
+| `val.bin` | `896bf1ed…a795` |
+| `vocab_map.txt` | `8943c01e…bde3d` |
+
+The full values are in the README; the `meta.txt` hash lines are
+`vocab_hash_fnv1a64=dfbb9b66b38c31e0`, `train_bin_fnv1a64=8c13bedf6e94cb38`
+and `val_bin_fnv1a64=4491c5cd732d6706`. The M2000M's `data/` has not been
+hashed yet. The README asks for that before route B, since its B6.5 runs
+must have used the same data (the same 463,833,312 train tokens are
+recorded there).
+
+**Dry runs (container).**
+- Route A:
+  - `download_data.sh` on the existing `data/` verified all four files
+    and downloaded nothing.
+  - `prepare_data` with route A's command into a scratch directory
+    produced `train.bin`, `val.bin` and `vocab_map.txt` byte-identical to
+    `data/` (`sha256sum -c` OK) and identical `meta.txt` hash lines.
+- Route B: `cp` in place of `scp` into a scratch `DATA_DIR`, then
+  `sha256sum -c SHA256SUMS`: six OK.
+- The symlink and the free-space check ran as written.
+- Not run: the network transfer, `srun`, and the quota tools.
+
+**Status:** M4.3's DoD is met (procedure written; the copy and prepare
+commands were dry-run locally). NOT RUN ON THE CLUSTER.

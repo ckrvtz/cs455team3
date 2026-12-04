@@ -38,14 +38,139 @@ or a parameter is missing.
   - for srun, for example `--mpi=pmix --cpu-bind=cores`;
   - for mpirun, for example `--bind-to core`.
 - `make test-mpi` and `make equiv` always use OpenMPI's `mpirun`. With `LAUNCHER=srun`, `LAUNCHER_FLAGS` does not reach them.
-- `DATA_DIR` holds `train.bin` and `val.bin`, readable from every node. `SCRATCH_LOCAL` (optional) is node-local scratch that the jobs copy them to first.
+- `DATA_DIR` holds the prepared data (section 2), readable from every node. `SCRATCH_LOCAL` (optional) is node-local scratch that the jobs copy them to first.
 - `scripts/bench.sh` and `make equiv` (preset `small`) also read `data/`. Link it once: `ln -s "$DATA_DIR" data` (`data/` is gitignored).
 - `RUNS_DIR` is where `train.sbatch` writes runs. It must be on a filesystem shared by the nodes.
 
 `cluster.env` holds the account and may hold user or host names, so it is
 gitignored and never committed (CLAUDE.md §1.7).
 
-## 2. Submit
+## 2. Data on the cluster (M4.3)
+
+The jobs need these files in `DATA_DIR`, on a filesystem every node can
+read:
+- `train.bin`, `val.bin` (token files);
+- `vocab_map.txt`, `meta.txt` (the vocabulary and its counts);
+- `vocab.json`, `merges.txt` (GPT-Neo tokenizer data, read by `eval` and
+  the full-vocabulary tokenizer test).
+
+`data/` in the checkout links to `DATA_DIR`. Every machine must use one
+`prepare_data` output, so val losses and samples compare across the
+M2000M, the container and the cluster. Each route below ends with the
+checks against the reference values.
+
+There are two routes. Use A if the login node can reach huggingface.co (the
+survey's network section says so); otherwise use B.
+
+### Route A: download and prepare on the cluster
+
+1. **Download (cluster only).** Run this on the login node or a data
+   transfer node; compute nodes often have no internet.
+   ```bash
+   DATA_DIR=<DATA_DIR> scripts/download_data.sh
+   ```
+   It fetches about 1.96 GB, pinned and SHA-256 verified, and is
+   idempotent. Rerun it after an interruption.
+2. **Build the serial apps** with `build.sbatch`, or `make` on the login
+   node if that is allowed.
+3. **Tokenize** on one core, about a minute (README "Data"). Prefix the
+   command with `srun -p <PARTITION_CPU> -n 1 --time=00:30:00` to run it in
+   a job (cluster only):
+   ```bash
+   D=<DATA_DIR>
+   bin/prepare_data --train_txt "$D/TinyStories-train.txt" --val_txt "$D/TinyStories-valid.txt" --vocab_json "$D/vocab.json" --merges_txt "$D/merges.txt" --out_dir "$D"
+   ```
+4. **Check** (below). `prepare_data` is deterministic, so the output must
+   match the reference byte for byte.
+   - `meta.txt` records the input paths, so compare only its hash lines
+     (`grep fnv1a64 "$D/meta.txt"`), not the whole file.
+   - Once checked, the two `.txt` sources (1.94 GB) may be deleted if the
+     quota is tight; `download_data.sh` can fetch them again.
+
+### Route B: copy the prepared files from the M2000M machine
+
+1. **On the M2000M machine:**
+   ```bash
+   (cd data && sha256sum train.bin val.bin vocab_map.txt meta.txt vocab.json merges.txt > SHA256SUMS)
+   ```
+2. **Copy** with any copy tool the cluster allows (cluster only):
+   ```bash
+   scp data/{train.bin,val.bin,vocab_map.txt,meta.txt,vocab.json,merges.txt,SHA256SUMS} <user>@<login host>:<DATA_DIR>/
+   ```
+3. **On the cluster:**
+   ```bash
+   (cd <DATA_DIR> && sha256sum -c SHA256SUMS)
+   ```
+   Every line must say `OK`; then do the reference check below.
+
+### Reference check and the `data` link
+
+Both routes end with these values. They come from the container's
+`prepare_data` output of the pinned download (M4.3); route A reproduced them
+byte for byte.
+
+| File | SHA-256 |
+|---|---|
+| `train.bin` | `9a1912fcb3730530313da39c51675e10154a8439bcdf7697d81a9d9dca2f120b` |
+| `val.bin` | `896bf1ed53abf7821818c2372dc05ca0b60e27f18054b88c22b7d1c2a8faa795` |
+| `vocab_map.txt` | `8943c01ef0dacabcae691264d2bad2800963b13d7a547da1825a2d66c22bde3d` |
+| `vocab.json` | `03087853bc70c618b66e7c7a43e787d2db4c469416beac9a483e53dad1f72f27` |
+| `merges.txt` | `1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5` |
+
+- `meta.txt` hash lines: `vocab_hash_fnv1a64=dfbb9b66b38c31e0`,
+  `train_bin_fnv1a64=8c13bedf6e94cb38`, `val_bin_fnv1a64=4491c5cd732d6706`
+  (463,833,312 train tokens; 4,667,152 val tokens).
+- Before route B, confirm the M2000M's `data/` matches with `sha256sum
+  data/train.bin data/val.bin data/vocab_map.txt`. If it differs, its
+  B6.5 runs used other data: stop and record that.
+
+Link `data/` in the checkout to `DATA_DIR`. `scripts/bench.sh`, `make equiv`,
+`eval` and the tokenizer test read `data/`. The link is gitignored.
+
+```bash
+ln -s <DATA_DIR> data
+sha256sum data/train.bin data/val.bin data/vocab_map.txt data/vocab.json data/merges.txt
+```
+
+### Size check against the quota
+
+| What | Bytes |
+|---|---|
+| Route B, or route A after deleting the `.txt` sources: the six files above | 938,531,134 |
+| Route A while preparing: the above + the downloads (`TinyStories-train.txt`, `TinyStories-valid.txt`) | + 1,943,728,838 = 2,882,259,972 |
+| One checkpoint in `RUNS_DIR` (12 × padded params + 128 bytes: params, m, v; checked on smoke, 4,005,632 bytes) | small 20,514,944 · base 69,421,184 · large 175,030,400 · huge 365,654,144 · full 669,603,968 |
+| One copy in `SCRATCH_LOCAL` per node (`train.bin` + `val.bin`) | 937,000,992 |
+
+- **Checkpoints add up.** `train` keeps every `ckpt_<step>.bin` as well as
+  `ckpt_latest.bin`. A run needs (max_steps / ckpt_every + 2) × one
+  checkpoint.
+  - Delete intermediate `ckpt_<step>.bin` files you no longer need.
+  - Keep `ckpt_latest.bin` and the final checkpoint.
+- **Check free space** before copying or preparing. `need` is the row
+  above (cluster: the route's total):
+  ```bash
+  need=1000000000; avail=$(df -PB1 "$DATA_DIR" | awk 'NR == 2 { print $4 }'); echo "need $need, available $avail"; [ "$avail" -gt "$need" ] && echo "space ok"
+  ```
+- **Per-user quotas.** `df` shows the filesystem's free space, not a
+  per-user quota. Where the cluster has quotas, also check the cluster's
+  own quota tool, for example `quota -s` or `lfs quota -h -u $USER <mount>`
+  (cluster only). Record the limit, not the user name, in DECISIONS (M5.1).
+
+**Dry-run in the container (M4.3).**
+- Route A:
+  - `download_data.sh` with `DATA_DIR` at the existing `data/` verified
+    all four files and downloaded nothing.
+  - `prepare_data` with the command above, writing into a scratch
+    directory, matched the reference: `sha256sum -c` OK for `train.bin`,
+    `val.bin` and `vocab_map.txt`, and the `meta.txt` hash lines were
+    identical.
+- Route B: the `SHA256SUMS` line, then the same file set copied with `cp`
+  in place of `scp` into a scratch `DATA_DIR`, and `sha256sum -c` printed
+  `OK` for all six files.
+- The `ln -s` link and the free-space check ran as written.
+- Not run here: the network copy itself, `srun`, and the quota tools.
+
+## 3. Submit
 
 Always submit from the repository root. The jobs `cd` to `SLURM_SUBMIT_DIR`;
 set `TSLM_ROOT` to submit from elsewhere. Add `-A <ACCOUNT>` and
@@ -76,7 +201,7 @@ on a cluster.
   - Once `log.csv` has reached `max_steps`, it reports the run complete and exits 0.
   - `TRAIN_AUTO_REQUEUE=1` requeues the job itself after a time-budget stop that made progress.
 
-## 3. Where output lands
+## 4. Where output lands
 
 | Output | Where |
 |---|---|
@@ -88,7 +213,7 @@ on a cluster.
 | Bench CSVs | `bench/<version>_<CLUSTER_NAME>_<workload>[_np<N>_<scaling>].csv` and `bench/allreduce_<version>_<CLUSTER_NAME>.csv`. |
 | Training runs | `RUNS_DIR/<RUN_NAME>/` (`log.csv`, `manifest.txt`, `ckpt_*.bin`). |
 
-## 4. What to copy back
+## 5. What to copy back
 
 Copy back only public facts. Leave out account names, user names and host
 names; the job header prints host names, so do not paste it whole.

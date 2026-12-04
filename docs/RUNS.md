@@ -602,7 +602,10 @@ run on a cluster.**
 - **Causal-tile attention.** The causal-tile builds and rows (D-M17) exist
   only after M3.6. Until then, every CUDA row is full-tile cuBLAS, and the
   tables say so.
-- **Data.** The token files go onto the cluster by the M4.3 procedure.
+- **Data.** The token files go onto the cluster by the M4.3 procedure
+  (`scripts/slurm/README.md` section 2: download and prepare there, or
+  copy from the M2000M machine; both end with a SHA-256 check against
+  reference values, and a size check).
   - Use one `prepare_data` output for everything (the same
     `vocab_map.txt`), as in B6.5.
   - `DATA_DIR` must hold `train.bin` and `val.bin`.
