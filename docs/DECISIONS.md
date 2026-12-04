@@ -4608,3 +4608,60 @@ there and records its output here.
   `MPI_MAX` for `MPI_SUM` (each caught by `allreduce_avg_exact` and the
   base-sized case), at np 2 and 4. NOT RUN ON THE CLUSTER; CUDA + MPI NOT RUN
   ON A GPU (staging is M3.1).
+
+## 2026-12-04: M1.3 apps use the node-local rank; D-M7 budget agreement; output audit
+
+- **Change:**
+  - `apps/train.cpp`, `apps/bench.cpp`, `apps/eval_loss.cpp` call
+    `dev_init(comm_local_rank())` (D-M5, CLAUDE.md §4.13) in place of
+    `dev_init(0)`. These are the three apps that call `comm_init`; the
+    single-process tools (generate, eval, gradcheck, dump_*, bench_matmul,
+    bench_attention, ...) keep `dev_init(0)`.
+  - `src/train/train.cpp`: the CHECK refusing `max_minutes` at world > 1 is
+    removed. With `max_minutes > 0`, after each step every rank calls
+    `comm_allreduce_sum_double` once on a stop flag (rank 0: 1.0 if its own
+    budget is spent; other ranks 0.0), and all ranks stop when the sum is
+    >= 1 (D-M7). `max_minutes` is the same on every rank, so the call is
+    made by all ranks or none; at world 1 it is a no-op and the decision is
+    unchanged. `include/tslm/train.h` and the README's time-budget bullet now
+    describe the multi-rank behaviour.
+- **Output audit (D-M9):** in `train_run`, every `log_info`/`log_warn` and
+  every file write was already under `lead` (rank 0), and so were bench's CSV
+  row, manifest and console lines and eval_loss's result line. Checked at
+  run time too: `scripts/mpi_local.sh -np 4` on `test_mpi_train` printed 22
+  lines, all from rank 0 (`[1,0]<stdout>`), none from ranks 1–3. One
+  exception, not changed: `checkpoint_load` logs "converting to this build's
+  real_t" on every rank when a checkpoint of the other precision is resumed.
+  `checkpoint_load` is also used by apps that never call `comm_init`
+  (generate, eval), so it cannot ask for the rank. It is one line per rank,
+  in a resume that crosses `REAL` builds only.
+- **Tests:** new `tests/mpi/test_mpi_train.cpp` (ROADMAP_MPI §6.2 case 4).
+  Fixture: tiny model on a periodic stream written by rank 0, batch 2 per
+  rank. It has three cases:
+  - a 1e-9 min budget stops every rank at step 1, with `stopped_by_time`,
+    the same `tokens_seen` and identical final losses;
+  - a 60 min budget runs every rank to step 20, without `stopped_by_time`;
+  - only rank 0's clock counts: with per-rank budgets (rank 0 spent and the
+    others not, then the reverse) every rank stops at step 1, then at 20.
+- **Checks (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6, mpirun
+  with --oversubscribe; one node):** after removing the MPI build
+  directories:
+  - `make COMM=mpi test` 35 passed (V1);
+  - `make COMM=mpi test-mpi`, `make COMM=mpi REAL=double test-mpi` and
+    `make COMM=mpi MODE=debug test-mpi`: test_mpi_comm 18/18 and
+    test_mpi_train 3/3 at world 2 and 4 (V2);
+  - serial `make test` and `make REAL=double test` 35 passed each, including
+    `test_checkpoint`'s unchanged `time_budget_stops_early`;
+  - `make BACKEND=cuda` and `make BACKEND=cuda COMM=mpi` compile
+    warning-free (V0).
+- **Mutation checks**, each restored and touched; each caught at np 2 and 4:
+  - stop flag not allreduced: the ranks split and the job crashes, exit 139;
+  - each rank reading its own clock: caught by `only_rank_0s_clock_counts`.
+    The 1e-9 budget case alone does not catch it, because every clock is
+    spent at step 1; that is why the per-rank-budget case was added;
+  - `stopped_by_time` set on rank 0 only.
+- **Not verifiable here:** `dev_init`'s argument is ignored by the CPU
+  backend, so `comm_local_rank()` reaching the GPU selection is checked only
+  in M3 (V3) and on the cluster (V4). The D-M13 warning when a node has more
+  ranks than GPUs is not part of M1.3 and is not implemented. NOT RUN ON A
+  GPU; NOT RUN ON THE CLUSTER.

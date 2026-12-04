@@ -24,7 +24,7 @@ using namespace tslm;
 
 int main(int argc, char** argv) {
     comm_init(&argc, &argv);
-    dev_init(0);  // Phase D: the node-local rank
+    dev_init(comm_local_rank());  // node-local rank -> GPU (D-M5, D-M13)
     std::string out, version = build_version(), machine_id = bench_machine_id();
     BenchOptions opt;
     std::vector<const char*> rest = {argv[0]};

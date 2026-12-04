@@ -91,11 +91,6 @@ TrainSummary train_run(const Config& cfg) {
     const TrainConfig& tc = cfg.train;
     const int rank = comm_rank(), world = comm_size();
     const bool lead = rank == 0;
-    // Each rank would read its own clock, and ranks that stop at different
-    // steps deadlock in the gradient allreduce. Agreeing on the stop step
-    // needs a collective, which is Phase C work.
-    CHECK(tc.max_minutes == 0 || world == 1,
-          "max_minutes (a wall-clock budget) is single-process only until Phase C; this run has %d ranks", world);
     const int B = tc.batch_size, T = tc.seq_len;
 
     DataLoader loader;
@@ -198,7 +193,19 @@ TrainSummary train_run(const Config& cfg) {
         // max_minutes. It gets the final validation and checkpoint either way.
         // The lr schedule still spans max_steps, so a budgeted run sets
         // max_steps near the steps the budget allows (docs/RUNS.md, B6.5).
-        const bool out_of_time = tc.max_minutes > 0 && now_seconds() - loop_t0 >= tc.max_minutes * 60.0;
+        // D-M7: rank 0's clock decides. Ranks that stopped at different steps
+        // would deadlock in the next gradient allreduce, so with a budget every
+        // rank contributes a flag (rank 0: 1 if its budget is spent; others 0)
+        // to one comm_allreduce_sum_double per step, and all stop when the sum
+        // is >= 1. max_minutes is the same on every rank, so either every rank
+        // makes this call or none does. With one rank the sum is a no-op and
+        // the decision is rank 0's own, as before.
+        bool out_of_time = false;
+        if (tc.max_minutes > 0) {
+            double stop = lead && now_seconds() - loop_t0 >= tc.max_minutes * 60.0 ? 1.0 : 0.0;
+            comm_allreduce_sum_double(&stop, 1);
+            out_of_time = stop >= 1.0;
+        }
         const bool last = step == tc.max_steps || out_of_time;
         if (out_of_time && step < tc.max_steps) {
             sum.stopped_by_time = true;

@@ -46,8 +46,10 @@
 // validations, logging and checkpoints; not setup or the initial validation.
 // The lr schedule still spans max_steps. Which step is last depends on the
 // clock, but every step up to it is computed exactly as without a budget.
-// A resumed run starts a new budget. Single process only until Phase C
-// (checked): ranks would disagree on the last step.
+// A resumed run starts a new budget. With several ranks, rank 0's clock
+// decides and every rank stops at the same step (one 8-byte
+// comm_allreduce_sum_double per step, only when a budget is set; D-M7), and
+// stopped_by_time is the same on every rank.
 // Not yet produced: samples (Phase 6).
 //
 // Resume (cfg.train.resume = checkpoint path): params, m, v, the step and the

@@ -437,7 +437,8 @@ bin/train_serial --config configs/small.cfg --run_name budget_check --max_minute
     checkpoint, which run after the budget and are not counted in it.
   - The lr schedule still spans `max_steps`, so set `max_steps` near the
     steps the budget allows.
-  - Single process only until Phase C.
+  - With several MPI ranks, rank 0's clock decides and every rank stops
+    at the same step (D-M7).
   - It is used for the fixed-budget serial-vs-CUDA comparison
     (`docs/RUNS.md`, B6.5).
 - **Data:** training reads `data/train.bin` (`--train_data` to change it).

@@ -11,7 +11,7 @@
 
 int main(int argc, char** argv) {
     tslm::comm_init(&argc, &argv);
-    tslm::dev_init(0);  // Phase D: the node-local rank
+    tslm::dev_init(tslm::comm_local_rank());  // node-local rank -> GPU (D-M5, D-M13)
     const tslm::Config cfg = tslm::config_from_args_or_die(argc, argv);
     tslm::train_run(cfg);
     tslm::comm_finalize();
