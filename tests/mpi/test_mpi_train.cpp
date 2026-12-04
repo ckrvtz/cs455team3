@@ -1,99 +1,45 @@
 // test_mpi_train.cpp: train_run across ranks (ROADMAP_MPI.md §6.2), run by
 // `make COMM=mpi test-mpi` at np 2 and 4.
 //
-// M1.3: case (4), the wall-clock budget (D-M7): with max_minutes > 0, rank
-// 0's clock decides and every rank stops at the same step with
-// stopped_by_time set; with a budget that is never reached, every rank runs
-// to max_steps; and the other ranks' clocks are ignored (simulated with
-// per-rank budgets).
-// M1.4: case (2), params agree across ranks after every step
-// (sync_check_every = 1; a mismatch would abort the program, D-M11), and
-// rank 0's manifest.txt records the world size and the key. The planted
-// per-rank perturbation that the check must catch is the expected-failure
-// program xfail_mpi_sync_check.cpp.
-// Later tasks add the other §6.2 cases (determinism, rank-0-only files,
-// validation agreement, equivalence with a single process).
-//
-// Fixture: a tiny model (V=32, C=16, one layer) on a 241-token periodic
-// stream written by rank 0 into TSLM_TEST_TMPDIR (which every rank must see),
-// with batch_size 2 per rank. Run directories are named after the world size
-// so np 2 and np 4 do not share one.
+// The §6.2 cases, on the mpi_train_util.h fixture (tiny model, 241-token
+// periodic stream, batch_size 2 per rank, 20 steps):
+//   (1) determinism (D-M10, M2.2): two identical runs give identical log.csv
+//       values (timing columns excluded) and identical final checkpoints.
+//   (2) rank agreement (D-M11, M1.4): with sync_check_every = 1 params agree
+//       after every step (a mismatch aborts; the planted perturbation is
+//       xfail_mpi_sync_check.cpp); manifest.txt records world_size.
+//   (3) output discipline (D-M9, M2.2): only rank 0 creates log.csv,
+//       manifest.txt and checkpoints. Each rank gets its own out_dir, so a
+//       file written by any other rank shows up in that rank's directory;
+//       the directories are removed at the end.
+//   (4) the wall-clock budget (D-M7, M1.3): rank 0's clock decides and every
+//       rank stops at the same step with stopped_by_time.
+//   (5) validation (M2.2): with validations at steps 5, 10, 15, 20 every
+//       rank's validation loss is bit-identical, and rank 0's log rows hold
+//       them.
+//   (6) single-process equivalence (ROADMAP §10, M2.2): the same run computed
+//       by one process at the same global batch (mpi_train_util.h RefRun):
+//       step-1 loss rel < 1e-4 and the final validation loss within 1%.
 #include "mpi_test.h"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 
-#include "../test_util.h"
-#include "tslm/config.h"
-#include "tslm/token_file.h"
+#include "mpi_train_util.h"
 #include "tslm/train.h"
 
 using namespace tslm;
+using mpitest::gather_world;
 
 MPI_TEST_REQUIRE(comm_size() >= 2);
 
 namespace {
 
-// Every rank's value at its own slot, summed: each rank gets all values.
-std::vector<double> gather_world(double mine) {
-    std::vector<double> v(static_cast<size_t>(comm_size()), 0.0);
-    v[static_cast<size_t>(comm_rank())] = mine;
-    comm_allreduce_sum_double(v.data(), comm_size());
-    return v;
-}
-
-std::string world_tag() { return "np" + std::to_string(comm_size()); }
-
-// Rank 0 writes the token file (1 + 8*30 tokens, vocab 32); the barrier
-// keeps the other ranks from opening it before it is complete.
-std::string tokens_file() {
-    const std::string path = test::tmp_dir() + "/mpi_train_tokens_" + world_tag() + ".bin";
-    if (comm_rank() == 0) {
-        const uint64_t n = 1 + 8 * 30;
-        std::FILE* f = std::fopen(path.c_str(), "wb");
-        CHECK(f, "cannot write %s", path.c_str());
-        TokenFileHeader h;
-        h.vocab_size = 32;
-        h.num_tokens = n;
-        unsigned char hdr[TOKEN_FILE_HEADER_BYTES];
-        encode_token_header(h, hdr);
-        CHECK(std::fwrite(hdr, 1, sizeof(hdr), f) == sizeof(hdr), "write %s", path.c_str());
-        for (uint64_t p = 0; p < n; ++p) {
-            const unsigned char b[2] = {static_cast<unsigned char>((p * 5) % 13), 0};
-            CHECK(std::fwrite(b, 1, 2, f) == 2, "write %s", path.c_str());
-        }
-        CHECK(std::fclose(f) == 0, "close %s", path.c_str());
-    }
-    comm_barrier();
-    return path;
-}
-
-Config tiny_config(const std::string& run_name) {
-    Config c;
-    c.model.vocab_size = 32;
-    c.model.max_seq_len = 16;
-    c.model.n_layer = 1;
-    c.model.n_embd = 16;
-    c.model.n_head = 2;
-    const std::string data = tokens_file();
-    c.train.run_name = run_name + "_" + world_tag();
-    c.train.out_dir = test::tmp_dir() + "/mpi_train_runs";
-    c.train.train_data = data;
-    c.train.val_data = data;
-    c.train.val_batches = 2;
-    c.train.batch_size = 2;
-    c.train.seq_len = 8;
-    c.train.max_steps = 20;
-    c.train.warmup_steps = 3;
-    c.train.lr = 1e-2;
-    c.train.log_every = 5;
-    c.train.eval_every = 10;
-    c.train.ckpt_every = 0;
-    return c;
-}
+Config tiny_config(const std::string& run_name) { return mpitest::tiny_config("mpi_train", run_name); }
 
 // Every rank's summary agrees on steps, stopped_by_time and the final losses.
 void expect_summaries_agree(const TrainSummary& s) {
@@ -111,6 +57,53 @@ void expect_summaries_agree(const TrainSummary& s) {
 }
 
 }  // namespace
+
+// (3) Only rank 0 writes run files. It runs first, so that a second
+// writer is reported here before it can collide with rank 0 on the shared
+// run directory of a later case. Rank r trains with out_dir
+// <tmp>/mpi_train_files_np<world>/rank<r>: rank 0's directory must hold
+// log.csv, manifest.txt and the checkpoints, and no other rank's directory
+// may exist. Each rank then removes its own directory, rank 0 the parent.
+MPI_TEST_CASE(only_rank_0_writes_run_files) {
+    Config c = tiny_config("files");
+    const std::string parent = test::tmp_dir() + "/mpi_train_files_" + mpitest::world_tag();
+    c.train.out_dir = parent + "/rank" + std::to_string(comm_rank());
+    c.train.ckpt_every = 10;
+    mpitest::remove_run_dir(run_dir(c));  // leftovers of an earlier run
+    comm_barrier();
+    train_run(c);
+    const std::string dir = run_dir(c);
+    if (comm_rank() == 0) {
+        for (const char* f : {"/log.csv", "/manifest.txt", "/ckpt_10.bin", "/ckpt_20.bin", "/ckpt_latest.bin"})
+            MPI_EXPECT(mpitest::file_exists(dir + f), "rank 0 did not write %s%s", dir.c_str(), f);
+    } else {
+        MPI_EXPECT(!mpitest::file_exists(c.train.out_dir), "rank %d created %s", comm_rank(),
+                   c.train.out_dir.c_str());
+    }
+    comm_barrier();  // every rank has looked before anything is removed
+    mpitest::remove_run_dir(dir);
+    ::rmdir(c.train.out_dir.c_str());
+    comm_barrier();
+    if (comm_rank() == 0) ::rmdir(parent.c_str());
+}
+
+// (1) Two runs with the same seed, build and world size are bit-identical.
+MPI_TEST_CASE(two_runs_are_bit_identical) {
+    const Config a = tiny_config("det_a");
+    const Config b = tiny_config("det_b");
+    const TrainSummary sa = train_run(a);
+    const TrainSummary sb = train_run(b);
+    MPI_EXPECT(sa.final_loss == sb.final_loss && sa.final_val_loss == sb.final_val_loss,
+               "final losses differ: %.17g / %.17g vs %.17g / %.17g", sa.final_loss, sa.final_val_loss,
+               sb.final_loss, sb.final_val_loss);
+    if (comm_rank() == 0) {
+        const std::string la = mpitest::det_columns(test::read_file(run_dir(a) + "/log.csv"));
+        const std::string lb = mpitest::det_columns(test::read_file(run_dir(b) + "/log.csv"));
+        MPI_EXPECT(la == lb, "log.csv values differ between two identical runs");
+        MPI_EXPECT(test::read_file(run_dir(a) + "/ckpt_20.bin") == test::read_file(run_dir(b) + "/ckpt_20.bin"),
+                   "final checkpoints differ between two identical runs");
+    }
+}
 
 // (2) sync_check_every = 1: every rank's params hash equals rank 0's after
 // the initial broadcast and after each of the 20 steps (train_run aborts on
@@ -176,6 +169,61 @@ MPI_TEST_CASE(only_rank_0s_clock_counts) {
     MPI_EXPECT(sb.steps == 20 && !sb.stopped_by_time,
                "others spent: stopped at step %d (by time: %d), expected 20", sb.steps, int(sb.stopped_by_time));
     expect_summaries_agree(sb);
+}
+
+// (5) Validation every 5 steps: the final validation loss is bit-identical on
+// every rank, and rank 0's log.csv has a validation value at steps 5, 10, 15
+// and 20 whose last one is that loss.
+MPI_TEST_CASE(validation_is_identical_on_every_rank) {
+    Config c = tiny_config("val");
+    c.train.eval_every = 5;
+    const TrainSummary s = train_run(c);
+    MPI_EXPECT(std::isfinite(s.final_val_loss), "final val loss %g", s.final_val_loss);
+    expect_summaries_agree(s);
+    if (comm_rank() == 0) {
+        const std::string log = test::read_file(run_dir(c) + "/log.csv");
+        int with_val = 0;
+        std::string last_val;
+        std::istringstream in(log);
+        std::string line;
+        std::getline(in, line);  // header
+        while (std::getline(in, line)) {
+            std::vector<std::string> cols;
+            std::stringstream ls(line);
+            for (std::string f; std::getline(ls, f, ',');) cols.push_back(f);
+            if (cols.size() > 3 && !cols[3].empty()) {
+                ++with_val;
+                last_val = cols[3];
+            }
+        }
+        MPI_EXPECT(with_val == 4, "log.csv has %d rows with a validation loss, expected 4", with_val);
+        char want[64];
+        std::snprintf(want, sizeof(want), "%.9g", s.final_val_loss);
+        MPI_EXPECT(last_val == want, "log.csv's last val_loss %s, summary %s", last_val.c_str(), want);
+    }
+}
+
+// (6) The run matches one process at the same global batch (ROADMAP §10):
+// step-1 loss rel < 1e-4, final validation loss within 1%.
+MPI_TEST_CASE(matches_a_single_process_run_at_the_same_global_batch) {
+    const Config c = tiny_config("vs_single");
+    const TrainSummary s = train_run(c);
+    mpitest::RefRun ref(c);
+    const std::vector<double> losses = ref.train_to(c.train.max_steps);
+    const double ref_val = ref.val_loss();
+    const double loss_rel = std::fabs(s.first_loss - losses[0]) / std::fabs(losses[0]);
+    const double val_rel = std::fabs(s.final_val_loss - ref_val) / std::fabs(ref_val);
+    MPI_EXPECT(loss_rel < 1e-4, "step-1 loss %.9g vs single-process %.9g: rel %.3e", s.first_loss, losses[0],
+               loss_rel);
+    MPI_EXPECT(val_rel < 1e-2, "val after 20 steps %.9g vs single-process %.9g: rel %.3e", s.final_val_loss, ref_val,
+               val_rel);
+    if (comm_rank() == 0) {
+        std::printf("    gB %d = %d ranks x B %d: step-1 loss rel %.3e (tol 1e-4); val after 20 steps %.6f vs "
+                    "%.6f, rel %.3e (tol 1e-2); final train loss %.6f vs %.6f\n",
+                    ref.global_batch(), comm_size(), c.train.batch_size, loss_rel, s.final_val_loss, ref_val,
+                    val_rel, s.final_loss, losses.back());
+        std::fflush(stdout);
+    }
 }
 
 MPI_TEST_MAIN()

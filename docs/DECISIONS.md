@@ -4819,3 +4819,83 @@ it still finished inside the budget (1,743.2 s).
     case fails (step 0 is unaffected, so the grads case passes);
   - `comm_allreduce_avg` without the division: the grads case fails.
 - NOT RUN ON THE CLUSTER. The CUDA + MPI variant follows in M3.
+
+## 2026-12-04: M2.2 multi-rank training, resume and abort tests
+
+- **Change (tests only; no library code changed):**
+  - `tests/mpi/mpi_train_util.h` (new): the shared fixture, which is
+    `test_mpi_train`'s M1.3 fixture moved here: tiny model, a 241-token
+    periodic stream written by rank 0, batch 2 per rank, 20 steps. It also
+    has `det_columns` and `remove_run_dir`, and `RefRun`, a single-process
+    reference at the same global batch. `RefRun` uses loader rank 0 of world
+    1 and makes no comm call. It follows `train_step`'s order without the
+    allreduce: zero, forward, backward, `lr_at`, `clip_grad_norm`,
+    `adamw_update`. Its validation is `evaluate`'s mean without the
+    allreduce.
+  - `test_mpi_train` gains the §6.2 cases 1, 3, 5 and 6 (8 cases in all):
+    - (1) two identical runs give identical `log.csv` values (timing
+      columns excluded) and an identical `ckpt_20.bin`;
+    - (3) only rank 0 writes run files. Each rank trains with its own
+      `out_dir`, so a file from any other rank appears in that rank's
+      directory. The directories are removed at the end. This case runs
+      first: a second writer otherwise collides with rank 0 on a shared run
+      directory in a later case and aborts there first;
+    - (5) with validation every 5 steps, the final validation loss is
+      bit-identical on every rank, and rank 0's log has 4 validation rows
+      ending in it;
+    - (6) against `RefRun`: step-1 loss rel < 1e-4, and validation after 20
+      steps within 1% (ROADMAP §10).
+  - `test_mpi_resume` (new):
+    - (1) same world: `ckpt_20` and the steps 11–20 log values are identical
+      to the uninterrupted run;
+    - (2) across world sizes at the same gB: a `RefRun` checkpoint at step
+      10 (written by rank 0; world 1, batch gB) is resumed by `world` ranks
+      at batch gB/world. The final checkpoint's loader position, step,
+      tokens_seen and gB equal the uninterrupted `world`-rank run's exactly,
+      and validation is within 1%;
+    - (3) the MPI build's `ckpt_20` loads with `checkpoint_load` into a model
+      that uses no comm.
+  - `xfail_mpi_abort` (the §6.2 `test_mpi_abort`): rank 1 CHECK-fails after
+    `comm_init` while the others wait in `comm_barrier`. It must exit
+    non-zero before the timeout with the planted message (D-M8).
+- **Decisions:**
+  - The abort test is an expected-failure program (M1.4's mechanism), named
+    `xfail_mpi_abort` rather than `test_mpi_abort`, because `test_mpi_*`
+    programs must pass.
+  - Resume across world sizes runs within one launch: the world size cannot
+    change inside a launch, so the single-process `RefRun` checkpoint stands
+    in for "the other world size". np 2 → np 4 in two launches is left to
+    M5.3 on the cluster.
+  - Portability (case 3) is checked inside the MPI build. `checkpoint.cpp`
+    has no COMM-dependent code; an MPI checkpoint read by the serial binary
+    is left to M2.3's `make equiv EQUIV_B=mpi`.
+- **Measured** (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6,
+  mpirun with --oversubscribe; one node × np ranks; CPU):
+
+  | build | np (gB) | step-1 loss rel vs single process | val after 20 steps: MPI vs single process (rel) | cross-world resume val rel |
+  |---|---|---|---|---|
+  | release float | 2 (4) | 0 | 1.975103 vs 1.975103 (8.5e-09) | 1.0e-08 |
+  | release float | 4 (8) | 0 | 1.900057 vs 1.900057 (0) | 7.4e-09 |
+  | release double | 2 (4) | 3.8e-16 | 1.975104 (1.1e-16) | 0 |
+  | release double | 4 (8) | 1.3e-16 | 1.900057 (0) | 1.2e-16 |
+  | debug float | 2 / 4 | 0 / 0 | 2.8e-09 / 1.6e-08 | 8.5e-09 / 2.0e-08 |
+- **Checks:** after removing `build/release-cpu-mpi-{float,double}`:
+  - `make COMM=mpi test`: 35 passed (V1);
+  - `make COMM=mpi test-mpi`, `make COMM=mpi REAL=double test-mpi` and
+    `make COMM=mpi MODE=debug test-mpi`: each "12 passed, 0 failed" at np 2
+    and 4 (V2). That is test_mpi_comm 18/18, test_mpi_resume 3/3,
+    test_mpi_shard 2/2, test_mpi_train 8/8, and both expected failures;
+  - serial `make test`: 35 passed;
+  - each new program finished in about 1 s at np 4 (D-M15's limit is one
+    minute; container time, not a result).
+- **Mutation checks**, each restored and touched; each caught at np 2 and 4:
+  - rank 1 also leading (`lead = rank <= 1`, so rank 1 writes logs,
+    manifest and checkpoints): `only_rank_0_writes_run_files` reports "rank
+    1 created .../rank1";
+  - resuming one loader step past the checkpoint: both resume cases fail
+    (the `ckpt_20` bytes, and the loader position);
+  - the loader ignoring the rank: `test_mpi_train` (6), `test_mpi_resume`
+    (2) and `test_mpi_shard` fail;
+  - the abort program's rank 1 not failing: it exits 1 without the expected
+    text, and the target fails.
+- NOT RUN ON THE CLUSTER.
