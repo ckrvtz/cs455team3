@@ -5,9 +5,14 @@
 // 0's clock decides and every rank stops at the same step with
 // stopped_by_time set; with a budget that is never reached, every rank runs
 // to max_steps; and the other ranks' clocks are ignored (simulated with
-// per-rank budgets). Later tasks add the other §6.2 cases (determinism, sync
-// check, rank-0-only files, validation agreement, equivalence with a
-// single process).
+// per-rank budgets).
+// M1.4: case (2), params agree across ranks after every step
+// (sync_check_every = 1; a mismatch would abort the program, D-M11), and
+// rank 0's manifest.txt records the world size and the key. The planted
+// per-rank perturbation that the check must catch is the expected-failure
+// program xfail_mpi_sync_check.cpp.
+// Later tasks add the other §6.2 cases (determinism, rank-0-only files,
+// validation agreement, equivalence with a single process).
 //
 // Fixture: a tiny model (V=32, C=16, one layer) on a 241-token periodic
 // stream written by rank 0 into TSLM_TEST_TMPDIR (which every rank must see),
@@ -16,6 +21,8 @@
 #include "mpi_test.h"
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -104,6 +111,26 @@ void expect_summaries_agree(const TrainSummary& s) {
 }
 
 }  // namespace
+
+// (2) sync_check_every = 1: every rank's params hash equals rank 0's after
+// the initial broadcast and after each of the 20 steps (train_run aborts on
+// every rank otherwise). Rank 0's manifest.txt records the world size.
+MPI_TEST_CASE(params_agree_after_every_step) {
+    Config c = tiny_config("sync");
+    c.train.sync_check_every = 1;
+    const TrainSummary s = train_run(c);
+    MPI_EXPECT(s.steps == 20, "stopped at step %d, expected 20", s.steps);
+    expect_summaries_agree(s);
+    if (comm_rank() == 0) {
+        std::ifstream f(run_dir(c) + "/manifest.txt");
+        std::stringstream ss;
+        ss << f.rdbuf();
+        const std::string want = "# world_size: " + std::to_string(comm_size()) + "\n";
+        MPI_EXPECT(ss.str().find(want) != std::string::npos, "manifest.txt lacks '# world_size: %d'", comm_size());
+        MPI_EXPECT(ss.str().find("sync_check_every=1\n") != std::string::npos,
+                   "manifest.txt lacks sync_check_every=1");
+    }
+}
 
 // (4) A budget of 1e-9 min (60 ns) is spent by the end of step 1 on rank 0:
 // every rank stops there, with stopped_by_time and the same final losses.

@@ -10,7 +10,8 @@
 #   make equiv                 ROADMAP §10 serial vs CUDA (EQUIV_B=cpu: serial vs serial)
 #   make COMM=mpi              serial + MPI (Phase M) -> bin/mpi-float/train_mpi, bin/mpi-float/<app>
 #   make COMM=mpi test         the suite as singletons (an MPI world of size 1, no mpirun)
-#   make COMM=mpi test-mpi     tests/mpi/test_mpi_*.cpp at np = MPI_TEST_NP, via scripts/mpi_local.sh
+#   make COMM=mpi test-mpi     tests/mpi/test_mpi_*.cpp at np = MPI_TEST_NP, via scripts/mpi_local.sh,
+#                              then the expected-failure programs tests/mpi/xfail_mpi_*.cpp
 #   make BACKEND=cuda COMM=mpi CUDA + MPI -> bin/mpi-cuda-float/train_mpi_cuda (compile only until M3.1)
 #                              NVCC=, NVCC_CCBIN= (nvcc host compiler), CUDA_ARCH= (default sm_50),
 #                              MPICXX= select the tools
@@ -235,6 +236,11 @@ TEST_BINS    += $(TEST_CU_SRCS:tests/%.cu=$(BUILD_DIR)/tests/%)
 # test_mpi_*.cpp, with *_cuda* programs only in BACKEND=cuda builds.
 MPI_TEST_SRCS := $(if $(filter mpi,$(COMM)),$(filter-out $(if $(filter cuda,$(BACKEND)),,tests/mpi/%_cuda.cpp),$(wildcard tests/mpi/test_mpi_*.cpp)))
 MPI_TEST_BINS := $(MPI_TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
+# Expected-failure programs (M1.4): each tests/mpi/xfail_mpi_<name>.cpp must
+# exit non-zero (not by timeout) with the text of its "// expect-failure:
+# <text>" line in the launch output, e.g. a CHECK that must abort every rank.
+MPI_XFAIL_SRCS := $(if $(filter mpi,$(COMM)),$(wildcard tests/mpi/xfail_mpi_*.cpp))
+MPI_XFAIL_BINS := $(MPI_XFAIL_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 
 # ASan/UBSan under MPI (MODE=debug COMM=mpi): OpenMPI's own allocations made
 # inside MPI_Init and by its PMIx/libevent threads are reported as leaks. The
@@ -271,7 +277,9 @@ test: $(TEST_BINS)
 # MPI_TEST_TIMEOUT; on OpenMPI's mpirun --tag-output, plus --oversubscribe
 # outside Slurm; the root-allow variables only when run as root). MPIRUN and
 # MPIRUN_FLAGS pass through. A timeout (deadlock) is reported as TIMEOUT.
-test-mpi: $(MPI_TEST_BINS)
+# Expected-failure programs follow at each world size; their output goes to
+# $(BUILD_DIR)/tests/tmp/<name>_np<n>.log, and a pass prints the matching line.
+test-mpi: $(MPI_TEST_BINS) $(MPI_XFAIL_BINS)
 	@if [ "$(COMM)" != mpi ]; then echo "make test-mpi needs COMM=mpi"; exit 1; fi
 	@if [ -z "$(MPI_TEST_BINS)" ]; then echo "make test-mpi: no tests/mpi/test_mpi_*.cpp programs"; exit 1; fi
 	@mkdir -p $(BUILD_DIR)/tests/tmp; export TSLM_TEST_TMPDIR=$(BUILD_DIR)/tests/tmp $(SAN_ENV); \
@@ -285,6 +293,19 @@ test-mpi: $(MPI_TEST_BINS)
 	    else fail=$$((fail+1)); \
 	      if [ $$rc -eq 124 ]; then failed="$$failed $$t(np $$n: TIMEOUT after $(MPI_TEST_TIMEOUT) s)"; \
 	      else failed="$$failed $$t(np $$n: exit $$rc)"; fi; fi; \
+	  done; \
+	  for t in $(MPI_XFAIL_BINS); do \
+	    name=$$(basename $$t); src=tests/mpi/$$name.cpp; log=$(BUILD_DIR)/tests/tmp/$$name.np$$n.log; \
+	    exp=$$(sed -n 's|^// expect-failure: ||p' $$src | head -n 1); \
+	    echo "== $$t (np $$n, expected to fail with: $$exp)"; \
+	    MPIRUN='$(MPIRUN)' MPIRUN_FLAGS='$(MPIRUN_FLAGS)' MPI_TIMEOUT=$(MPI_TEST_TIMEOUT) \
+	      scripts/mpi_local.sh -np $$n ./$$t > $$log 2>&1; rc=$$?; \
+	    if [ -z "$$exp" ]; then fail=$$((fail+1)); failed="$$failed $$t(no expect-failure line in $$src)"; \
+	    elif [ $$rc -eq 124 ]; then fail=$$((fail+1)); failed="$$failed $$t(np $$n: TIMEOUT after $(MPI_TEST_TIMEOUT) s)"; \
+	    elif [ $$rc -ne 0 ] && grep -qF -- "$$exp" $$log; then pass=$$((pass+1)); \
+	      echo "  [ ok ] failed as expected (exit $$rc): $$(grep -F -m 1 -- "$$exp" $$log)"; \
+	    else fail=$$((fail+1)); failed="$$failed $$t(np $$n: exit $$rc without the expected failure, see $$log)"; \
+	      tail -n 20 $$log; fi; \
 	  done; \
 	done; \
 	echo "== [$(CFG_TAG) test-mpi, np $(MPI_TEST_NP)] $$pass passed, $$fail failed"; \
@@ -466,4 +487,4 @@ dist:
 clean:
 	rm -rf build bin $(DIST_DIR)
 
--include $(LIB_OBJS:.o=.d) $(REF_OBJS:.o=.d) $(TEST_BINS:=.d) $(MPI_TEST_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)
+-include $(LIB_OBJS:.o=.d) $(REF_OBJS:.o=.d) $(TEST_BINS:=.d) $(MPI_TEST_BINS:=.d) $(MPI_XFAIL_BINS:=.d) $(APP_SRCS:%.cpp=$(BUILD_DIR)/%.d)

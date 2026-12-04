@@ -257,8 +257,18 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); compile only so far
   ```
 
-  - Training needs a world of size 1 so far: with more ranks, broadcast
-    and `allreduce_avg` stop with `not implemented` (M1.2).
+  - Training on several ranks (CPU MPI build; `batch_size` is per rank, so
+    the global batch is `batch_size` × ranks):
+    `scripts/mpi_local.sh -np 2 bin/mpi-float/train_mpi --config configs/smoke.cfg --run_name smoke_np2 --sync_check_every 10`.
+    Only rank 0 prints and writes the run files; `manifest.txt` records
+    `# world_size`. The CUDA + MPI build still needs one rank (M3.1).
+  - **Rank-agreement check:** `--sync_check_every <k>` (default 0, off)
+    hashes every rank's params after the initial broadcast and after every
+    k-th step, and aborts every rank, naming the step and rank, if any rank
+    differs from rank 0 (D-M11). It costs one params copy per check.
+  - `make test-mpi` also runs the expected-failure programs
+    (`tests/mpi/xfail_mpi_*.cpp`), which must abort with the message their
+    `// expect-failure:` line states.
   - `scripts/mpi_local.sh` launches a program on this machine, for example
     `scripts/mpi_local.sh -np 4 build/release-cpu-mpi-float/tests/mpi/test_mpi_comm`.
     It wraps `mpirun` in `timeout` (`MPI_TIMEOUT`, default 300 s), adds

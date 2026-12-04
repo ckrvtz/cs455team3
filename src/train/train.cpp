@@ -4,6 +4,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "tslm/logging.h"
 #include "tslm/optim.h"
 #include "tslm/timer.h"
+#include "tslm/token_file.h"
 
 namespace tslm {
 
@@ -37,6 +39,39 @@ void write_text_file(const std::string& path, const std::string& text) {
     CHECK(f, "cannot create %s", path.c_str());
     const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     CHECK(std::fclose(f) == 0 && ok, "write to %s failed", path.c_str());
+}
+
+// D-M11 rank-agreement check (ROADMAP_MPI §4.5). Every rank copies its
+// params to a host scratch buffer, hashes the bytes with fnv1a64 and places
+// the hash's two 32-bit halves (exact in a double) in slots 2·rank and
+// 2·rank+1 of a 2·world vector; one comm_allreduce_sum_double gives every
+// rank all hashes, so every rank reaches the same verdict and a mismatch
+// aborts on all of them (no rank is left waiting in a collective). Both
+// buffers are allocated once, before the step loop.
+struct SyncCheck {
+    std::vector<real_t> params;  // num_params_padded host copy
+    std::vector<double> halves;  // 2·world hash halves
+};
+
+void sync_check(const Model* model, SyncCheck* sc, int step) {
+    const size_t n = model->params_layout.num_params_padded;
+    copy_d2h(sc->params.data(), model->params, n * sizeof(real_t));
+    const uint64_t h = fnv1a64(FNV1A64_INIT, sc->params.data(), n * sizeof(real_t));
+    const int rank = comm_rank(), world = comm_size();
+    std::fill(sc->halves.begin(), sc->halves.end(), 0.0);
+    sc->halves[2 * size_t(rank)] = static_cast<double>(h >> 32);
+    sc->halves[2 * size_t(rank) + 1] = static_cast<double>(h & 0xffffffffull);
+    comm_allreduce_sum_double(sc->halves.data(), 2 * world);
+    const auto hash_of = [&](int r) {
+        return (static_cast<uint64_t>(sc->halves[2 * size_t(r)]) << 32) |
+               static_cast<uint64_t>(sc->halves[2 * size_t(r) + 1]);
+    };
+    for (int r = 1; r < world; ++r)
+        CHECK(hash_of(r) == hash_of(0),
+              "sync check failed %s %d: rank %d's params (fnv1a64 %016llx) differ from rank 0's (%016llx) "
+              "(D-M11; see ROADMAP_MPI.md for the Reduce+Bcast fallback)",
+              step == 0 ? "after the initial broadcast, step" : "after step", step, r,
+              static_cast<unsigned long long>(hash_of(r)), static_cast<unsigned long long>(hash_of(0)));
 }
 
 }  // namespace
@@ -131,6 +166,12 @@ TrainSummary train_run(const Config& cfg) {
     }
     // Every rank starts from rank 0's weights (no-op in serial; §4.3).
     comm_broadcast(model->params, model->params_layout.num_params_padded, 0);
+    SyncCheck sc;
+    if (tc.sync_check_every > 0) {
+        sc.params.resize(model->params_layout.num_params_padded);
+        sc.halves.resize(2 * size_t(world));
+        sync_check(model, &sc, 0);
+    }
 
     // Host batch buffers (token ids are host data) and their device copies.
     const size_t ntok = size_t(B) * size_t(T);
@@ -180,6 +221,7 @@ TrainSummary train_run(const Config& cfg) {
     sum.start_step = start_step;
     for (int step = start_step; step <= tc.max_steps; ++step) {
         const StepResult sr = train_step(model, &loader, tc, step, buf, &timer);
+        if (tc.sync_check_every > 0 && step % tc.sync_check_every == 0) sync_check(model, &sc, step);
         const double loss = sr.loss, lr = sr.lr, gnorm = sr.grad_norm, step_ms = sr.step_ms;
         interval_ms += step_ms;
         ++interval_steps;

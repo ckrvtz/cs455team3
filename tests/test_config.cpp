@@ -171,6 +171,38 @@ TEST(validate) {
     }
 }
 
+// sync_check_every (D-M11): default 0 (off); parsed from files and the CLI;
+// written by config_to_text and read back; negative values are invalid; not
+// an integer is a parse error.
+TEST(sync_check_every) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.sync_check_every == 0);
+    EXPECT_TRUE(config_validate(c, &err));
+    EXPECT_TRUE(config_to_text(c).find("sync_check_every=0\n") != std::string::npos);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--sync_check_every", "5"}, &c, &err));
+    EXPECT_EQ(c.train.sync_check_every, 5);
+    EXPECT_TRUE(config_validate(c, &err));
+    Config back;
+    EXPECT_TRUE(config_parse_text(config_to_text(c), "round trip", &back, &err));
+    EXPECT_EQ(back.train.sync_check_every, 5);
+    {
+        Config b;
+        EXPECT_TRUE(config_parse_text("sync_check_every=1\n", "file", &b, &err));
+        EXPECT_EQ(b.train.sync_check_every, 1);
+    }
+    {
+        Config b;
+        EXPECT_TRUE(parse_args({"--sync_check_every", "-1"}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("sync_check_every") != std::string::npos);
+    }
+    for (const char* bad : {"1.5", "x", ""}) {
+        Config b;
+        EXPECT_TRUE(!parse_args({"--sync_check_every", bad}, &b, &err));
+    }
+}
+
 // max_minutes (B6.5): default 0 (no budget); parsed from files and the CLI;
 // negative, infinite and NaN budgets are invalid.
 TEST(max_minutes) {

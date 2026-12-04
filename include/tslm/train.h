@@ -52,6 +52,12 @@
 // stopped_by_time is the same on every rank.
 // Not yet produced: samples (Phase 6).
 //
+// Rank agreement (sync_check_every = k > 0; D-M11): after the initial
+// broadcast and after every k-th step, every rank hashes its params and the
+// hashes are compared through one comm_allreduce_sum_double; any difference
+// from rank 0 is a CHECK failure on every rank, naming the rank and step.
+// Costs one params copy to the host per check; off by default.
+//
 // Resume (cfg.train.resume = checkpoint path): params, m, v, the step and the
 // loader position come from the checkpoint; its model config, seed, T and
 // global batch must equal the run's (checked). The run continues at step + 1

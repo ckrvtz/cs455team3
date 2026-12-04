@@ -4665,3 +4665,71 @@ there and records its output here.
   in M3 (V3) and on the cluster (V4). The D-M13 warning when a node has more
   ranks than GPUs is not part of M1.3 and is not implemented. NOT RUN ON A
   GPU; NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M1.4 sync_check_every (D-M11) and the expected-failure test programs
+
+- **Change:**
+  - New training config key `sync_check_every` (int, default 0 = off,
+    validated >= 0) in `config.h`/`config.cpp`. `config_to_text` therefore
+    writes one more line in every `manifest.txt`. Older manifests still load
+    (the key defaults to 0); `log.csv` and checkpoints are unchanged.
+  - `train_run` with `sync_check_every = k > 0`: after the initial broadcast
+    and after every k-th step, each rank copies its params to a host scratch
+    buffer and hashes them with the existing `fnv1a64`. The hash halves go in
+    slots 2·rank and 2·rank+1, and one `comm_allreduce_sum_double` follows.
+    Every rank then CHECK-fails, naming the step and the first differing rank,
+    if any hash differs from rank 0's (ROADMAP_MPI §4.5). Both buffers are
+    allocated once, before the loop.
+  - `world_size` in `manifest.txt`: already recorded by `build_info_text` (manifest.cpp) as the
+    metadata comment `# world_size: <n>`. Kept in that form, because a plain
+    `world_size=<n>` line would be an unknown config key when the manifest is
+    reloaded with `--config`.
+- **Decision: expected-failure programs.** The DoD asks for a planted
+  per-rank perturbation of params to be caught. A caught mismatch aborts
+  every rank, and an abort cannot be asserted inside the multi-rank harness
+  (no `run_in_child` under mpirun, D-M15). So `make test-mpi` now also runs
+  `tests/mpi/xfail_mpi_*.cpp`. Each passes only if the launch exits non-zero,
+  not by timeout, with the text of its `// expect-failure:` line in the
+  output; the log goes to `$(BUILD_DIR)/tests/tmp/<name>.np<n>.log`. M2.2's
+  abort test can use the same mechanism.
+  - The perturbation is planted through the config, with no test-only code
+    path in the library: in `xfail_mpi_sync_check.cpp` the last rank trains
+    with twice the lr. Gradients are averaged as usual, so params first
+    differ after step 1's AdamW update.
+- **Tests:**
+  - `test_config` `sync_check_every`: default, file and CLI parsing,
+    round trip, negative value rejected, non-integers are parse errors.
+  - `test_mpi_train` case (2) `params_agree_after_every_step`: 20 steps with
+    `sync_check_every=1`, summaries agree across ranks, and rank 0's
+    manifest holds `# world_size: <world>` and `sync_check_every=1`.
+  - `xfail_mpi_sync_check`: aborts with "sync check failed after step 1:
+    rank 1's params ..." at np 2 and "rank 3's" at np 4.
+- **Checks (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6, mpirun
+  with --oversubscribe; one node).** The MPI build directories were removed
+  first.
+  - `make COMM=mpi test` and `make COMM=mpi REAL=double test`: 35 passed
+    each (V1). `make COMM=mpi debug`: 35 passed.
+  - `make COMM=mpi test-mpi`, also with `REAL=double` and `MODE=debug`: 6
+    passed each (test_mpi_comm 18/18, test_mpi_train 4/4, the xfail program
+    failing as expected, at world 2 and 4; V2).
+  - Serial `make test` and `make REAL=double test`: 35 passed each.
+  - `make BACKEND=cuda` and `make BACKEND=cuda COMM=mpi` compile
+    warning-free (V0).
+  - The README's 2-rank smoke command was run: 200 steps, with
+    `# world_size: 2` and `sync_check_every=10` in its manifest. Container
+    timings are not recorded.
+- **Mutation checks** (each restored and touched):
+  - Caught at np 2 and 4: hashes not allreduced (`test_mpi_train` aborts at
+    the initial check, and the xfail program fails at step 0, not with the
+    expected step-1 text); checks only after the broadcast, none in the loop
+    (the xfail program exits 1 without the expected text).
+  - Not caught: comparing only the high 32 bits, and hashing only the first
+    element. The lr perturbation changes every parameter, so any partial
+    hash differs too. The test checks that a divergence is detected, not
+    that a single differing element would be. A finer perturbation would
+    need a test-only code path, which the DoD rules out.
+- NOT RUN ON A GPU; NOT RUN ON THE CLUSTER.
+- **README correction:** the MPI bullet "Training needs a world of size 1 so
+  far" was stale since M1.2. It is replaced by the multi-rank training
+  command (run above), the `--sync_check_every` bullet and a note on the
+  expected-failure programs.
