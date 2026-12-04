@@ -5044,3 +5044,42 @@ small 1.692e-09; `test_equiv_ops` `softmax_xent_forward` probs rel-L2
   - NOT RUN ON THE CLUSTER.
   - `EQUIV_B=mpi_cuda` is NOT RUN ON A GPU. Its CUDA + MPI build still
     CHECK-fails in `comm_broadcast` until M3.1 adds host staging.
+
+## 2026-12-04: B6.4 serial re-run on `performance`
+
+**What:** the serial W-C, W-A, W-B benchmarks re-run with the CPU governor
+on `performance`, closing the item left pending by the B6.2 correction
+entry. Results, commands and the table are in `docs/RUNS.md`, "Serial
+re-run with the CPU governor on `performance`"; CSVs
+`bench/serial_i7-6820HQ-performance_W-*.csv` (i7-6820HQ, 3 runs each,
+spreads ≤ ±0.3%).
+
+**Commit `08b71fe`, not HEAD.** The procedure assumed the serial code was
+unchanged at HEAD, but the Phase M commits since then change
+`src/train/train.cpp`, `src/comm/comm_serial.cpp` and the Makefile. The
+run used a clean worktree at `08b71fe`: its serial code equals B6.4's
+`e20ad74`, and it is the post-B6.2 CUDA rows' commit. So the governor is the
+only difference from B6.4, and `scripts/speedup.sh` pairs one commit.
+
+**Result.** Serial is 4–8% faster on `performance` (W-A 3987.2 → 3763.7 ms,
+W-B 11463.0 → 10983.6 ms, W-C 27.73 → 25.55 ms). Like-for-like speedups
+against `bench/cuda_post-b62_W-*.csv` (Quadro M2000M, driver 580.178.04,
+CUDA attention full-tile): **W-A 20.7×, W-B 24.0×, W-C 10.3×**. They
+supersede 21.9×, 25.0×, 11.2× as the comparable figures; every earlier CSV
+and table stays as committed.
+
+**Discarded attempt.** The same run earlier that morning (before a
+reboot) measured serial 16–19% *slower* than `powersave` (W-A 4627.2 ms).
+No thermal throttling (counts 0, package ≤ 57 °C), same compiler and
+flags, but an active desktop (`btop`, `gnome-shell`, load 0.5 before the
+start), which lowers this CPU's single-core turbo; the serial `small`
+steps in that morning's `make equiv` (about 4,610 ms) were equally slow,
+while the B6.5 budget run the night before, also on `performance`, logged
+3888 ms. ROADMAP §12 requires an idle machine, so those rows were not
+committed. After a reboot with the desktop idle the run above was made.
+
+**Also noted:** serial `peak_mem_MB` (`ru_maxrss`) reads higher than in
+B6.4 at the same code (W-A 1594.6 vs 1375.3 MB); not investigated, not
+used by any speedup.
+
+**B6.4 is complete** (ROADMAP_CUDA §8 status table).

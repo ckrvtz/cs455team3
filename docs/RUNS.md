@@ -327,7 +327,8 @@ separate re-run of the CUDA side after the B6.2 kernel optimizations
   `performance` (B6.4: `powersave`); it was not changed in this session. AC
   power, load average 0.9.
   - It affects only the CUDA rows' host side, since the serial rows were
-    not rerun.
+    not rerun here. They were re-run on `performance` later (next
+    subsection).
   - The W-A and W-B steps are GPU-bound (B6.1: GPU busy for the whole
     step).
   - W-C (2.5 ms per step) may be more sensitive to the host.
@@ -357,36 +358,64 @@ separate re-run of the CUDA side after the B6.2 kernel optimizations
   depends on N × V, which is the same in both presets, while base's other
   ops are larger. Not profiled for W-B.
 
-### Pending: serial re-run with the CPU governor on `performance`
+### Serial re-run with the CPU governor on `performance` (2026-12-04)
 
-**Status: NOT RUN.** For completeness, the serial rows are to be re-run on
-the same laptop with the CPU governor set to `performance`, the setting the
-post-B6.2 CUDA rows ran under. Then both sides of a speedup share one CPU
-setting.
-- **A separate entry:** `TAG=i7-6820HQ-performance` writes
-  `bench/serial_i7-6820HQ-performance_W-*.csv`. The B6.4 serial CSVs
-  (`powersave`) and both existing speedup tables stay as committed.
-- **Serial code is unchanged** since the B6.4 rows: `git diff e20ad74 HEAD`
-  over `src include apps Makefile configs scripts/bench.sh` touches only
-  `src/ops/attention_cuda.cu` and `src/ops/softmax_xent_cuda.cu`.
-- **Cost** (estimate from the B6.4 serial medians, not measured): about
-  25–30 min for the three workloads.
+**Done.** The serial rows re-run on the same laptop with the CPU governor on
+`performance`, the setting the post-B6.2 CUDA rows ran under, so both sides
+of a speedup now share one CPU setting.
+- **A separate entry:** `TAG=i7-6820HQ-performance` wrote
+  `bench/serial_i7-6820HQ-performance_W-*.csv` and their manifests. The B6.4
+  serial CSVs (`powersave`) and both earlier speedup tables stay as
+  committed.
+- **Commit `08b71fe`**, a clean worktree, rebuilt from scratch, 0 warnings.
+  Its serial code equals the B6.4 rows' `e20ad74` (`git diff e20ad74 08b71fe`
+  touches only CUDA files and profiling scripts), and it is the commit of the
+  post-B6.2 CUDA rows. HEAD was not used: the Phase M commits since then
+  change `src/train/train.cpp`, `src/comm/comm_serial.cpp` and the Makefile.
+- **Conditions:** all 8 cores on `performance` before and after, AC power,
+  idle desktop after a reboot (load 0.66 at the start of W-C), thermal
+  throttle counts 0. 11:43–12:04 EST.
 
-Commands (on the M2000M machine; do not overlap with a B6.5 run):
+Commands (in the `08b71fe` worktree; `DATA` points at the main checkout's
+`data/train.bin`):
 
 ```bash
-git status --short        # must print nothing
-cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # record the setting before
-sudo cpupower frequency-set -g performance                   # or write "performance" to each cpu*/cpufreq/scaling_governor
-cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # must print performance
+cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor   # 8 x performance
 make clean && make
 for W in W-C W-A W-B; do TAG=i7-6820HQ-performance scripts/bench.sh $W; done
 scripts/speedup.sh bench/serial_i7-6820HQ-performance bench/cuda_post-b62 W-A W-B W-C
 ```
 
-Then commit the three CSVs and their manifests, add the output here as a
-new results subsection with the governor named, and add a DECISIONS entry
-comparing the `performance` serial medians with the `powersave` ones.
+**Serial medians, `performance` vs `powersave`** (same serial code, same
+i7-6820HQ; median of the three runs' `median_step_ms`):
+
+| Workload | `powersave` (B6.4, `e20ad74`) | `performance` (`08b71fe`) | Change |
+|---|---|---|---|
+| W-A | 3987.2 ms | 3763.7 ms (±0.2%) | −5.6% |
+| W-B | 11463.0 ms | 10983.6 ms (±0.3%) | −4.2% |
+| W-C | 27.73 ms | 25.55 ms (±0.1%) | −7.9% |
+
+**Speedups, both sides on `performance` at `08b71fe`** (`scripts/speedup.sh`,
+exit 0; CUDA rows `bench/cuda_post-b62_W-*.csv`; i7-6820HQ, Quadro M2000M,
+driver 580.178.04; CUDA attention full-tile cuBLAS, serial the causal
+triangle only):
+
+| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup |
+|---|---|---|---|
+| W-A (small, B=32, T=256, 50 steps) | 3763.7 (±0.2%) | 182.0 (±0.1%) | **20.7×** |
+| W-B (base, B=32, T=256, 20 steps) | 10983.6 (±0.3%) | 458.6 (±0.1%) | **24.0×** |
+| W-C (smoke, B=4, T=32, 200 steps) | 25.5 (±0.1%) | 2.5 (±1.0%) | **10.3×** |
+
+- These replace the post-B6.2 speedups (21.9×, 25.0×, 11.2×) as the
+  like-for-like figures; those paired `performance` CUDA rows with
+  `powersave` serial rows, and stay recorded above.
+- Serial `peak_mem_MB` is the process's maximum RSS (`ru_maxrss`). It reads
+  higher than in B6.4 at the same code (W-A 1594.6–1594.7 vs
+  1375.0–1375.3 MB, W-C 262.1 vs 129.4–129.7 MB); not investigated, and not
+  used by any speedup.
+- An earlier attempt the same morning, before the reboot, measured W-A
+  4627 ms with a busy desktop; it was discarded and not committed
+  (DECISIONS).
 
 ## B6.5: fixed-budget comparison and full-dataset CUDA runs
 

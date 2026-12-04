@@ -671,7 +671,7 @@ M2000M laptop (Quadro M2000M, driver 580.178.04, nvcc 12.9.86) unless noted.
 | B6.1 | [x] Done | "B6.1 W-A profile on the M2000M"; `docs/profile/cuda_W-A_nvprof.txt` |
 | B6.2 | [x] Done | "B6.2 kernel optimizations"; before/after profiles in `docs/profile/`; step times corrected to committed CSVs (2026-12-04 correction entry). Not attempted: LayerNorm, `embedding_dwte`, memsets (optional) |
 | B6.3 (optional) | [x] Done | "B6.3 verified on the M2000M machine"; `bench/attention_cuda.csv` |
-| B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. For completeness: serial re-run with the governor on `performance` is pending (NOT RUN) |
+| B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. Serial re-run with the governor on `performance` done 2026-12-04 at `08b71fe` ("B6.4 serial re-run on `performance`"): like-for-like speedups 20.7×, 24.0×, 10.3× |
 | B6.5 | [ ] In progress | "B6.5 fixed-budget comparison and full-dataset CUDA runs": budget runs, `small` and `base` epochs recorded in `docs/RUNS.md` and `docs/runs/`. Open: the two-rater scores of `cuda-small-step56620` and `cuda-base-step56620` in `eval/scores.csv` |
 | B7.1 | [x] Done | "B7.1 device-pointer readiness" (decision, HANDOFF Phase D notes, `test_comm_device`); GPU check "B7.1 closed: `test_comm_device` on the M2000M" at `3f588c8` (4/4 in float, double and memcheck, within a full `b5_check.sh` PASS) |
 | B7.2 | [x] Done | 2026-11-18 (D-B8) |
@@ -861,8 +861,8 @@ until every box is ticked and a DECISIONS entry records the sign-off.
 - [x] `bench/cuda_W-A.csv`, `cuda_W-B.csv`, `cuda_W-C.csv` committed (±3%);
   serial re-benchmarked on the same machine's CPU; speedups computed from
   CSVs with CPU and GPU named
-  - B6.4 (18.9×, 23.1×, 9.4×), post-B6.2 re-run kept separately. Pending
-    for completeness: serial rows with the governor on `performance`.
+  - B6.4 (18.9×, 23.1×, 9.4×), post-B6.2 re-run kept separately; serial
+    rows on `performance` (2026-12-04): 20.7×, 24.0×, 10.3×.
 - [x] `docs/PROFILE_CUDA.md` with the per-kernel profile and every
   optimization
   - B6.1 profile; B6.2 kept and rejected candidates; B2.3 and B6.3
@@ -908,6 +908,6 @@ M2000M machine; Phase M tasks that do not need the gate (`ROADMAP_MPI.md`
 4. **Sign-off:** tick the remaining boxes here and add a DECISIONS entry
    "CUDA Complete gate signed off" (as P5.3 did for Phase A).
 
-Not required for the gate: the serial re-run with the CPU governor on
-`performance` (`docs/RUNS.md`, pending), the optional `base` full-dataset
-run, and the Phase M speedups M3.5/M3.6.
+Not required for the gate: the Phase M speedups M3.5/M3.6. (Done: the
+serial re-run with the CPU governor on `performance`, and the optional
+`base` full-dataset run.)
