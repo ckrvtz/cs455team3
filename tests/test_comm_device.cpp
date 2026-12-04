@@ -163,6 +163,7 @@ void comm_init(int* argc, char*** argv) {
 }
 int comm_rank() { return 0; }
 int comm_size() { return 1; }
+int comm_local_rank() { return 0; }
 
 void comm_broadcast(real_t* data, size_t n, int root) {
     CHECK(g_active, "comm_broadcast before comm_init");

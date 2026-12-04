@@ -112,6 +112,7 @@ TEST(comm_serial_lifecycle_and_noops) {
             char** argv = args;
             comm_init(&argc, &argv);
             CHECK(comm_rank() == 0 && comm_size() == 1, "rank/size");
+            CHECK(comm_local_rank() == 0, "local rank");
             real_t v[4] = {1, -2, 3.5, 0};
             const real_t orig[4] = {1, -2, 3.5, 0};
             comm_broadcast(v, 4, 0);
@@ -161,6 +162,19 @@ TEST(comm_misuse_aborts) {
         },
         &err));
     EXPECT_TRUE(err.find("after comm_finalize") != std::string::npos);
+    // comm_local_rank (T-M1) follows the same lifecycle as comm_rank.
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort([] { (void)comm_local_rank(); }, &err));
+    EXPECT_TRUE(err.find("comm_local_rank called before comm_init") != std::string::npos);
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            comm_init(nullptr, nullptr);
+            comm_finalize();
+            (void)comm_local_rank();
+        },
+        &err));
+    EXPECT_TRUE(err.find("comm_local_rank called after comm_finalize") != std::string::npos);
 }
 
 // ---- timer ---------------------------------------------------------------------

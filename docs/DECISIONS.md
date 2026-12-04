@@ -4063,3 +4063,69 @@ row (4.1.6, New BSD, use, approval).
 **Verification level.** V2 for the toolchain itself (singleton and 4-rank
 `mpirun` of a hello program in the container). The project has no MPI
 build yet (M0.3), so no project code ran under MPI.
+
+## 2026-12-04: Phase M decisions; `comm_local_rank()` added to `comm.h` (M0.2)
+
+**Phase M decisions.** `ROADMAP_MPI.md` §3 holds the full text; this entry
+records them as the decisions in force for Phase M (M0.2).
+
+| ID | Decision (summary) |
+|---|---|
+| D-M1 | One phase (prefix `M`) replaces Phases C and D; the CPU MPI build leads, the CUDA MPI build follows the same `comm_mpi.cpp` with a compile-time staging branch. |
+| D-M2 | Everything cluster-specific is a parameter (Makefile variables or `scripts/slurm/cluster.env`); nothing cluster-specific in code. |
+| D-M3 | Data distribution is the rank-sharded loader (ROADMAP §4.5), not `MPI_Scatter`: every rank reads its own rows from the shared token file. |
+| D-M4 | `comm_broadcast` = one `MPI_Bcast`; `comm_allreduce_avg` = in-place `MPI_Allreduce` SUM then host division by the world size; `comm_allreduce_sum_double` = in-place double SUM; world 1 returns without calling MPI; `CHECK(n <= INT_MAX)`. |
+| D-M5 | `int comm_local_rank();` in `comm.h` (approved T-M1; made in this task, below). |
+| D-M6 | Separate binary directories `bin/mpi-<real>/`, `bin/mpi-cuda-<real>/` (and `-<mode>-` variants). |
+| D-M7 | Wall-clock budget across ranks: rank 0's clock decides, agreed by one `comm_allreduce_sum_double` per step when a budget is set; the world > 1 CHECK is removed (M1.3). |
+| D-M8 | `MPI_ERRORS_RETURN` plus an `MPI_CHECK` macro local to `comm_mpi.cpp`; a CHECK failure on any rank aborts and the launcher ends the job. |
+| D-M9 | Only rank 0 writes run files and progress output; launchers tag output by rank. |
+| D-M10 | Same seed, build, world size and geometry ⇒ bit-identical runs; across world sizes the ROADMAP §10 tolerances apply. |
+| D-M11 | `sync_check_every` config key (default 0): ranks hash their params and compare via `comm_allreduce_sum_double`; a mismatch is a CHECK failure. |
+| D-M12 | Device buffers staged through one host buffer (B7.1); CUDA-aware MPI (M3.3) and pinned staging (M3.4) only after measurement. |
+| D-M13 | One rank per GPU on the cluster (team decision); `dev_init(local_rank)` maps to `local_rank % device_count`. |
+| D-M14 | The cluster CUDA toolkit and `CUDA_ARCH` follow the M5.1 survey; the CUDA rules are unchanged and TF32 must be confirmed off on Ampere or newer. |
+| D-M15 | Two suites: the existing suite as singletons (`make COMM=mpi test`) and `tests/mpi/*` under `make COMM=mpi test-mpi` at `MPI_TEST_NP` (default `2 4`). |
+
+Team decisions of 2026-12-04: **T-M1 approved** (the `comm_local_rank()`
+contract addition; one GPU per rank expected on the cluster) and **T-M2
+approved** (OpenMPI 4.1.6 in the container and in the environment setup
+script; done in M0.1). **Still open:** T-M3 (strong-scaling global batch
+and world sizes), T-M4 (cluster preset and token budget for the
+large-dataset run) and T-M5 (default attention mode for the cluster CUDA
+runs); no task decides them on its own. D-M16 and D-M17 (token-grouped
+`embedding_backward`, `ATTENTION=causal`) have their own entry above
+("Phase M carries two CUDA speedups...").
+
+**Contract change (approved T-M1, D-M5).** `include/tslm/comm.h` gains
+`int comm_local_rank();`: this process's rank among the ranks on its node,
+in [0, ranks on node); 0 in the serial comm; valid only between
+`comm_init` and `comm_finalize`. The header comment's stale "Phase C/D"
+wording now says Phase M.
+
+**Reason.** CLAUDE.md §4.13 and ROADMAP_CUDA B7.2 have every app call
+`dev_init` with the node-local rank. Apps cannot compute it without
+`<mpi.h>` (allowed only in `comm_mpi.cpp`) or launcher-specific
+environment variables (cluster-specific code), so `comm_init` computes it
+(in the MPI build with `MPI_Comm_split_type(..., MPI_COMM_TYPE_SHARED,
+...)`, M0.3).
+
+**Impact on the four builds.**
+- Serial: `comm_serial.cpp` returns 0 under the same lifecycle CHECKs as
+  `comm_rank()`. No behaviour change; apps still call `dev_init(0)` until
+  M1.3 changes them to `dev_init(comm_local_rank())`.
+- CUDA: none beyond the same header; `tests/test_comm_device.cpp`'s fake
+  comm defines `comm_local_rank()` (returns 0) so its full replacement of
+  the comm symbols still links.
+- Serial + MPI, CUDA + MPI: `comm_mpi.cpp` (M0.3) must implement it, with
+  the value cached at `comm_init` and no MPI call per query; the multi-rank
+  checks (`0 <= local_rank < local_size`, distinct on one host,
+  `local_rank == rank` on a single node) land with `tests/mpi/test_mpi_comm.cpp`.
+- No change to checkpoints, `log.csv`, layouts, `ops.h` or `backend.h`.
+
+**Tests.** `test_runtime`: `comm_serial_lifecycle_and_noops` checks
+`comm_local_rank() == 0`; `comm_misuse_aborts` checks that a call before
+`comm_init` and one after `comm_finalize` abort with the function's name.
+Mutation checks (container, `make test`): returning 1 failed
+`comm_serial_lifecycle_and_noops`; removing the lifecycle CHECK failed
+`comm_misuse_aborts` (4 assertions); both restored and touched.
