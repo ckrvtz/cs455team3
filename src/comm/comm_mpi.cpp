@@ -36,8 +36,9 @@
 // never reallocated (B7.1, D-M12).
 //
 // Status: init, rank, size, local rank, barrier, finalize and the size-1
-// short-circuit are real (M0.3); comm_allreduce_sum_double is real at any
-// size (M0.4: the multi-rank test harness agrees on pass/fail through it).
+// short-circuit are real (M0.3; multi-rank tests of local rank and barrier
+// in M1.1); comm_allreduce_sum_double is real at any size (M0.4: the
+// multi-rank test harness agrees on pass/fail through it).
 // comm_broadcast and comm_allreduce_avg with more than one rank abort with
 // "not implemented" until M1.2 (host memory) and M3.1 (CUDA staging).
 

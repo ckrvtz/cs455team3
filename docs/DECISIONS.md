@@ -4534,3 +4534,41 @@ Failed to connect to bus: Host is down
 **Verification level.** Not applicable beyond the container dry run: the
 script's purpose is the cluster. NOT RUN ON THE CLUSTER; M5.1 runs it
 there and records its output here.
+
+## 2026-12-04: M1.1 comm_mpi.cpp lifecycle, local rank and barrier verified across ranks
+
+- **Change:** no behaviour change in `src/comm/comm_mpi.cpp` (init with
+  `MPI_ERRORS_RETURN`, `MPI_CHECK`, the local rank from
+  `MPI_Comm_split_type(MPI_COMM_TYPE_SHARED)` with key = world rank,
+  `comm_barrier`, `comm_finalize` and the lifecycle CHECKs were already real
+  from M0.3 and match ROADMAP_MPI §4.3; only the status comment changed).
+  `tests/mpi/test_mpi_comm.cpp` gains five cases:
+  `local_rank_in_range`; `local_ranks_number_each_node_in_world_order`
+  (nodes told apart by a 52-bit FNV-1a hash of `gethostname()`, gathered
+  through `comm_allreduce_sum_double`; on each node the local ranks must be
+  0, 1, ... in world-rank order, which implies distinct and gap-free);
+  `single_node_local_rank_equals_rank` (§4.4); `barrier_waits_for_the_last_rank`
+  (each rank writes a marker file in `TSLM_TEST_TMPDIR`, the last rank after
+  500 ms; after `comm_barrier` every marker must exist; a second barrier
+  before cleanup); `barrier_repeated` (200 barriers, then a sum).
+- **Decision:** the order of local ranks within a node (world-rank order) is
+  tested as this implementation's documented choice, not only the
+  distinctness the contract requires, so that a reversed or dropped split key
+  is caught.
+- **Checks (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6, mpirun
+  with --oversubscribe; one node):** after `rm -rf build/release-cpu-mpi-float`,
+  `make COMM=mpi test` 35 passed, 0 failed (V1); `make COMM=mpi test-mpi`
+  "11 cases, 0 failed (world 2)" and "(world 4)" (V2); `make COMM=mpi
+  MODE=debug test-mpi` the same, no sanitizer reports; serial `make test` 35
+  passed. Mutation checks, each restored and touched: split key `-g_rank`
+  (caught by the ordering and single-node cases), `g_local_rank = 0` (caught
+  by both), `comm_barrier` without `MPI_Barrier` (caught by the barrier case
+  at np 2 and 4).
+- **Not verifiable here:** the container is one node, so a split on the
+  wrong communicator (local rank = world rank) is indistinguishable from the
+  correct one; the multi-node half of the ordering case runs only on the
+  cluster (V4, M5.2). The barrier case needs `TSLM_TEST_TMPDIR` on a
+  filesystem every node sees (the M0.5 survey checks this). MPI error paths
+  through `MPI_CHECK` cannot be triggered through `comm.h` (every bad
+  argument is CHECKed before MPI is called); M2.2's `test_mpi_abort` covers
+  the abort path. NOT RUN ON THE CLUSTER.

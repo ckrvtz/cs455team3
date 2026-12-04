@@ -2,16 +2,31 @@
 // `make COMM=mpi test-mpi` at np 2 and 4.
 //
 // M0.4: rank/size sanity, and comm_allreduce_sum_double (implemented in M0.4
-// because the harness agrees on pass/fail through it). Later tasks add
-// local_rank (M1.1), broadcast and allreduce_avg (M1.2).
+// because the harness agrees on pass/fail through it).
+// M1.1: comm_local_rank (§4.4: within [0, ranks on the node), distinct per
+// node, ordered by world rank, equal to the world rank when every rank is on
+// one node) and comm_barrier (no rank leaves before every rank has entered).
+// Later tasks add broadcast and allreduce_avg (M1.2).
+//
+// Nodes are told apart by gethostname() (POSIX, not MPI), hashed to a
+// 52-bit integer so it travels exactly in a double. No host name is printed.
 //
 // Every expectation below is exact: the summed values are small integers and
 // halves, so double sums are exact in any order and every rank must hold the
 // same bits.
 #include "mpi_test.h"
 
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <string>
 #include <vector>
+
+#include "../test_util.h"
 
 using namespace tslm;
 
@@ -44,6 +59,114 @@ MPI_TEST_CASE(ranks_are_distinct_and_cover_the_world) {
     for (int r = 0; r < world; ++r)
         MPI_EXPECT(claims[static_cast<size_t>(r)] == 1.0, "rank id %d claimed %g times", r,
                    claims[static_cast<size_t>(r)]);
+}
+
+// ---- comm_local_rank (M1.1, §4.4) ------------------------------------------
+
+namespace {
+
+// Every rank's value at its own slot, summed: each rank gets all values.
+std::vector<double> gather_world(double mine) {
+    std::vector<double> v(static_cast<size_t>(comm_size()), 0.0);
+    v[static_cast<size_t>(comm_rank())] = mine;
+    comm_allreduce_sum_double(v.data(), comm_size());
+    return v;
+}
+
+// FNV-1a of this node's host name, masked to 52 bits (exact in a double).
+double host_id() {
+    char name[256] = {0};
+    CHECK(gethostname(name, sizeof(name) - 1) == 0, "gethostname failed: %s", std::strerror(errno));
+    uint64_t h = 1469598103934665603ull;
+    for (const char* c = name; *c; ++c) {
+        h ^= static_cast<unsigned char>(*c);
+        h *= 1099511628211ull;
+    }
+    return static_cast<double>(h & ((uint64_t(1) << 52) - 1));
+}
+
+}  // namespace
+
+MPI_TEST_CASE(local_rank_in_range) {
+    const int lr = comm_local_rank();
+    MPI_EXPECT(lr >= 0 && lr < comm_size(), "local rank %d, world %d", lr, comm_size());
+    MPI_EXPECT(comm_local_rank() == lr, "local rank changed between calls: %d then %d", lr, comm_local_rank());
+}
+
+MPI_TEST_CASE(local_ranks_number_each_node_in_world_order) {
+    // comm_init splits with key = world rank, so on each node the local ranks
+    // are 0, 1, 2, ... in world-rank order: distinct, covering [0, ranks on
+    // the node), with no gap.
+    const std::vector<double> hosts = gather_world(host_id());
+    const std::vector<double> local = gather_world(static_cast<double>(comm_local_rank()));
+    const int world = comm_size();
+    for (int q = 0; q < world; ++q) {
+        int before = 0;  // ranks on q's node with a lower world rank
+        for (int p = 0; p < q; ++p)
+            if (hosts[static_cast<size_t>(p)] == hosts[static_cast<size_t>(q)]) ++before;
+        MPI_EXPECT(local[static_cast<size_t>(q)] == before, "rank %d has local rank %g, expected %d", q,
+                   local[static_cast<size_t>(q)], before);
+    }
+}
+
+MPI_TEST_CASE(single_node_local_rank_equals_rank) {
+    // §4.4: in a single-node run (the container, or one cluster node) the
+    // local rank is the world rank. Multi-node runs check the case above only.
+    const std::vector<double> hosts = gather_world(host_id());
+    bool one_node = true;
+    for (double h : hosts) one_node = one_node && h == hosts[0];
+    if (one_node)
+        MPI_EXPECT(comm_local_rank() == comm_rank(), "single node: local rank %d, rank %d", comm_local_rank(),
+                   comm_rank());
+}
+
+// ---- comm_barrier (M1.1) ---------------------------------------------------
+
+namespace {
+
+void sleep_ms(long ms) {
+    timespec t{ms / 1000, (ms % 1000) * 1000000L};
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {
+    }
+}
+
+bool file_exists(const std::string& p) {
+    std::FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    std::fclose(f);
+    return true;
+}
+
+}  // namespace
+
+MPI_TEST_CASE(barrier_waits_for_the_last_rank) {
+    // Each rank creates a marker file, the last rank only after a delay; after
+    // comm_barrier every rank must see every marker. Without a barrier the
+    // other ranks look before the last rank has written its file. The file
+    // names carry rank 0's pid (shared through the sum) so concurrent runs do
+    // not collide; TSLM_TEST_TMPDIR must be on a filesystem every rank sees.
+    const int world = comm_size(), rank = comm_rank();
+    const std::vector<double> pid = gather_world(rank == 0 ? static_cast<double>(getpid()) : 0.0);
+    const std::string base = test::tmp_dir() + "/mpi_barrier_" + std::to_string(static_cast<long long>(pid[0])) + "_r";
+    const std::string mine = base + std::to_string(rank);
+    if (rank == world - 1) sleep_ms(500);
+    std::FILE* f = std::fopen(mine.c_str(), "wb");
+    MPI_EXPECT(f != nullptr, "cannot create %s", mine.c_str());
+    if (f) std::fclose(f);
+    comm_barrier();
+    for (int r = 0; r < world; ++r)
+        MPI_EXPECT(file_exists(base + std::to_string(r)), "after the barrier, rank %d's marker is missing", r);
+    comm_barrier();  // nobody removes its marker before every rank has looked
+    std::remove(mine.c_str());
+}
+
+MPI_TEST_CASE(barrier_repeated) {
+    // Many barriers in a row neither hang nor fall out of step with the
+    // collective that follows.
+    for (int i = 0; i < 200; ++i) comm_barrier();
+    double one = 1.0;
+    comm_allreduce_sum_double(&one, 1);
+    MPI_EXPECT(one == comm_size(), "sum after 200 barriers %g, world %d", one, comm_size());
 }
 
 // ---- comm_allreduce_sum_double ---------------------------------------------
