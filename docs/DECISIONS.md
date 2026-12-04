@@ -4733,3 +4733,55 @@ there and records its output here.
   far" was stale since M1.2. It is replaced by the multi-rank training
   command (run above), the `--sync_check_every` bullet and a note on the
   expected-failure programs.
+
+## 2026-12-04: M2.1 sharding equivalence (`test_mpi_shard`)
+
+- **Change:** new `tests/mpi/test_mpi_shard.cpp` (ROADMAP_MPI §6.2, D-M3,
+  ROADMAP §4.5/§10). Workload: `configs/smoke.cfg`'s model and seed on the
+  committed `tests/fixtures/smoke_train.bin`, T = 32, global batch gB = 8
+  (`MPI_TEST_REQUIRE(8 % world == 0)`, so B = 4 at np 2 and B = 2 at np 4).
+  No library code changed.
+- **Decision:** §6.2 says rank 0 builds the single-process reference. Here
+  every rank builds it (model with batch gB, loader as rank 0 of world 1, no
+  comm calls). It is deterministic and smoke-sized, and every rank can then
+  compare by itself, with no rank-dependent collective.
+- **Cases:**
+  - `loader_rows_match_the_single_process_batch`: every x and y row is
+    hashed (fnv1a64, 52 bits) into its global slot and gathered with
+    `comm_allreduce_sum_double`. The hashes must equal the reference
+    batch's, for steps 0 and 1 and for the last step of epoch 0 and step 0
+    of epoch 1 (via `set_state`). The loader states must agree after the
+    boundary.
+  - `loss_and_grads_match_the_single_process_step`: zero grads, forward,
+    backward, `comm_broadcast` of the init (as `train_run`),
+    `comm_allreduce_avg` of the grads, and the loss summed over ranks and
+    divided by world. Then loss rel < 1e-4 and the rel-L2 of all 16
+    parameter tensors' grads < 1e-3. Rank 0 prints the worst values.
+- **Measured** (container: Intel Xeon @ 2.30GHz, 4 cores; OpenMPI 4.1.6,
+  mpirun with --oversubscribe; one node × np ranks; CPU, no attention mode
+  involved):
+
+  | build | np | loss (sharded = reference) | loss rel | worst grad rel-L2 (tensor) |
+  |---|---|---|---|---|
+  | release float | 2 | 9.220611662 | 0 | 3.589e-07 (h0.ln2_g) |
+  | release float | 4 | 9.220611662 | 0 | 3.582e-07 (h0.ln2_g) |
+  | release double | 2 | 9.220611666 | 1.927e-16 | 6.929e-16 (h0.ln1_b) |
+  | release double | 4 | 9.220611666 | 1.927e-16 | 7.584e-16 (h0.ln1_b) |
+  | debug float (-O0) | 2 | 9.220611665 | 0 | 2.802e-07 (h0.fcproj_w) |
+  | debug float (-O0) | 4 | 9.220611665 | 0 | 3.132e-07 (h0.proj_b) |
+
+  The grad differences are rounding-level: the batch's contributions are
+  summed in a different order (per-rank partial sums, then the allreduce).
+  They are three to four orders of magnitude below the §10 tolerance.
+- **Checks:** after removing `build/release-cpu-mpi-{float,double}`:
+  `make COMM=mpi test` 35 passed (V1); `make COMM=mpi test-mpi`, `make
+  COMM=mpi REAL=double test-mpi` and `make COMM=mpi MODE=debug test-mpi` each
+  "8 passed, 0 failed" at np 2 and 4 (V2): test_mpi_comm 18/18,
+  test_mpi_shard 2/2, test_mpi_train 4/4, plus the expected failure.
+- **Mutation checks**, each restored and touched; each caught at np 2 and 4:
+  - the loader ignoring the rank (every rank takes rows 0..B): both cases
+    fail; loss rel 5.0e-4 at np 2, grad rel-L2 up to 1.0;
+  - the loader's step slice starting at step·B instead of step·gB: the rows
+    case fails (step 0 is unaffected, so the grads case passes);
+  - `comm_allreduce_avg` without the division: the grads case fails.
+- NOT RUN ON THE CLUSTER. The CUDA + MPI variant follows in M3.
