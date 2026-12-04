@@ -3849,3 +3849,39 @@ and W-C are to be re-run on the same laptop with the governor set to
 existing CSVs and speedup tables stay unchanged. Procedure:
 `docs/RUNS.md`, "Pending: serial re-run with the CPU governor on
 `performance`". Status: NOT RUN.
+
+## 2026-12-04: B7.1 GPU check confirmed; HANDOFF tolerances marked final; stub helper removed
+
+**B7.1 on the GPU.** The B7.1 entry left its device-pointer checks "NOT RUN
+ON A GPU". `tests/test_comm_device.cpp` is part of every build's suite, and
+B7.1 (`36b4241`) is an ancestor of both later GPU runs of the whole CUDA
+suite on the M2000M (Quadro M2000M, driver 580.178.04, nvcc 12.9.86):
+- B6.3 at `e1e6186`: `make BACKEND=cuda test` 38/38, `REAL=double` 38/38;
+- B6.2 on the final kernels: 38/38 in float and `REAL=double`, sanitize
+  passed.
+So its `cudaMemoryTypeDevice` checks (grads and params reach `comm.h` as
+device pointers) have passed on the GPU. No separate run was made for this
+entry; the evidence is those two recorded runs. B7.1 is done.
+
+**HANDOFF tolerances.** `docs/HANDOFF.md` ("How CUDA is checked") still
+called the per-op tolerances "PROPOSED … pending GPU measurement". They
+were confirmed unchanged on the GPU in the B1.1–B1.4, B2.1–B2.2 and
+B3.1–B4.2 verification entries (every `test_equiv_ops` row measured), and
+B6.2's re-measured softmax values still meet them. The paragraph now calls
+them final and cites those entries. No tolerance value changed.
+
+**Stub helper removed.** `src/ops/cuda_common.cuh` still defined
+`not_implemented` and `TSLM_CUDA_NOT_IMPLEMENTED`, used by the B0.2
+per-family stubs; its comment said "Removed with the last stub". No call
+site remained (grep over `src`, `tests`, `include`). Both are removed, with
+the file's header comment updated.
+- Checked in the cloud container (no GPU; nvcc 12.0, not the pinned 12.9):
+  `make BACKEND=cuda` and `make BACKEND=cuda REAL=double` from scratch, plus
+  all 38 CUDA test programs compiled, exit 0, 0 warnings.
+- NOT RUN ON A GPU. The change deletes unused code only, so behaviour
+  cannot change; the next GPU suite run (B6.5 session or the gate sign-off)
+  confirms it.
+
+**Estimates for the open B6.2 candidates** (embedding backward, LayerNorm,
+memsets, and causal-tile attention for comparison) are in
+`docs/PROFILE_CUDA.md`, B6.2, labelled as estimates. Not measured.

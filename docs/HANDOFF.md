@@ -44,12 +44,24 @@ These come from `ops.h` and CLAUDE.md §4.
 - **The serial test suite** must pass unchanged on the CUDA build: golden
   files, gradcheck in the double build, determinism within one build,
   resume, causality, the smoke and overfit tests.
-- **Per-op tolerances in the paragraphs below are PROPOSED:** they are the
-  serial accuracy plus room for reordered float sums. Phase B confirms or
-  revises them through `docs/DECISIONS.md` (adopted unchanged for
-  `tests/test_equiv_ops.cpp` in B0.4, pending GPU measurement). "rel-L2" means
-  ‖cuda − serial‖₂ / ‖serial‖₂ over the output tensor, with both run on the
-  same inputs.
+- **Per-op tolerances in the paragraphs below are FINAL:** the serial
+  accuracy plus room for reordered float sums. They were adopted for
+  `tests/test_equiv_ops.cpp` in B0.4 and confirmed unchanged on the Quadro
+  M2000M, with every `test_equiv_ops` row measured, in these
+  `docs/DECISIONS.md` entries:
+  - "B1.1–B1.4 verified on the M2000M machine" (element-wise, embedding,
+    reductions, AdamW; tightest: `sumsq_reduce` 6.62e-13 against 1e-12);
+  - "B2.1–B2.2 verified on the M2000M machine" (matmul; worst `dinp`
+    2.29e-6 against 1e-5);
+  - "B3.1–B4.2 verified on the M2000M machine" (LayerNorm, softmax +
+    cross-entropy, attention; worst `dbeta` 2.39e-6 against 1e-5).
+
+  B6.2 later changed two softmax kernels (probs and att now within about
+  1 ulp of serial); the re-measured values still meet the same bounds
+  (probs 4.25e-8, att 1.79e-7; "B6.2 kernel optimizations"). Changing a
+  tolerance needs a DECISIONS entry and approval (CLAUDE.md §6). "rel-L2"
+  means ‖cuda − serial‖₂ / ‖serial‖₂ over the output tensor, with both run
+  on the same inputs.
 
 ## Ops
 

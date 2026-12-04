@@ -673,7 +673,7 @@ M2000M laptop (Quadro M2000M, driver 580.178.04, nvcc 12.9.86) unless noted.
 | B6.3 (optional) | [x] Done | "B6.3 verified on the M2000M machine"; `bench/attention_cuda.csv` |
 | B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. For completeness: serial re-run with the governor on `performance` is pending (NOT RUN) |
 | B6.5 | [ ] In progress | Runs under way on the M2000M; `docs/RUNS.md` B6.5 procedure; nothing recorded yet |
-| B7.1 | [x] Done | "B7.1 device-pointer readiness"; its GPU check (`test_comm_device`, part of every build's suite) ran in the 38/38 CUDA suites of B6.3 (`e1e6186`) and B6.2, both after B7.1 (`36b4241`). Not yet stated in a DECISIONS entry |
+| B7.1 | [x] Done | "B7.1 device-pointer readiness"; its GPU check (`test_comm_device`, part of every build's suite) ran in the 38/38 CUDA suites of B6.3 (`e1e6186`) and B6.2, both after B7.1 (`36b4241`); recorded in "B7.1 GPU check confirmed" (2026-12-04) |
 | B7.2 | [x] Done | 2026-11-18 (D-B8) |
 
 ### B0: setup and test infrastructure (W9, before any kernel)
@@ -841,9 +841,9 @@ until every box is ticked and a DECISIONS entry records the sign-off.
 
 - [x] Every `ops.h` function implemented in CUDA; no "not implemented" path
   left; `ops_cuda.cu` stub removed
-  - No call to `TSLM_CUDA_NOT_IMPLEMENTED` remains; `ops_cuda.cu` is gone.
-    The unused helper itself is still defined in `src/ops/cuda_common.cuh`
-    (its comment says "Removed with the last stub"): cleanup pending.
+  - `ops_cuda.cu` is gone, and the unused `TSLM_CUDA_NOT_IMPLEMENTED`
+    helper was removed from `src/ops/cuda_common.cuh` on 2026-12-04
+    (compile-checked; NOT RUN ON A GPU, unused code only).
 - [x] `make BACKEND=cuda test` and `make BACKEND=cuda REAL=double test`
   green on the reference GPU, the Quadro M2000M (output recorded)
   - B5.1/B5.2; re-run 38/38 in both on the final kernels (B6.2, B6.3).
@@ -875,8 +875,8 @@ until every box is ticked and a DECISIONS entry records the sign-off.
   - Commands verified (B5.5, B6.3, B6.4). Still to do: the B6.5 commands
     once run, and the Status lines (top of README, "CUDA build (Phase B, in
     progress)") at sign-off.
-- [ ] `docs/HANDOFF.md` updated with the final tolerances and the Phase D
+- [x] `docs/HANDOFF.md` updated with the final tolerances and the Phase D
   notes (B7)
-  - Phase D notes: done (B7.1). Tolerances: confirmed unchanged on the GPU
-    in DECISIONS (B1.1–B1.4 and B3.1–B4.2 verification entries), but
-    HANDOFF still calls them "PROPOSED … pending GPU measurement".
+  - Phase D notes: B7.1. Tolerances: marked final on 2026-12-04, citing
+    the B1.1–B1.4, B2.1–B2.2 and B3.1–B4.2 verification entries (values
+    unchanged).

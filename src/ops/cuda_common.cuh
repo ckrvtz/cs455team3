@@ -2,8 +2,8 @@
 // (ROADMAP_CUDA.md §4.1, §4.3; D-B11). Kernel-internal: never included by
 // ops.h or by host .cpp code.
 //
-// B0.2 provides the launch check, ceil_div and the not-implemented abort used
-// by the per-family stubs; B1.1 adds the element-wise launch shape and the
+// B0.2 provides the launch check and ceil_div (its not-implemented abort for
+// the per-family stubs was removed once every op was implemented); B1.1 adds the element-wise launch shape and the
 // real_t math overloads; B1.2 the fixed-order warp/block reductions and the
 // two-pass reduction to a host double (sum_reduce, sumsq_reduce); B2.2 the
 // two-stage deterministic column sum (dbias).
@@ -60,16 +60,6 @@ __device__ inline double real_sqrt(double x) { return sqrt(x); }
 // the product rounded on its own (softmax_xent_backward, B3.2).
 __device__ inline float real_mul_rn(float a, float b) { return __fmul_rn(a, b); }
 __device__ inline double real_mul_rn(double a, double b) { return __dmul_rn(a, b); }
-
-// Abort for an ops:: entry point whose CUDA kernel is not written yet. Every
-// stub calls it, so a CUDA binary stops loudly at the first unimplemented op
-// (CLAUDE.md §10: no stub behind a passing test). Removed with the last stub.
-[[noreturn]] inline void not_implemented(const char* file, int line, const char* op, const char* task) {
-    ::tslm::check_fail(file, line, "implemented", "not implemented: %s (CUDA build; ROADMAP_CUDA.md task %s)", op,
-                       task);
-}
-#define TSLM_CUDA_NOT_IMPLEMENTED(op, task) ::tslm::cuda::not_implemented(__FILE__, __LINE__, op, task)
-
 
 // ---- deterministic two-pass reduction to a host double (B1.2, §5.1) ----------
 //

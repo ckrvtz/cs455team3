@@ -449,6 +449,74 @@ were run on the final code:
 - **Attention GEMM batching:** unchanged; see B6.3 for the causal-tile
   alternative.
 
+**Estimated gains of the open candidates (2026-12-04; ESTIMATES, not
+measured).** Inputs: the post-B6.2 profile
+(`docs/profile/cuda_W-A_nvprof_b62_after.txt`, ms per W-A step), the
+post-B6.2 W-A median of 182.0 ms (`bench/cuda_post-b62_W-A.csv`), the
+derived 80 GB/s memory bandwidth and FP32 peak above, and FP64 at 1/32 of
+FP32 on sm_50 (about 23 G double ops/s). W-A: N = 8,192, C = 128, V = 10,000,
+L = 2, so one [N, C] float tensor is 4.19 MB and [N, V] is 327.7 MB.
+
+| Candidate | Now | Floor (estimate) | Possible saving | Share of 182 ms | Within the B6.2 rules? |
+|---|---|---|---|---|---|
+| `embedding_backward` (dwte by token groups) | 4.48 | 0.2–0.5 | **≈ 4 ms** | ≈ 2.2% | Yes, with a small integer scratch |
+| LayerNorm fwd + bwd | 7.77 | ≈ 2.1 (bandwidth); ≈ 3.5 of FP64 work kept by design | **≈ 1–3 ms** | 0.5–1.6% | Yes, if row statistics stay double |
+| memset of `d_logits` | ≈ 5.6 of the 7.88 | 0 | **≈ 5.6 ms** | ≈ 3.1% | No: needs a contract change |
+| other memsets | ≈ 2.3 | ≈ 1.7 | ≤ 0.6 ms | ≤ 0.3% | Yes, but little to gain |
+| causal-tile attention (B6.3 kernels in the model) | see note | | **≈ 15 ms** | ≈ 8% | No: team decision (D-B2) |
+
+- **`embedding_backward`.** One block of C = 128 threads (one SM of five)
+  walks all 8,192 rows in order. Each step is a dependent global load-add-
+  store into `dwte`, about 0.55 µs per row, so the kernel is latency-bound,
+  not bandwidth-bound: it moves only about 15 MB (≈ 0.2 ms at 80 GB/s).
+  - Fix: a stable, integer-only grouping of positions by token (histogram,
+    exclusive scan, stable scatter; no float atomics), then one warp per
+    (token, column slice) adds its positions in increasing n.
+  - The per-element order is serial's, so the result stays bit-exact
+    (HANDOFF requires bit-exact).
+  - Scratch: about N + V + 1 int32 (≈ 73 KB), allocated once in
+    `backend_cuda`'s persistent scratch (`cuda_internal.h`, not a contract
+    header).
+  - The grouping kernels cost an estimated 0.1–0.3 ms.
+- **LayerNorm.** Traffic is about 42 MB forward and 126 MB backward
+  (≈ 2.1 ms at 80 GB/s) against 7.77 ms measured. The rest is mostly the
+  double statistics: about 6 double ops per element in the forward, 5 in
+  `dinp`, 4 in the dgamma/dbeta partials, ≈ 3.5 ms at the FP64 rate, plus
+  the double warp-shuffle trees per row.
+  - Float statistics are ruled out (HANDOFF: double by design; rows with a
+    mean near zero would risk the 1e-6 tolerance).
+  - What remains: fewer conversions (convert each x to double once and keep
+    it in registers across both passes), a single fused read of x per row,
+    and fusing `dinp` with the dgamma/dbeta partials so x and dout are read
+    once in backward. Estimated 1–3 ms.
+- **memsets.** The 16 zeroings per step attributable from `train.cpp` and
+  `model_backward` clear about 460 MB (grads 6.8 MB; `d_logits` 327.7 MB;
+  d_ln and d_x 8.4 MB; 14 [N, C] buffers per layer, 117 MB). The profile
+  counts 18.4 launches per step, so the total is at least that, and the
+  memsets run at roughly 58 GB/s or more.
+  - The `d_logits` zeroing is ≈ 5.6 ms by its byte share. It exists only
+    because `softmax_xent_backward` accumulates into a buffer that nothing
+    else writes. Removing it needs an overwrite variant or a fused
+    forward-backward of that op: an `ops.h` change through the approval
+    process. Zero plus a value is exact in IEEE, so results would be
+    identical.
+  - The other zeroings are needed by the accumulate convention; at the full
+    80 GB/s they would take ≈ 1.7 ms, so at most 0.6 ms is left.
+- **Causal-tile attention.** From `bench/attention_cuda.csv` (W-A layer,
+  medians): forward 6.461 → 4.390 ms, backward 9.828 → 4.545 ms, so
+  ≈ 7.4 ms per layer and ≈ 14.7 ms for L = 2.
+  - Those rows were measured at `e1e6186`, before B6.2. Both versions share
+    the softmax kernels that B6.2 sped up, so the difference should carry
+    over, but that was not measured.
+  - Adopting it replaces cuBLAS for those products, against D-B2 ("the model
+    keeps the cuBLAS attention"): a team decision, not a B6.2 change.
+
+**Totals (estimates).** Within the B6.2 rules (embedding + LayerNorm +
+memsets): ≈ 5–7.5 ms, about 3–4% of the W-A step, i.e. roughly 175–177 ms.
+With both decisions above as well: ≈ 25–28 ms, roughly 154–157 ms. None of
+these numbers may be quoted as results; each needs the B6.2 procedure
+(profile before and after, numerics re-verified, committed CSVs).
+
 ## B6.3 (optional): causal-tile attention against cuBLAS full-tile
 
 **What.** `causal::attention_forward/backward`
