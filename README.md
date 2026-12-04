@@ -21,15 +21,15 @@ are in [`CLAUDE.md`](CLAUDE.md).
     2,400 steps, plateau accepted (`docs/RUNS.md`).
   - the two-rater scoring pilot (P6.3): 30 of 30 score pairs within ±1.
 
-**Status (Phase B, CUDA on one GPU):** implemented and verified on the
-Quadro M2000M (driver 580.178.04, nvcc 12.9); the CUDA Complete gate is not
-yet signed off (`ROADMAP_CUDA.md`, "Pending before sign-off").
+**Status (Phase B, CUDA on one GPU):** Phase B is complete. The CUDA
+Complete gate was signed off on 2026-12-04 (`docs/DECISIONS.md`), verified
+on the Quadro M2000M (driver 580.178.04, nvcc 12.9).
 - **Done:**
   - every op in CUDA (cuBLAS for the matrix products only), the device
     backend, batched-GEMM attention;
   - the whole suite on the GPU in float and double, the sanitizers, and the
     serial-vs-CUDA protocol with cross-build resume (`make equiv`); last full
-    run `scripts/b5_check.sh` PASS at `3f588c8` (B5, B7.1);
+    run `scripts/b5_check.sh` PASS at `30aed7a` (gate sign-off);
   - profiling and kernel optimization (B6.1, B6.2; `docs/PROFILE_CUDA.md`),
     and the optional causal-tile attention benchmark (B6.3);
   - benchmarks against serial on the same laptop, both on the `performance`
@@ -39,8 +39,8 @@ yet signed off (`ROADMAP_CUDA.md`, "Pending before sign-off").
     full-dataset CUDA runs reach val loss 2.0375 (`small`, 2 h 54 min) and
     1.6451 (`base`, 7 h 16 min);
   - device-pointer readiness of `comm.h` for Phase M (B7.1).
-- **Open before sign-off:** the two-rater scoring of the B6.5 samples
-  (`cuda-small-step56620`, `cuda-base-step56620`), then the sign-off entry.
+- **Still open (not blocking):** the two-rater scoring of the B6.5 samples
+  (`cuda-small-step56620`, `cuda-base-step56620` in `eval/scores.csv`).
 - **Next:** Phase M, data-parallel training with OpenMPI
   (`ROADMAP_MPI.md`), under way.
 
@@ -207,7 +207,7 @@ make clean               # remove build/, bin/, dist/
 - **Build directories:** each configuration builds in its own
   `build/<mode>-<backend>-<comm>-<real>/`, so switching builds never mixes
   object files.
-- **CUDA build (Phase B; implemented, sign-off pending):** needs the CUDA toolkit 12.x
+- **CUDA build (Phase B, complete):** needs the CUDA toolkit 12.x
   (`nvcc`; 13.x cannot target the sm_50 reference GPU).
 
   ```bash
@@ -706,6 +706,26 @@ offline script (standard-library Python, developers only):
 
 ```bash
 python3 dev_only/plot_log.py curves.svg runs/<run_name>/log.csv
+```
+
+Phase B runs on the M2000M laptop (B6.5; full train set, `docs/RUNS.md`).
+The 30-minute fixed-budget comparison, `max_steps` sized so each build
+finishes its schedule inside the budget (3,987 ms serial and 182 ms CUDA
+per W-A step; results: CUDA trains on 21.95× the tokens):
+
+```bash
+bin/train_serial --config configs/small.cfg --run_name budget30_serial --max_minutes 30 --max_steps 437 --eval_every 437 --ckpt_every 0
+bin/cuda-float/train_cuda --config configs/small.cfg --run_name budget30_cuda --max_minutes 30 --max_steps 9591 --eval_every 9591 --ckpt_every 0
+```
+
+One epoch of the full train set with the CUDA build (`small` 2 h 54 min,
+`base` 7 h 16 min on the M2000M), then the prompt samples for scoring:
+
+```bash
+bin/cuda-float/train_cuda --config configs/small.cfg --run_name cuda_small_full --max_steps 56620 --log_every 50 --eval_every 500 --ckpt_every 2000
+bin/cuda-float/eval --ckpt runs/cuda_small_full/ckpt_56620.bin
+bin/cuda-float/train_cuda --config configs/base.cfg --run_name cuda_base_full --max_steps 56620 --log_every 50 --eval_every 500 --ckpt_every 2000
+bin/cuda-float/eval --ckpt runs/cuda_base_full/ckpt_56620.bin
 ```
 
 ## Golden test data (developers only)

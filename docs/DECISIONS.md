@@ -5253,3 +5253,48 @@ DECISIONS entries and `docs/STATUS.md` keep the old label as history.
   - NOT RUN ON A GPU: `test_mpi_device_cuda`, the CUDA + MPI suite (a) and
     `test-mpi` at np 2 on the M2000M (V3) are open.
   - NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: CUDA Complete gate signed off (ROADMAP_CUDA §12)
+
+**Signed off at `30aed7a`** on the M2000M machine: i7-6820HQ, Quadro
+M2000M, driver 580.178.04, nvcc 12.9.86, compute-sanitizer 2025.2.1.0. Every
+box in ROADMAP_CUDA §12 is ticked, with **one recorded exception**: the
+two-rater scores of the B6.5 samples (`cuda-small-step56620`,
+`cuda-base-step56620`) are pending. The samples are written and their
+`eval/scores.csv` rows are templated. The team decided at sign-off to let
+them stay pending; they do not block Phase M.
+
+**Re-verified at the sign-off commit.** The Phase M commits since the last
+full GPU run (`3f588c8`) changed shared code (`src/train/train.cpp`, the
+comm layer, the Makefile; M2.1–M2.4), so the gate's checks were re-run at
+HEAD from a clean build:
+- `make clean`, then `NVCC_CCBIN=/opt/gcc-14/bin/g++-14 JOBS=8
+  scripts/b5_check.sh`. Report header `git: 30aed7a` (not dirty),
+  `RESULT: PASS`, 0 compiler warnings:
+
+  | Stage | Result | Wall time |
+  |---|---|---|
+  | `make BACKEND=cuda test` | 39 passed, 0 failed | 253 s |
+  | `make BACKEND=cuda REAL=double test` | 39 passed, 0 failed; gradcheck PASS | 300 s |
+  | `make BACKEND=cuda sanitize` | memcheck 39/39; synccheck and racecheck clean; every `ERROR SUMMARY: 0 errors` | 540 s |
+  | `make equiv` (serial vs CUDA) | PASS: step-0 loss rel smoke 8.081e-10, small 1.184e-09; worst grad rel-L2 2.421e-06, 1.795e-06; 100-step val rel 3.360e-03, 1.692e-09; both resume directions | 566 s |
+  | CUDA apps | all exit 0 | 9 s |
+
+- CPU build unchanged: `make test` (serial, from scratch) 36 passed, 0
+  failed; `test_smoke` val 5.7445 and `test_signoff` final params FNV-1a
+  `0d80323551e3bb51`, the recorded values.
+
+**Phase B results** (each from its own entry above):
+- Like-for-like speedups on the same laptop, both on `performance`: W-A
+  20.7×, W-B 24.0×, W-C 10.3× (B6.4 serial re-run). CUDA attention is
+  full-tile; serial computes only the causal triangle.
+- B6.5: 21.95× the tokens of serial in 30 minutes. One-epoch val loss
+  2.0375 (`small`) and 1.6451 (`base`).
+- B7.1: device-pointer readiness of `comm.h`, host staging (D-M12).
+
+**Docs at sign-off:**
+- README Status and "CUDA build" line say complete; the B6.5 commands, as
+  run, are under "Long runs".
+- ROADMAP_CUDA §12 is ticked; ROADMAP_MPI §9 lets M3.5/M3.6 start; CLAUDE.md
+  says Phase B is complete.
+- ROADMAP_CUDA's B6.5 status row stays open until the scores are in.

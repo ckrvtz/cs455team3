@@ -218,6 +218,7 @@ Status 2026-12-04, all on the M2000M machine:
   "B7.1 closed").
 - **B6.5: runs recorded** (`3f588c8`: budget runs, `small` and `base`
   epochs). Only the two-rater scoring of the samples is open.
+- **CUDA Complete gate: signed off** 2026-12-04 at `30aed7a`.
 
 Phase M does not depend on their timing results, but:
 - M3.x (CUDA+MPI) builds on the B7.1 staging decision (D-M12), which is
@@ -780,17 +781,13 @@ M0.5, M4.1 ── M4.2, M4.3                 (any time after M0.3)
 M5.1 ── M5.2 ── M5.3 ── M5.4 ── M5.5 ── M5.6 ── M5.7   (M3.3, M3.4 optional after M5.4)
 ```
 
-**Phase M while Phase B closes (2026-12-04).** The CUDA Complete gate is not
-yet signed off; its remaining items are listed in `ROADMAP_CUDA.md` §12,
-"Pending before sign-off". Done: the B6.5 runs and the GPU run at the
-current commit that closes B7.1 (`3f588c8`). Open: the B6.5 two-rater
-scoring, the README, and the sign-off. Until then:
-- **Can start now (no gate):** M0.1–M0.5, M1.1–M1.4, M2.1–M2.4, M4.1–M4.3,
-  and M3.1, including its V3 run (the B6.5 runs have finished, so the
-  M2000M is free).
-- **Wait for the gate:** M3.5 and M3.6 (they change the CUDA kernels that
-  Phase B's results measured).
-- **The M2000M is free:** the B6.5 runs finished on 2026-12-04.
+**The CUDA Complete gate is signed off (2026-12-04, at `30aed7a`;
+`ROADMAP_CUDA.md` §12).** Only the B6.5 two-rater scoring is still open,
+and it does not block Phase M.
+- **Every Phase M task may now start**, M3.5 and M3.6 included (they change
+  the CUDA kernels that Phase B's results measured; those results stay as
+  recorded).
+- **The M2000M is free** for V3 runs.
 
 ---
 

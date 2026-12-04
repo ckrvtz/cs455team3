@@ -1,6 +1,6 @@
 # CLAUDE.md: Rules for LLM-Assisted Development
 
-Project: TinyStories small-scale transformer language model, trained in four modes (serial, CUDA, serial+MPI, CUDA+MPI). Current phase: **Phase M, data-parallel training with OpenMPI** (`ROADMAP_MPI.md`), merging the former Phases C (serial + MPI) and D (CUDA + MPI). Phase A (serial) is complete (P5.3 Serial Complete gate signed off 2026-12-03). Phase B (CUDA, single GPU) is implemented; its remaining items before the CUDA Complete sign-off are listed in `ROADMAP_CUDA.md` §12 ("Pending before sign-off").
+Project: TinyStories small-scale transformer language model, trained in four modes (serial, CUDA, serial+MPI, CUDA+MPI). Current phase: **Phase M, data-parallel training with OpenMPI** (`ROADMAP_MPI.md`), merging the former Phases C (serial + MPI) and D (CUDA + MPI). Phase A (serial) is complete (P5.3 Serial Complete gate signed off 2026-12-03). Phase B (CUDA, single GPU) is complete (CUDA Complete gate signed off 2026-12-04; the two-rater scores of the B6.5 samples are still pending).
 
 Read this file fully at the start of every session. Then read the relevant section of the roadmap for the task you were given:
 - **Phase M tasks** (`M0.1` ... `M5.7`): `ROADMAP_MPI.md`. Its §3 holds the decisions (D-M1 ... D-M17), the team decisions (T-M1, T-M2) and the team questions still open (T-M3 ... T-M5); §0 defines the verification levels V0–V4; §9 says which tasks may start before the CUDA Complete gate.
@@ -295,7 +295,7 @@ These exist so CUDA and MPI versions can be added without rewriting the model. S
 ## 13. Phases
 
 - **Phase A (serial):** complete; Serial Complete gate signed off in P5.3 (2026-12-03). `ROADMAP.md`.
-- **Phase B (CUDA, single GPU):** implemented, and every GPU run is done (B6.1–B6.5, B7.1; the last full `b5_check.sh` PASS at `3f588c8`). Before the CUDA Complete gate: the two-rater scoring of the B6.5 samples, the README update and the sign-off (`ROADMAP_CUDA.md`, "Pending before sign-off").
+- **Phase B (CUDA, single GPU):** complete; CUDA Complete gate signed off 2026-12-04 at `30aed7a` (full `b5_check.sh` PASS on the M2000M). Still open, not blocking: the two-rater scoring of the B6.5 samples (`eval/scores.csv`).
   - The CUDA implementation of the identical `ops.h` signatures, one `.cu` per family, with cuBLAS for the matrix products.
   - The device backend shim (`dev_init`, `dev_peak_bytes`).
   - Batched-GEMM attention.

@@ -672,7 +672,7 @@ M2000M laptop (Quadro M2000M, driver 580.178.04, nvcc 12.9.86) unless noted.
 | B6.2 | [x] Done | "B6.2 kernel optimizations"; before/after profiles in `docs/profile/`; step times corrected to committed CSVs (2026-12-04 correction entry). Not attempted: LayerNorm, `embedding_dwte`, memsets (optional) |
 | B6.3 (optional) | [x] Done | "B6.3 verified on the M2000M machine"; `bench/attention_cuda.csv` |
 | B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. Serial re-run with the governor on `performance` done 2026-12-04 at `08b71fe` ("B6.4 serial re-run on `performance`"): like-for-like speedups 20.7×, 24.0×, 10.3× |
-| B6.5 | [ ] In progress | "B6.5 fixed-budget comparison and full-dataset CUDA runs": budget runs, `small` and `base` epochs recorded in `docs/RUNS.md` and `docs/runs/`. Open: the two-rater scores of `cuda-small-step56620` and `cuda-base-step56620` in `eval/scores.csv` |
+| B6.5 | [ ] Runs done; scoring pending | "B6.5 fixed-budget comparison and full-dataset CUDA runs": budget runs, `small` and `base` epochs recorded in `docs/RUNS.md` and `docs/runs/`. Open: the two-rater scores of `cuda-small-step56620` and `cuda-base-step56620` in `eval/scores.csv` (the gate was signed off with them pending) |
 | B7.1 | [x] Done | "B7.1 device-pointer readiness" (decision, HANDOFF Phase D notes, `test_comm_device`); GPU check "B7.1 closed: `test_comm_device` on the M2000M" at `3f588c8` (4/4 in float, double and memcheck, within a full `b5_check.sh` PASS) |
 | B7.2 | [x] Done | 2026-11-18 (D-B8) |
 
@@ -836,28 +836,35 @@ GPU verification and measurement procedure, §3 commands, §4.12–4.15, §5–�
 
 ## 12. "CUDA Complete" gate (before Phase D integration)
 
-Reviewed 2026-12-04; each ticked box names its evidence. Not signed off
-until every box is ticked and a DECISIONS entry records the sign-off.
+**Signed off 2026-12-04** (DECISIONS "CUDA Complete gate signed off"), at
+`30aed7a` on the M2000M machine, with one recorded exception: the
+two-rater scores of the B6.5 samples are still pending (team decision at
+sign-off). Each box names its evidence.
 
 - [x] Every `ops.h` function implemented in CUDA; no "not implemented" path
   left; `ops_cuda.cu` stub removed
   - `ops_cuda.cu` is gone, and the unused `TSLM_CUDA_NOT_IMPLEMENTED`
-    helper was removed from `src/ops/cuda_common.cuh` on 2026-12-04
-    (compile-checked; NOT RUN ON A GPU, unused code only).
+    helper was removed from `src/ops/cuda_common.cuh` on 2026-12-04; the
+    full GPU runs at `3f588c8` and `30aed7a` include that change.
 - [x] `make BACKEND=cuda test` and `make BACKEND=cuda REAL=double test`
   green on the reference GPU, the Quadro M2000M (output recorded)
-  - B5.1/B5.2; re-run 38/38 in both on the final kernels (B6.2, B6.3).
+  - B5.1/B5.2; re-run on the final kernels (B6.2, B6.3); at sign-off
+    (`30aed7a`) 39/39 in both, gradcheck PASS.
 - [x] `make BACKEND=cuda sanitize` clean
-  - B5.3; re-run clean in B6.2 and B6.3.
+  - B5.3; re-run clean in B6.2 and B6.3; at sign-off memcheck 39/39,
+    synccheck and racecheck clean.
 - [x] `make equiv`: §10 protocol met for `smoke` and `small`; cross-build
   checkpoint resume works both ways
-  - B5.4 table; re-run PASS after B6.2 (smoke 100-step val rel 3.36e-03).
+  - B5.4 table; re-run PASS after B6.2 and at sign-off (smoke 100-step
+    val rel 3.360e-03, small 1.692e-09, both resume directions).
 - [x] CPU build unchanged: `make test` green with the recorded values
   (smoke 5.7445, checksum `0d80323551e3bb51` on the serial reference
   machine)
   - 2026-12-04 at `5f0a80b`, cloud container (Intel Xeon @ 2.30GHz):
     `make test` 35 passed, 0 failed; `test_smoke` val 5.7445;
     `test_signoff` FNV-1a `0d80323551e3bb51`.
+  - At sign-off (`30aed7a`, i7-6820HQ, from scratch): 36 passed, 0
+    failed; the same val 5.7445 and FNV-1a `0d80323551e3bb51`.
 - [x] `bench/cuda_W-A.csv`, `cuda_W-B.csv`, `cuda_W-C.csv` committed (±3%);
   serial re-benchmarked on the same machine's CPU; speedups computed from
   CSVs with CPU and GPU named
@@ -867,14 +874,16 @@ until every box is ticked and a DECISIONS entry records the sign-off.
   optimization
   - B6.1 profile; B6.2 kept and rejected candidates; B2.3 and B6.3
     comparisons.
-- [ ] Fixed-budget comparison and a CUDA full-dataset run recorded in
+- [x] Fixed-budget comparison and a CUDA full-dataset run recorded in
   `docs/RUNS.md`; prompt samples scored
-  - B6.5, in progress.
-- [ ] README: CUDA build, test, run and bench commands verified on the GPU
+  - B6.5: budget runs, `small` and `base` epochs recorded (`docs/RUNS.md`,
+    `docs/runs/`). **Exception:** the samples are written and their
+    `eval/scores.csv` rows templated, but the two-rater scores are pending;
+    the gate was signed off with them open (team decision, 2026-12-04).
+- [x] README: CUDA build, test, run and bench commands verified on the GPU
   machine
-  - Commands verified (B5.5, B6.3, B6.4). Still to do: the B6.5 commands
-    once run, and the Status lines (top of README, "CUDA build (Phase B, in
-    progress)") at sign-off.
+  - Commands verified (B5.5, B6.3, B6.4); the B6.5 commands, as run, under
+    "Long runs"; Status lines updated at sign-off.
 - [x] `docs/HANDOFF.md` updated with the final tolerances and the Phase D
   notes (B7)
   - Phase D notes: B7.1. Tolerances: marked final on 2026-12-04, citing
@@ -903,10 +912,12 @@ M2000M machine; Phase M tasks that do not need the gate (`ROADMAP_MPI.md`
    - **B7.1:** keep the `test_comm_device` output of its CUDA test stage
      and record it in DECISIONS. That closes B7.1 (pending, §8 status
      table).
-3. **README:** add the B6.5 commands as run; update the Status lines (top
-   of file, and "CUDA build (Phase B, in progress)").
-4. **Sign-off:** tick the remaining boxes here and add a DECISIONS entry
-   "CUDA Complete gate signed off" (as P5.3 did for Phase A).
+3. **Done 2026-12-04.** **README:** add the B6.5 commands as run; update
+   the Status lines (top of file, and "CUDA build (Phase B, in progress)").
+4. **Done 2026-12-04 at `30aed7a`** (B6.5 scoring pending, recorded as an
+   exception). **Sign-off:** tick the remaining boxes here and add a
+   DECISIONS entry "CUDA Complete gate signed off" (as P5.3 did for Phase
+   A).
 
 Not required for the gate: the Phase M speedups M3.5/M3.6. (Done: the
 serial re-run with the CPU governor on `performance`, and the optional
