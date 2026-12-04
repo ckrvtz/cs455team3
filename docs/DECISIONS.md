@@ -3450,3 +3450,79 @@ Each has an empty results table. The full-data runs use the full
     a double reference, not an indexing error.
 - **NOT RUN ON A GPU:** equivalence, the new test, sanitize and the timings
   wait for the M2000M run.
+
+## 2026-12-04: B7.1 device-pointer readiness of `comm.h`; Phase D stages through host memory
+
+**What was checked.** A new test, `tests/test_comm_device.cpp` (every
+build), defines the `comm.h` functions itself: a fake 1-rank comm that
+records every call. Because it defines every `comm_*` symbol, the linker
+never takes `comm_serial.o` from `libtslm.a`, and the library's own
+`train_step`, `train_run` and `run_bench` call the fake. It checks:
+- `train_step` makes one `comm_allreduce_avg` per step, on `model->grads`
+  with `num_params_padded` elements:
+  - after backward (the grads are non-zero) and before AdamW (the params
+    are unchanged);
+  - followed by one `comm_allreduce_sum_double` on a host `double`.
+- `train_run` and `run_bench` make one `comm_broadcast` from root 0, before
+  the first step, of `num_params_padded` elements equal to the seed's
+  initial weights; `train_run` then makes one allreduce per step.
+- **Device memory:** in the CUDA build `cudaPointerGetAttributes` must report
+  `cudaMemoryTypeDevice` for the grads and params pointers, and host memory
+  for the loss pointer. In CPU builds the backend's device memory is host
+  memory, so the pointer identity and contents checks carry the test.
+- **The staging path itself,** in miniature (see the decision below):
+  - five steps through the fake's host-staging mode (`copy_d2h`, the
+    1-rank reduction, `copy_h2d`) give bit-identical params and losses to
+    five steps with no staging;
+  - one staging buffer serves the broadcast and every allreduce;
+  - a mode that halves the buffer (a phantom zero-gradient second rank)
+    makes the step's pre-clip grad norm exactly half, so clip and AdamW
+    read what the collective wrote.
+
+**Mutation checks** (each restored and `touch`ed):
+- moving the allreduce after `adamw_update` in `train_step` fails 3
+  assertions in 2 tests;
+- broadcasting `num_params_padded - 1` elements in `run_bench` aborts the
+  test at the fake's staging-size check.
+
+**Decision: Phase D uses host staging by default, not CUDA-aware MPI.**
+`comm_mpi.cpp`, under `BACKEND=cuda`, runs `copy_d2h` → `MPI_Allreduce`
+(`MPI_IN_PLACE`, sum, then ÷ world size) → `copy_h2d`, through one host
+buffer of `num_params_padded` reals allocated at the first collective
+(ROADMAP_CUDA §9 item 2). Reasons:
+- **Portability:** it works with any OpenMPI build. Whether the cluster's
+  OpenMPI was built with CUDA support is not known yet.
+- **Testable now:** the serial build exercises the same calls on device
+  buffers (above), so Phase D only adds the MPI call between the copies.
+- **One path for both MPI phases:** Phase C (`BACKEND=cpu`) calls MPI on
+  host buffers directly, and Phase D adds only the two copies around it.
+- **Cost (an estimate, not measured):** two copies of the gradient buffer
+  per step. For `small` (1,709,568 params, about 6.8 MB) that is about
+  14 MB per step. At several GB/s over PCIe that is a few ms, against the
+  measured 210 ms CUDA `small` step on the M2000M (B5). Phase D must
+  measure it: it is part of `comm_ms` in `bench`.
+- **CUDA-aware MPI stays an optional switch.** Adopt it only after
+  `ompi_info` and `MPIX_Query_cuda_support()` confirm support on the
+  cluster and a §12 benchmark shows it faster.
+
+**Not changed:**
+- `comm.h`, `backend.h` and every other contract header. Pinned host memory
+  for the staging buffer would need a `backend.h` addition; it is proposed
+  in `docs/HANDOFF.md` for Phase D only if the copies measure as
+  significant.
+- No MPI code was written (Phase C/D scope).
+
+**Build:** in CUDA builds the Makefile adds `-I$(CUDA_HOME)/include` to
+`test_comm_device.o` only, for `cuda_runtime_api.h`; its link already has
+`-lcudart`.
+
+**Status.**
+- `make test` passes 35/35 programs (186 cases), and `make test REAL=double`
+  passes 35/35.
+- `test_comm_device` is clean under `MODE=debug` (ASan/UBSan).
+- The CUDA builds (release, `REAL=double`, `MODE=debug`; 38 test programs)
+  compile warning-free here (nvcc 12.0, compile only).
+- NOT RUN ON A GPU: the `cudaMemoryTypeDevice` checks run only on the
+  M2000M.
+
+HANDOFF has the Phase D notes.

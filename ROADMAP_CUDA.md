@@ -55,9 +55,9 @@ Sources: `project-proposal.pdf` (CUDA plan and timeline), `TinyStories.pdf`
      products inside `attention_*`;
    - every other kernel is written for this project.
 2. **Equivalence with serial** under the ROADMAP §10 cross-version protocol,
-   and the whole existing test suite (34 test programs and 182 test cases in
+   and the whole existing test suite (35 test programs and 186 test cases in
    the CPU build; CUDA builds add `test_blas_cuda`,
-   `test_matmul_tiled_cuda` and `test_attention_causal_cuda`, for 37 programs)
+   `test_matmul_tiled_cuda` and `test_attention_causal_cuda`, for 38 programs)
    passing in the CUDA build, including:
    - golden PyTorch comparisons;
    - the double-precision gradcheck;
@@ -700,7 +700,7 @@ Every task's DoD includes "real output from a GPU machine shown"
 
 | ID | Task | DoD |
 |---|---|---|
-| B5.1 | Full suite in the CUDA build: `make BACKEND=cuda test` (all 37 programs, `test_equiv_ops` included) | Green, output shown, GPU named |
+| B5.1 | Full suite in the CUDA build: `make BACKEND=cuda test` (all 38 programs, `test_equiv_ops` included) | Green, output shown, GPU named |
 | B5.2 | Double-precision CUDA build: `make BACKEND=cuda REAL=double test`, including the gradcheck | Green |
 | B5.3 | Sanitizers: `make BACKEND=cuda sanitize` (memcheck over the suite; racecheck and synccheck on `test_equiv_ops`) | Zero errors reported |
 | B5.4 | §10 cross-version protocol (`make equiv`): step-0 loss and grads, 100-step val loss for `smoke` and `small`; cross-build checkpoint resume both ways. Requires D-B9's gate sign-off first | Table in DECISIONS with all bounds met: "CUDA matches serial" |

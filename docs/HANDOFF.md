@@ -267,3 +267,62 @@ arena includes the backward buffers and `att_scratch`.
   memory (`bench.h`).
 - **Generation** (`generate`/`eval`) uses B = 1, T = `max_seq_len`, so its
   arena is 1/32 of the table's value for `small` and `base`.
+
+## Phase D notes: collectives on device buffers (B7.1)
+
+The CUDA build already calls `comm.h` the way Phase D needs, and
+`tests/test_comm_device.cpp` checks it in every build with a recording
+fake 1-rank comm:
+- **Gradients:** `train_step` makes exactly one
+  `comm_allreduce_avg(model->grads, num_params_padded)` per step, after
+  backward and before the clip and AdamW. The pointer is the model's flat
+  gradient buffer, and in the CUDA build it is device memory
+  (`cudaPointerGetAttributes`). Clip and AdamW read the values the
+  collective writes back.
+- **Initial weights:** `train_run` and `run_bench` make exactly one
+  `comm_broadcast(model->params, num_params_padded, 0)`, after weight
+  initialization (or the resume load) and before the first step, also on
+  device memory.
+- **Loss and validation sums:** `comm_allreduce_sum_double` always gets a
+  host `double` (the scalar comes back through `sum_reduce`). It never needs
+  staging.
+- **Padding:** both calls cover `num_params_padded` elements, including the
+  zero padding between tensors. Reducing zeros keeps them zero.
+
+**How `comm_mpi.cpp` handles a device pointer (decided in B7.1,
+`docs/DECISIONS.md`): host staging.**
+- In `BACKEND=cuda COMM=mpi` builds, `comm_allreduce_avg` and
+  `comm_broadcast` do:
+  1. `copy_d2h` into one host buffer;
+  2. `MPI_Allreduce(MPI_IN_PLACE, ..., MPI_SUM)` and a division by the world
+     size (`MPI_Bcast` for the broadcast);
+  3. `copy_h2d` back.
+- **One host buffer** of `num_params_padded` reals, allocated at the first
+  call and reused by every later call (the broadcast and every allreduce).
+  Never allocate per step. A request larger than the buffer is a CHECK
+  failure, not a reallocation.
+- **Ordering:** `copy_d2h` is a synchronous `cudaMemcpy` on the default
+  stream, where every kernel runs, so it waits for backward. `copy_h2d` is
+  synchronous too, so the clip's kernels see the reduced values. No extra
+  `dev_sync()` is needed while all work stays on the default stream.
+- **`BACKEND=cpu COMM=mpi` (Phase C):** the pointers are host memory. Skip
+  the staging there (`#if defined(TSLM_BACKEND_CUDA)` inside
+  `comm_mpi.cpp`) and call MPI on the buffer directly.
+- **The datatype** follows `real_t`: `MPI_FLOAT`, or `MPI_DOUBLE` in the
+  `REAL=double` build.
+- **Pinned memory** would roughly double the copy bandwidth, but allocating
+  it (`cudaMallocHost`) belongs in `backend.h`, which is a contract header.
+  If Phase D measures the staging copies as significant, propose
+  `host_malloc_pinned`/`host_free_pinned` there through the contract-change
+  process. Until then the buffer is ordinary host memory.
+- **CUDA-aware MPI** (passing the device pointer straight to MPI) is an
+  optional later switch, not the default. Adopt it only if:
+  - the cluster's OpenMPI reports CUDA support (`ompi_info --parsable --all
+    | grep mpi_built_with_cuda_support:value`, and `MPIX_Query_cuda_support()`
+    at run time);
+  - a benchmark (ROADMAP §12) shows it faster than staging.
+- **Tests to add in Phase D:**
+  - a 2-rank run of the staging path (`mpirun -np 2`) comparing against the
+    single-rank result under the §10 tolerances;
+  - keep `test_comm_device` passing: it defines the `comm.h` symbols itself,
+    so it never links `comm_mpi.o` and needs no MPI.

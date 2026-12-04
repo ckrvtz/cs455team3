@@ -46,7 +46,7 @@ bin/generate --ckpt runs/smoke/ckpt_latest.bin --prompt "Once upon a time" --tem
 bin/eval --ckpt runs/smoke/ckpt_latest.bin
 ```
 
-- **`make test`** runs all 34 test programs in about a minute (51–73 s on
+- **`make test`** runs all 35 test programs in about a minute (51–73 s on
   an already-built tree, of which `test_equiv_ops` is 34–41 s), including the
   gradient check, the PyTorch golden comparisons, the overfit and smoke
   training tests, and `test_equiv_ops` (every op against the serial
@@ -194,7 +194,7 @@ make clean               # remove build/, bin/, dist/
   make BACKEND=cuda                 # apps in bin/cuda-float/ (trainer: train_cuda)
   make BACKEND=cuda REAL=double     # bin/cuda-double/
   make BACKEND=cuda MODE=debug      # nvcc -G, device sync after every kernel launch; bin/cuda-debug-float/
-  make BACKEND=cuda test            # all 37 test programs on the GPU (the 35 before B6.3: about 4 min on the M2000M)
+  make BACKEND=cuda test            # all 38 test programs on the GPU (the 35 before B6.3 and B7.1: about 4 min on the M2000M)
   make BACKEND=cuda REAL=double test   # includes the gradient check (about 4.5 min)
   make BACKEND=cuda sanitize        # memcheck over every test, synccheck and racecheck on
                                     # test_equiv_ops, racecheck on test_matmul_tiled_cuda and
@@ -234,7 +234,7 @@ make clean               # remove build/, bin/, dist/
     `test_blas_cuda` (the row-major cuBLAS wrappers, B2.1),
     `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3) and
     `test_attention_causal_cuda` (the optional causal-tile attention, B6.3;
-    not yet run on the GPU), for 37 in all.
+    not yet run on the GPU), for 38 in all.
 - **Not available yet:** `make COMM=mpi` (Phase C) stops with one clear
   message. A missing `nvcc` or `mpicxx` is named in the message (select
   them with `NVCC=` / `MPICXX=`); with `mpicxx` present the build stops at

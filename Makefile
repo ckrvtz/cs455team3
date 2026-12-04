@@ -361,6 +361,13 @@ $(REF_HDR): include/tslm/ops.h
 	  { echo "ops_ref.h: expected exactly one 'namespace ops {' line in $<"; rm -f $@.tmp; exit 1; }
 	mv $@.tmp $@
 
+# test_comm_device (B7.1) asks the CUDA runtime whether the pointers handed to
+# comm.h are device memory: its host compile needs the toolkit's headers
+# (the link already has -lcudart).
+ifeq ($(BACKEND),cuda)
+$(BUILD_DIR)/tests/test_comm_device.o: CPPFLAGS += -I$(CUDA_HOME)/include
+endif
+
 $(BUILD_DIR)/tests/test_equiv_ops.o: CPPFLAGS += -I$(BUILD_DIR)/ref
 $(BUILD_DIR)/tests/test_equiv_ops.o: $(REF_HDR)
 $(BUILD_DIR)/tests/test_equiv_ops: $(BUILD_DIR)/tests/test_equiv_ops.o $(REF_LIB) $(LIB)
