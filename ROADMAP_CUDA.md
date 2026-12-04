@@ -880,3 +880,33 @@ until every box is ticked and a DECISIONS entry records the sign-off.
   - Phase D notes: B7.1. Tolerances: marked final on 2026-12-04, citing
     the B1.1–B1.4, B2.1–B2.2 and B3.1–B4.2 verification entries (values
     unchanged).
+
+### Pending before sign-off (recorded 2026-12-04)
+
+Phase B closes when all of these are done, in this order. They run on the
+M2000M machine; Phase M tasks that do not need the gate (`ROADMAP_MPI.md`
+§9) proceed meanwhile.
+
+1. **B6.5 (in progress):** finish the runs, then record them in
+   `docs/RUNS.md`: the two 30-min budget runs (serial and CUDA,
+   `max_steps` G = 9,591 for CUDA), `cuda_small_full` (and `cuda_base_full`
+   if run), with their `log.csv`/`manifest.txt` under `docs/runs/`. Score the
+   prompt samples with `eval/RUBRIC.md` as milestone `cuda-<preset>-step<k>`
+   in `eval/scores.csv`.
+2. **One GPU run at the current commit,** after B6.5 and from a clean
+   checkout: `NVCC_CCBIN=/opt/gcc-14/bin/g++-14 JOBS=8 scripts/b5_check.sh`.
+   - It re-confirms the suite (float and double), `sanitize` and
+     `make equiv` boxes above, which rest on runs from before the unused
+     stub helper was removed from `src/ops/cuda_common.cuh` (2026-12-04,
+     compile-checked only).
+   - **B7.1:** keep the `test_comm_device` output of its CUDA test stage
+     and record it in DECISIONS. That closes B7.1 (pending, §8 status
+     table).
+3. **README:** add the B6.5 commands as run; update the Status lines (top
+   of file, and "CUDA build (Phase B, in progress)").
+4. **Sign-off:** tick the remaining boxes here and add a DECISIONS entry
+   "CUDA Complete gate signed off" (as P5.3 did for Phase A).
+
+Not required for the gate: the serial re-run with the CPU governor on
+`performance` (`docs/RUNS.md`, pending), the optional `base` full-dataset
+run, and the Phase M speedups M3.5/M3.6.

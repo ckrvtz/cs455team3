@@ -774,6 +774,17 @@ M0.5, M4.1 ── M4.2, M4.3                 (any time after M0.3)
 M5.1 ── M5.2 ── M5.3 ── M5.4 ── M5.5 ── M5.6 ── M5.7   (M3.3, M3.4 optional after M5.4)
 ```
 
+**Phase M while Phase B closes (2026-12-04).** The CUDA Complete gate is not
+yet signed off; its remaining items are listed in `ROADMAP_CUDA.md` §12,
+"Pending before sign-off" (B6.5 results, one GPU run at the current commit
+that also closes B7.1, README, sign-off). Until then:
+- **Can start now (no gate):** M0.1–M0.5, M1.1–M1.4, M2.1–M2.4, M4.1–M4.3,
+  and the code of M3.1 (its V3 run waits for the M2000M to be free of the
+  B6.5 runs).
+- **Wait for the gate:** M3.5 and M3.6 (they change the CUDA kernels that
+  Phase B's results measured).
+- **Do not use the M2000M** for Phase M work while B6.5 runs are in progress.
+
 ---
 
 ## 10. Risks and mitigations
