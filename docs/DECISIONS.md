@@ -4316,3 +4316,221 @@ g++ 13.3.0, OpenMPI 4.1.6, launcher `mpirun` through
 **Verification level.** V2 for the CPU MPI build (multi-rank under
 `mpirun` in the container, np 2 and 4). CUDA + MPI: V0, NOT RUN ON A
 GPU. NOT RUN ON THE CLUSTER (no cluster task yet).
+
+## 2026-12-04: M0.5 cluster survey script and `cluster.env.example` (container dry run)
+
+**Change** (ROADMAP_MPI.md M0.5, §4.7, §5; D-M2):
+- `scripts/slurm/survey.sh` (new): prints every item of the §5 survey
+  table: scheduler and version, partitions and limits, CPU (model, cores,
+  sockets, memory, AVX2/AVX-512 flags), GPUs (name, memory, driver,
+  compute capability), environment modules (`cuda`, `nvhpc`, `openmpi`,
+  `mpi`, `gcc`), `nvcc`, host compilers and `mpicxx --showme`, OpenMPI
+  version and CUDA support, `srun --mpi=list`, interconnect
+  (`ibv_devinfo`, `ucx_info`, OpenMPI btl/pml/mtl), filesystems, outbound
+  network to the dataset host, singleton `MPI_Init` (runs the built
+  `test_runtime`), time zone and clock. Inside a Slurm allocation of ≥ 2
+  tasks it launch-tests the project's `test_mpi_comm` with `srun -n 2` and
+  `mpirun -np 2`; with ≥ 2 nodes it checks that the working directory is
+  shared (a probe file, removed afterwards).
+  - Read-only: it installs nothing. It writes only a temporary directory
+    and that probe file. Every command has a timeout (`SURVEY_TIMEOUT`,
+    default 60 s), and a missing tool prints `(not available: ...)`.
+  - It compiles no MPI program of its own: `<mpi.h>` stays in
+    `comm_mpi.cpp` (CLAUDE.md §1.7), so the launcher test uses
+    `test_mpi_comm` (ROADMAP §5 mentioned "a hello program").
+  - Privacy (CLAUDE.md §1.7, §10): the default report is for pasting into
+    DECISIONS. It replaces the user name, `$HOME` and this host's names
+    (whole words) with `<user>`, `<home>`, `<host>`, network-filesystem
+    servers with `<network-fs>`, prints no node or user lists, and keeps
+    only non-identifying `scontrol show partition` fields (no
+    `AllowAccounts`, no `Nodes`). `--private` appends a section marked
+    PRIVATE (user, host, node list, `sacctmgr` associations, `sinfo -N`)
+    for filling `cluster.env`; it is never pasted.
+- `scripts/slurm/cluster.env.example` (new): the 18 SURVEY parameters of
+  §4.7 (`CLUSTER_NAME`, `MODULES`, `PARTITION_CPU`, `PARTITION_GPU`,
+  `ACCOUNT`, `QOS`, `CORES_PER_NODE`, `GPUS_PER_NODE`, `GPU_GRES`,
+  `CUDA_ARCH`, `NVCC`, `NVCC_CCBIN`, `MPICXX`, `LAUNCHER`,
+  `LAUNCHER_FLAGS`, `DATA_DIR`, `RUNS_DIR`, `SCRATCH_LOCAL`), each
+  `"__FILL_ME__"` with a comment, plus commented `OMPI_MCA_*` examples
+  (D-M10). It sources cleanly under `set -u`.
+- `.gitignore`: `/scripts/slurm/cluster.env` and
+  `/scripts/slurm/cluster.env.local`. **Decision:** §4.7 allows committing
+  `cluster.env` if it holds nothing private, but it always holds `ACCOUNT`
+  (CLAUDE.md §1.7), so it is ignored from the start. Its non-private
+  values (CUDA_ARCH, toolkit, launcher, ...) are recorded in DECISIONS at
+  M5.1 instead.
+
+**Checks** (container: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 cores,
+OpenMPI 4.1.6, ShellCheck 0.9.0; no Slurm, no GPU):
+- `bash -n` and `shellcheck` clean for `survey.sh`,
+  `cluster.env.example` (a file-level `shell=bash disable=SC2034`
+  directive: its variables are used by the scripts that source it) and
+  `scripts/mpi_local.sh`.
+- Run A, the plain container (output below): exit 0.
+- Run B, a `PATH` without `ompi_info`, `mpirun`, `mpicxx`, `nvcc`,
+  `nvidia-smi`, `lscpu`, `curl`, `df`, `free`, `nproc`, `g++`,
+  `ibv_devinfo`, `ucx_info` (and no Slurm): exit 0, 24 `(not available:
+  ...)` lines and two `skipped` lines, every section still printed.
+- Run C, **stub** Slurm commands (`sinfo`, `scontrol`, `squeue`,
+  `sacctmgr`, and an `srun` that runs `scripts/mpi_local.sh -np 2`, or a
+  command once per "node") with `SLURM_JOB_ID`, 2 nodes, 4 tasks, and
+  `--private`: exit 0; both launch tests printed `6 cases, 0 failed
+  (world 2)`; the shared-filesystem check printed `2 shared` and left no
+  probe file. The stubs planted the host name, `$HOME` and an account
+  name in their output: the public part contained none of them (host and
+  home became `<host>`/`<home>`, the account was dropped with
+  `AllowAccounts`); the account appeared only in the PRIVATE section.
+  This exercises the script's logic only; it says nothing about a real
+  scheduler.
+- `make test`: `35 passed, 0 failed` (nothing built or tested changed).
+
+**Container dry run (run A)** (the singleton probe's wall time is
+omitted: container timings are not recorded):
+
+```text
+## Cluster survey (scripts/slurm/survey.sh, ROADMAP_MPI.md §5)
+
+- date: 2026-12-04 06:28:50 UTC
+- commit: 66a743a758ad
+- host: <host> (names withheld; see --private)
+- inside a Slurm job: no (login node or local machine)
+
+### Scheduler and version
+
+$ sinfo --version
+(not available: sinfo not found)
+$ squeue --version
+(not available: squeue not found)
+
+### Partitions and limits
+
+$ sinfo -s -o %P %a %l %D %c %m %G
+(not available: sinfo not found)
+$ scontrol show partition | grep -oE '(PartitionName|State|MaxTime|DefaultTime|MaxNodes|TotalNodes|TotalCPUs|DefMemPerCPU|MaxMemPerNode|TRES)=[^ ]*' | paste -sd ' ' | sed 's/ PartitionName=/\nPartitionName=/g'
+(not available: scontrol not found)
+
+### CPU node: model, cores, sockets, memory
+
+$ lscpu | grep -E '^(Architecture|Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|CPU\(s\)|NUMA node\(s\))'
+Architecture:                            x86_64
+CPU(s):                                  4
+Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+Socket(s):                               1
+NUMA node(s):                            1
+cpu flag avx2: yes
+cpu flag avx512f: yes
+$ nproc
+4
+$ free -g
+               total        used        free      shared  buff/cache   available
+Mem:              15           0          14           0           0          15
+Swap:              0           0           0
+
+### GPUs (compute capability -> CUDA_ARCH, D-M14)
+
+$ nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv
+(not available: nvidia-smi not found)
+$ nvidia-smi -L | sed -E 's/\(UUID: [^)]*\)//'
+(not available: nvidia-smi not found)
+
+### Environment modules (CUDA, MPI, compilers)
+
+(not available: no environment-module system found)
+
+### CUDA toolkit
+
+$ nvcc --version
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2023 NVIDIA Corporation
+Built on Fri_Jan__6_16:45:21_PST_2023
+Cuda compilation tools, release 12.0, V12.0.140
+Build cuda_12.0.r12.0/compiler.32267302_0
+
+### Host compilers
+
+$ g++ --version
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+$ mpicxx --showme
+g++ -I/usr/lib/x86_64-linux-gnu/openmpi/include -I/usr/lib/x86_64-linux-gnu/openmpi/include/openmpi -L/usr/lib/x86_64-linux-gnu/openmpi/lib -lmpi_cxx -lmpi
+$ mpicxx --showme:version 2>/dev/null || mpicxx -show
+mpicxx: Open MPI 4.1.6 (Language: C++)
+
+### OpenMPI: version, CUDA support (D-M12, M3.3)
+
+$ ompi_info --version
+Open MPI v4.1.6
+
+http://www.open-mpi.org/community/help/
+$ ompi_info --parsable --all | grep -E 'mpi_built_with_cuda_support:value|^ompi:version:full'
+ompi:version:full:4.1.6
+mca:mpi:base:param:mpi_built_with_cuda_support:value:false
+$ mpirun --version
+mpirun (Open MPI) 4.1.6
+
+Report bugs to http://www.open-mpi.org/community/help/
+
+### PMI / launcher integration (LAUNCHER)
+
+$ srun --mpi=list
+(not available: srun not found)
+(skipped: needs a Slurm allocation of >= 2 tasks and a built build/release-cpu-mpi-float/tests/mpi/test_mpi_comm)
+
+### Interconnect
+
+$ ibv_devinfo -l
+(not available: ibv_devinfo not found)
+$ ibv_devinfo | grep -E 'hca_id|transport|link_layer|state|active_width|active_speed'
+(not available: ibv_devinfo not found)
+$ ucx_info -v
+(not available: ucx_info not found)
+$ ompi_info | grep -i -E ' (btl|pml|mtl):'
+                 MCA btl: ofi (MCA v2.1.0, API v3.1.0, Component v4.1.6)
+                 MCA btl: openib (MCA v2.1.0, API v3.1.0, Component v4.1.6)
+                 MCA btl: tcp (MCA v2.1.0, API v3.1.0, Component v4.1.6)
+                 MCA btl: vader (MCA v2.1.0, API v3.1.0, Component v4.1.6)
+                 MCA btl: self (MCA v2.1.0, API v3.1.0, Component v4.1.6)
+                 MCA mtl: ofi (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA mtl: psm2 (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA mtl: psm (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA pml: v (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA pml: cm (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA pml: ob1 (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA pml: ucx (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+                 MCA pml: monitoring (MCA v2.1.0, API v2.0.0, Component v4.1.6)
+
+### Filesystems and node-local scratch (D-M3)
+
+$ df -hPT "$PWD" "$HOME" /tmp "${TMPDIR:-/tmp}" ${SLURM_TMPDIR:+"$SLURM_TMPDIR"} 2>/dev/null | awk 'NR == 1 || !seen[$0]++' | awk '{ if ($1 ~ /:/) $1 = "<network-fs>"; print }'
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda       ext4  252G   28G   12G  71% /
+(shared-filesystem check skipped: needs a Slurm allocation of >= 2 nodes)
+
+### Outbound network (dataset host)
+
+$ curl -sS -o /dev/null -w 'huggingface.co: HTTP %{http_code}\n' --max-time 10 https://huggingface.co/
+huggingface.co: HTTP 200
+
+### Singleton MPI_Init (make COMM=mpi test runs every test this way)
+
+$ build/release-cpu-mpi-float/tests/test_runtime
+9 tests, 0 failed
+(exit status 0, <wall time omitted>)
+
+### Time zone and clock
+
+$ date
+Fri Dec  4 06:28:54 UTC 2026
+$ timedatectl show -p Timezone -p NTPSynchronized 2>/dev/null || timedatectl status
+System has not been booted with systemd as init system (PID 1). Can't operate.
+Failed to connect to bus: Host is down
+(exit status 1)
+```
+
+**Verification level.** Not applicable beyond the container dry run: the
+script's purpose is the cluster. NOT RUN ON THE CLUSTER; M5.1 runs it
+there and records its output here.

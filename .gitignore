@@ -72,3 +72,7 @@ Testing/
 /bin/
 /build/
 /dist/
+# Cluster parameters: hold the Slurm account (CLAUDE.md §1.7); only the
+# .example is committed. cluster.env.local is a container copy for dry runs.
+/scripts/slurm/cluster.env
+/scripts/slurm/cluster.env.local

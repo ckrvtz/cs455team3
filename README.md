@@ -268,6 +268,14 @@ make clean               # remove build/, bin/, dist/
     `MPIRUN_FLAGS=`, `MPI_TEST_NP=` (default `2 4`), `MPI_TEST_TIMEOUT=`
     (default 300 s per program).
   - `MODE=profile` is serial only.
+  - **Cluster survey** (run first in the cluster session, M5.1):
+    `bash scripts/slurm/survey.sh` prints the scheduler, partitions, CPU,
+    GPU, CUDA, compiler, OpenMPI, launcher, interconnect, filesystem and
+    network facts as a report for `docs/DECISIONS.md`, with the user name,
+    home directory and host names replaced by placeholders; `--private`
+    adds the account and node names for `scripts/slurm/cluster.env` (copied
+    from `cluster.env.example`, gitignored). Missing tools are reported,
+    not fatal. Not yet run on a cluster.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 
 ### Gradient check
