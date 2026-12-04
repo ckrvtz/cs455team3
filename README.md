@@ -256,14 +256,20 @@ make clean               # remove build/, bin/, dist/
   make COMM=mpi test-mpi            # multi-rank programs (tests/mpi/) at np 2 and 4, each under a timeout
   make COMM=mpi REAL=double test test-mpi   # both suites in the REAL=double build
   make COMM=mpi debug               # ASan/UBSan suite; OpenMPI's own leaks suppressed (tests/mpi/lsan.supp)
-  make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); compile only so far
+  make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); not yet run on a GPU
   ```
 
   - Training on several ranks (CPU MPI build; `batch_size` is per rank, so
     the global batch is `batch_size` × ranks):
     `scripts/mpi_local.sh -np 2 bin/mpi-float/train_mpi --config configs/smoke.cfg --run_name smoke_np2 --sync_check_every 10`.
     Only rank 0 prints and writes the run files; `manifest.txt` records
-    `# world_size`. The CUDA + MPI build still needs one rank (M3.1).
+    `# world_size`.
+  - **CUDA + MPI** (M3.1): the broadcast and the gradient average copy the
+    device buffer through one host buffer (D-M12). Its size is fixed by the
+    first multi-rank collective (in the apps, the broadcast of the params),
+    and a larger later request aborts. The CUDA-only multi-rank programs
+    (`tests/mpi/*_cuda.cpp`) are built only in CUDA builds. All of this has
+    been compiled but not yet run on a GPU.
   - **Rank-agreement check:** `--sync_check_every <k>` (default 0, off)
     hashes every rank's params after the initial broadcast and after every
     k-th step, and aborts every rank, naming the step and rank, if any rank
@@ -342,7 +348,7 @@ bin/compare_tensors runs/equiv/smoke_a.tsgd runs/equiv/smoke_b.tsgd          # e
   `scripts/mpi_local.sh -np 4 bin/mpi-float/dump_step --out runs/equiv-mpi/smoke_b.tsgd --config configs/smoke.cfg --batch_size 8`
   (rank 0 writes the averaged loss and gradients and the whole global
   batch). `EQUIV_B=mpi_cuda` (CUDA + MPI, `bin/mpi-cuda-float/`) is wired
-  but has not run yet (M3.1, on a GPU).
+  but has not run yet (M3.2, on a GPU).
 - **Serial vs CUDA:** plain `make equiv` (`EQUIV_B=cuda`, plus
   `NVCC_CCBIN=...` on the GPU machine) is the Phase B protocol run (B5.4).
   On the M2000M machine it passes in about 10 minutes, mostly the serial

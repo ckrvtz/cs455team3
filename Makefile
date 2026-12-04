@@ -240,7 +240,7 @@ MPI_TEST_BINS := $(MPI_TEST_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 # Expected-failure programs (M1.4): each tests/mpi/xfail_mpi_<name>.cpp must
 # exit non-zero (not by timeout) with the text of its "// expect-failure:
 # <text>" line in the launch output, e.g. a CHECK that must abort every rank.
-MPI_XFAIL_SRCS := $(if $(filter mpi,$(COMM)),$(wildcard tests/mpi/xfail_mpi_*.cpp))
+MPI_XFAIL_SRCS := $(if $(filter mpi,$(COMM)),$(filter-out $(if $(filter cuda,$(BACKEND)),,tests/mpi/%_cuda.cpp),$(wildcard tests/mpi/xfail_mpi_*.cpp)))
 MPI_XFAIL_BINS := $(MPI_XFAIL_SRCS:tests/%.cpp=$(BUILD_DIR)/tests/%)
 
 # ASan/UBSan under MPI (MODE=debug COMM=mpi): OpenMPI's own allocations made
@@ -463,6 +463,7 @@ $(REF_HDR): include/tslm/ops.h
 # (the link already has -lcudart).
 ifeq ($(BACKEND),cuda)
 $(BUILD_DIR)/tests/test_comm_device.o: CPPFLAGS += -I$(CUDA_HOME)/include
+$(BUILD_DIR)/tests/mpi/test_mpi_device_cuda.o: CPPFLAGS += -I$(CUDA_HOME)/include
 endif
 
 $(BUILD_DIR)/tests/test_equiv_ops.o: CPPFLAGS += -I$(BUILD_DIR)/ref

@@ -6,14 +6,18 @@
 //       [--warmup 3] [--reps 20] [--configs configs] [--out bench/allreduce_<tag>.csv] [--machine_id "..."]
 //
 // Presets default to every locked and cluster preset (smoke, small, base,
-// large, huge, full), read from <configs>/<preset>.cfg. Each line of the
+// large, huge, full), read from <configs>/<preset>.cfg, and are measured
+// largest first: in the CUDA + MPI build the first device collective sizes
+// comm's one staging buffer, which never grows (D-M12). Each line of the
 // table is the median, min and max over `reps` repetitions of the slowest
 // rank's time. --out appends one CSV row per preset (rank 0 only, D-M9).
 // Works in every build; at world 1 the collective is a no-op.
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "tslm/allreduce_bench.h"
@@ -79,8 +83,11 @@ int main(int argc, char** argv) {
                     "max_ms", "algbw_GB/s");
         std::fflush(stdout);
     }
-    for (const std::string& p : split_commas(presets)) {
-        const size_t n = preset_num_params_padded(configs + "/" + p + ".cfg");
+    std::vector<std::pair<size_t, std::string>> jobs;  // (num_params_padded, preset)
+    for (const std::string& p : split_commas(presets))
+        jobs.emplace_back(preset_num_params_padded(configs + "/" + p + ".cfg"), p);
+    std::stable_sort(jobs.begin(), jobs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [n, p] : jobs) {
         AllreduceBenchRow r = run_allreduce_bench(p, n, int(warmup), int(reps));
         r.version = build_version();
         r.machine_id = machine_id;

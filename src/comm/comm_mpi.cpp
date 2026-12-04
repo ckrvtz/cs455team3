@@ -33,15 +33,31 @@
 // MPI call.
 // MPI counts are int: CHECK(n <= INT_MAX) before any MPI call; chunking is
 // not implemented. The datatype follows real_t (MPI_FLOAT / MPI_DOUBLE).
-// Device buffers (BACKEND=cuda) are staged through one host buffer of
-// num_params_padded reals, allocated on the first device collective and
-// never reallocated (B7.1, D-M12).
 //
-// Status: everything above is real for host memory (init ... finalize: M0.3,
-// tested across ranks in M1.1; comm_allreduce_sum_double: M0.4;
-// comm_broadcast and comm_allreduce_avg: M1.2). In BACKEND=cuda builds the
-// two real_t collectives with more than one rank abort with "not
-// implemented" until the device staging of M3.1.
+// Device buffers (BACKEND=cuda; B7.1, D-M12, ROADMAP_MPI §4.3, M3.1): in a
+// CUDA build every real_t pointer given to comm_broadcast and
+// comm_allreduce_avg is device memory, staged through ONE host buffer:
+//   broadcast:  root copy_d2h(staging <- p); MPI_Bcast(staging);
+//               every other rank copy_h2d(p <- staging)
+//   allreduce:  copy_d2h(staging <- p); MPI_Allreduce(IN_PLACE, staging,
+//               SUM); staging[i] /= size on the host, in index order (the
+//               CPU build's division); copy_h2d(p <- staging)
+//   - The buffer is a std::vector<real_t> sized by the FIRST device
+//     collective with more than one rank and n > 0 (in the apps: the
+//     broadcast of num_params_padded params). It is never reallocated and
+//     never allocated per step: a later request larger than it is a CHECK
+//     failure naming both sizes. comm_finalize frees it.
+//   - copy_d2h/copy_h2d are synchronous cudaMemcpy on the default stream,
+//     where every kernel runs, so the d2h waits for backward and the clip
+//     sees the reduced values; no dev_sync is needed.
+//   - Host pointers are not accepted in a CUDA build (the copies would fail
+//     with a CUDA error). comm_allreduce_sum_double is always host doubles
+//     and never staged.
+// The size-1 and n == 0 short-circuits come first, so a singleton CUDA run
+// never touches the staging buffer.
+//
+// Status: init ... finalize M0.3 (across ranks M1.1); sum_double M0.4;
+// broadcast and allreduce_avg on host memory M1.2; device staging M3.1.
 
 // Only the C API is used. OpenMPI's deprecated C++ bindings (pulled in by
 // <mpi.h> otherwise) do not compile warning-free under -Wextra
@@ -53,7 +69,9 @@
 
 #include <climits>
 #include <type_traits>
+#include <vector>
 
+#include "tslm/backend.h"
 #include "tslm/comm.h"
 
 namespace tslm {
@@ -90,13 +108,28 @@ int g_local_size = 1;
 // if constexpr inside a function rather than as a constexpr variable.
 static_assert(std::is_same<real_t, float>::value || std::is_same<real_t, double>::value,
               "real_t must be float or double for the MPI datatype mapping");
-// [[maybe_unused]]: BACKEND=cuda builds call it only once M3.1 adds staging.
-[[maybe_unused]] MPI_Datatype mpi_real_t() {
+MPI_Datatype mpi_real_t() {
     if constexpr (std::is_same<real_t, double>::value)
         return MPI_DOUBLE;
     else
         return MPI_FLOAT;
 }
+
+#if defined(TSLM_BACKEND_CUDA)
+// D-M12: the one host staging buffer of the CUDA build (see the header).
+std::vector<real_t> g_staging;
+
+// The staging buffer for a request of n > 0 reals; the first request fixes
+// its size for the rest of the run.
+real_t* staging_for(const char* fn, size_t n) {
+    if (g_staging.empty()) g_staging.resize(n);
+    CHECK(n <= g_staging.size(),
+          "%s: request of %zu reals exceeds the staging buffer of %zu reals, which the first device collective "
+          "sized (D-M12: one buffer, never reallocated)",
+          fn, n, g_staging.size());
+    return g_staging.data();
+}
+#endif
 
 void require_active(const char* fn) {
     CHECK(g_state == State::Active, "%s called %s", fn,
@@ -155,7 +188,10 @@ void comm_broadcast(real_t* data, size_t n, int root) {
     CHECK(root >= 0 && root < g_size, "comm_broadcast: root %d out of range for size %d", root, g_size);
     if (g_size == 1 || n == 0) return;
 #if defined(TSLM_BACKEND_CUDA)
-    CHECK(false, "not implemented: comm_broadcast of device memory with %d ranks (host staging, M3.1)", g_size);
+    real_t* host = staging_for("comm_broadcast", n);
+    if (g_rank == root) copy_d2h(host, data, n * sizeof(real_t));
+    MPI_CHECK(MPI_Bcast(host, static_cast<int>(n), mpi_real_t(), root, MPI_COMM_WORLD));
+    if (g_rank != root) copy_h2d(data, host, n * sizeof(real_t));
 #else
     MPI_CHECK(MPI_Bcast(data, static_cast<int>(n), mpi_real_t(), root, MPI_COMM_WORLD));
 #endif
@@ -165,13 +201,19 @@ void comm_allreduce_avg(real_t* data, size_t n) {
     check_real_args("comm_allreduce_avg", data, n);
     if (g_size == 1 || n == 0) return;
 #if defined(TSLM_BACKEND_CUDA)
-    CHECK(false, "not implemented: comm_allreduce_avg of device memory with %d ranks (host staging, M3.1)", g_size);
+    real_t* host = staging_for("comm_allreduce_avg", n);
+    copy_d2h(host, data, n * sizeof(real_t));
 #else
-    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, data, static_cast<int>(n), mpi_real_t(), MPI_SUM, MPI_COMM_WORLD));
+    real_t* host = data;
+#endif
+    MPI_CHECK(MPI_Allreduce(MPI_IN_PLACE, host, static_cast<int>(n), mpi_real_t(), MPI_SUM, MPI_COMM_WORLD));
     // D-M4: divide on the host, in index order, by the world size (a true
-    // division, not a multiplication by 1/size), identically on every rank.
+    // division, not a multiplication by 1/size), identically on every rank
+    // and in both builds.
     const real_t world = static_cast<real_t>(g_size);
-    for (size_t i = 0; i < n; ++i) data[i] = data[i] / world;
+    for (size_t i = 0; i < n; ++i) host[i] = host[i] / world;
+#if defined(TSLM_BACKEND_CUDA)
+    copy_h2d(data, host, n * sizeof(real_t));
 #endif
 }
 
@@ -191,6 +233,9 @@ void comm_barrier() {
 
 void comm_finalize() {
     require_active("comm_finalize");
+#if defined(TSLM_BACKEND_CUDA)
+    std::vector<real_t>().swap(g_staging);  // free the staging buffer (D-M12)
+#endif
     MPI_CHECK(MPI_Finalize());
     g_state = State::Finalized;
 }

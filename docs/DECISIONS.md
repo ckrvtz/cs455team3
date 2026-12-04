@@ -5160,3 +5160,83 @@ used by any speedup.
   - NOT RUN ON THE CLUSTER.
   - `bench_allreduce` in the CUDA builds is NOT RUN ON A GPU. The CUDA +
     MPI collective needs M3.1's staging.
+
+## 2026-12-04: M3.1 CUDA + MPI host staging (`comm_mpi.cpp`, `test_mpi_device_cuda`)
+
+- **Change:**
+  - `src/comm/comm_mpi.cpp`, CUDA builds (D-M12, ROADMAP_MPI §4.3):
+    - `comm_broadcast`: the root does `copy_d2h` into one host
+      `std::vector<real_t>`, then `MPI_Bcast` of that buffer; the other
+      ranks then `copy_h2d`.
+    - `comm_allreduce_avg`: `copy_d2h`, then the in-place `MPI_Allreduce`
+      SUM and the division by the world size on the host, then `copy_h2d`.
+      The allreduce and the division are the same code as the CPU build, so
+      both average identically.
+    - The buffer is sized by the first multi-rank device collective with
+      n > 0, never reallocated, and freed in `comm_finalize`. A larger later
+      request CHECK-fails, naming both sizes. The size-1 and n = 0
+      short-circuits come first, so singleton runs never stage.
+    - The "not implemented" CHECKs are gone. `mpi_real_t` lost its
+      `[[maybe_unused]]`.
+  - `tests/mpi/test_mpi_device_cuda.cpp` (new, CUDA builds only), three
+    cases:
+    - model params and grads are device pointers. A broadcast from rank 0
+      gives every rank a seed-initialised model's params bit for bit, and a
+      device allreduce of exact values gives the hand-computed average;
+    - an inexact staged average equals a host reduction bit for bit at np 2
+      (a + b = b + a). At np > 2 it is within rel 1e-6 of a double
+      reference. Every rank holds identical bits;
+    - smaller later requests reuse the buffer.
+  - `tests/mpi/xfail_mpi_staging_cuda.cpp` (new, CUDA builds only): a
+    request of 17 reals after one of 16 must abort with the staging
+    message.
+  - Makefile:
+    - the `_cuda` filter now also applies to the xfail programs;
+    - `test_mpi_device_cuda.o` gets the CUDA include path.
+  - Device memory for the existing tests:
+    - `tests/mpi/test_mpi_comm.cpp`: the real_t collective cases use
+      `test::DevBuf` (host memory in CPU builds), and the base-sized case
+      runs first among them;
+    - `tests/mpi/test_mpi_allreduce_bench.cpp`: the small-preset case runs
+      first;
+    - `apps/bench_allreduce.cpp`: measures presets largest first.
+  - README: the CUDA + MPI status.
+- **Decision:** order the requests, keep the buffer rule.
+  - D-M12 and §4.3 fix the staging buffer at the first request. In the apps
+    that is `num_params_padded` (the broadcast), so every later request
+    fits.
+  - Test programs and `bench_allreduce` make several requests of different
+    sizes in one process, so they now make their largest request first.
+    The rule was not weakened (no growth, no reallocation), and the order
+    is documented in each file.
+- **Checks (container, CPU only; no GPU):**
+  - CPU MPI build, the staging code not compiled in:
+
+    | build | singleton suite | `test-mpi` (np 2, 4) |
+    |---|---|---|
+    | `make COMM=mpi` (float) | 36/36 | 16 passed |
+    | `make COMM=mpi REAL=double` | not run | 16 passed |
+    | `make COMM=mpi` debug | not run | 16 passed |
+    | serial `make test` | 36/36 | n/a |
+
+    The `_cuda` programs are correctly absent from these builds.
+  - Compile only, warning-free, with nvcc 12.0, every app plus all 49 test
+    and xfail binaries: `make BACKEND=cuda COMM=mpi` and
+    `make BACKEND=cuda COMM=mpi REAL=double`; also `make BACKEND=cuda`.
+  - The staging logic on the CPU, a scratch harness that was not
+    committed:
+    - `comm_mpi.cpp` was compiled with `-DTSLM_BACKEND_CUDA` and linked
+      against the CPU backend, where `copy_d2h`/`copy_h2d` are memcpy;
+    - `test_mpi_comm`, `test_mpi_shard`, `test_mpi_train`,
+      `test_mpi_dump_step` and `test_mpi_allreduce_bench` all pass at np 2
+      and 4;
+    - `xfail_mpi_staging_cuda`'s logic aborts with "request of 17 reals
+      exceeds the staging buffer of 16 reals";
+    - two mutations in that harness, removing the non-root `copy_h2d` of
+      the broadcast and the `copy_h2d` after the allreduce, each fail 3
+      `test_mpi_comm` cases.
+- **Verification level:** V0 (CUDA + MPI compiles), plus V2 for the CPU
+  build and for the staging logic as above.
+  - NOT RUN ON A GPU: `test_mpi_device_cuda`, the CUDA + MPI suite (a) and
+    `test-mpi` at np 2 on the M2000M (V3) are open.
+  - NOT RUN ON THE CLUSTER.
