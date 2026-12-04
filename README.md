@@ -256,7 +256,8 @@ make clean               # remove build/, bin/, dist/
     `test_attention_causal_cuda` (the optional causal-tile attention, B6.3;
     not yet run on the GPU), for 38 in all.
 - **MPI build (Phase M, in progress; `ROADMAP_MPI.md`):** needs OpenMPI
-  (`mpicxx`; 4.1.6 in the development container). Host files are compiled
+  (`mpicxx`; 4.1.6 in the development container, 5.0.9 on the M2000M
+  machine). Host files are compiled
   and linked by `$(MPICXX)`.
 
   ```bash
@@ -265,7 +266,9 @@ make clean               # remove build/, bin/, dist/
   make COMM=mpi test-mpi            # multi-rank programs (tests/mpi/) at np 2 and 4, each under a timeout
   make COMM=mpi REAL=double test test-mpi   # both suites in the REAL=double build
   make COMM=mpi debug               # ASan/UBSan suite; OpenMPI's own leaks suppressed (tests/mpi/lsan.supp)
-  make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda); not yet run on a GPU
+  make BACKEND=cuda COMM=mpi        # CUDA + MPI, bin/mpi-cuda-float/ (trainer: train_mpi_cuda)
+  make BACKEND=cuda COMM=mpi test   # the whole suite as singletons on the GPU (39 programs, about 5 min on the M2000M)
+  make BACKEND=cuda COMM=mpi MPI_TEST_NP=2 test-mpi   # two ranks sharing the one GPU (about 30 s)
   ```
 
   - Training on several ranks (CPU MPI build; `batch_size` is per rank, so
@@ -277,8 +280,9 @@ make clean               # remove build/, bin/, dist/
     device buffer through one host buffer (D-M12). Its size is fixed by the
     first multi-rank collective (in the apps, the broadcast of the params),
     and a larger later request aborts. The CUDA-only multi-rank programs
-    (`tests/mpi/*_cuda.cpp`) are built only in CUDA builds. All of this has
-    been compiled but not yet run on a GPU.
+    (`tests/mpi/*_cuda.cpp`) are built only in CUDA builds. Verified on the
+    Quadro M2000M with two ranks sharing the GPU (M3.1, V3); not yet run on
+    the cluster.
   - **Rank-agreement check:** `--sync_check_every <k>` (default 0, off)
     hashes every rank's params after the initial broadcast and after every
     k-th step, and aborts every rank, naming the step and rank, if any rank

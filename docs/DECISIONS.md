@@ -5298,3 +5298,48 @@ HEAD from a clean build:
 - ROADMAP_CUDA §12 is ticked; ROADMAP_MPI §9 lets M3.5/M3.6 start; CLAUDE.md
   says Phase B is complete.
 - ROADMAP_CUDA's B6.5 status row stays open until the scores are in.
+
+## 2026-12-04: M3.1 verified on the M2000M machine (V3)
+
+**Machine:** i7-6820HQ, Quadro M2000M (4096 MiB), driver 580.178.04 (CUDA
+13.0), nvcc 12.9 V12.9.86, Open MPI v5.0.9 (`nvidia-smi`, `nvcc --version`,
+`ompi_info --version`, all run on this machine). Commit `1d2b910`, clean
+tree; the M3.1 code is `3ab69b7`, and the later commits change only docs.
+
+**Checks (from `make clean`; every CUDA command with
+`NVCC_CCBIN=/opt/gcc-14/bin/g++-14`):**
+
+| Command | Result |
+|---|---|
+| `make BACKEND=cuda COMM=mpi` | exit 0, 0 warnings (15 s, `-j8`) |
+| `make BACKEND=cuda COMM=mpi test` (suite (a), singletons on the GPU) | 39 passed, 0 failed (4 min 49 s) |
+| `make BACKEND=cuda COMM=mpi MPI_TEST_NP=2 test-mpi` (two ranks sharing the GPU) | 10 passed, 0 failed (32 s) |
+| `make test` (serial) | 36 passed, 0 failed |
+
+- **`test_mpi_device_cuda` at np 2:**
+  - `model_buffers_are_device_memory_and_round_trip`,
+    `staged_allreduce_matches_a_host_reduction` and
+    `smaller_requests_reuse_the_buffer`: 3 cases, 0 failed (world 2).
+- **The other device-memory programs at np 2** pass: `test_mpi_comm`,
+  `test_mpi_shard`, `test_mpi_train`, `test_mpi_resume`,
+  `test_mpi_dump_step` and `test_mpi_allreduce_bench`. In the CUDA build
+  their `real_t` buffers are device memory, so they go through the staging
+  path.
+- **`xfail_mpi_staging_cuda`** aborted as expected (exit 134): "request of
+  17 reals exceeds the staging buffer of 16 reals".
+
+**Mutation checks on the GPU** (each restored with `git checkout` and
+`touch`ed, then np 2 re-run: 10 passed, 0 failed):
+
+| Mutation in `src/comm/comm_mpi.cpp` | Failing programs at np 2 (failed / cases) |
+|---|---|
+| no `copy_h2d` after the staged allreduce | `test_mpi_device_cuda` 3/3, `test_mpi_comm` 3/18, `test_mpi_dump_step` 2/2, `test_mpi_resume` 2/3, `test_mpi_shard` 1/2 |
+| no `copy_h2d` on the non-root ranks of the broadcast | `test_mpi_device_cuda` 2/3, `test_mpi_comm` 3/18 |
+
+In the second row, `test_mpi_train` still passes. Every rank initialises
+the same seed, so a missing broadcast leaves the params equal anyway; that
+case is covered by `test_mpi_comm`'s broadcast-from-root-1 check.
+
+**Status:** M3.1's DoD is met at V3. NOT RUN ON THE CLUSTER (V4, M5). Not
+run here: np 4 on one GPU (not in the DoD), and the `REAL=double`
+CUDA + MPI build (compile-checked in the container only).
