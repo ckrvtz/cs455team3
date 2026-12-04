@@ -5161,6 +5161,19 @@ used by any speedup.
   - `bench_allreduce` in the CUDA builds is NOT RUN ON A GPU. The CUDA +
     MPI collective needs M3.1's staging.
 
+## 2026-12-04: `eval/scores.csv` milestone labels follow the RUBRIC convention
+
+**Change:** the `milestone` column of `eval/scores.csv` now uses
+`<version>-<preset>-step<step>` (`eval/RUBRIC.md`) throughout:
+`serial-small-2400` → `serial-small-step2400` (the 20 P6.3 rows),
+`cuda-small-56620` → `cuda-small-step56620` and `cuda-base-56620` →
+`cuda-base-step56620` (the two template rows). Only that column changed;
+every score, rater and note is byte-identical (checked by diffing columns
+2–7). `docs/RUNS.md`'s scoring table uses the new serial label. Earlier
+DECISIONS entries and `docs/STATUS.md` keep the old label as history.
+**Why:** the B6.5 docs and ROADMAP_CUDA name the CUDA milestones
+`cuda-<preset>-step<k>`; one convention for every milestone.
+
 ## 2026-12-04: M3.1 CUDA + MPI host staging (`comm_mpi.cpp`, `test_mpi_device_cuda`)
 
 - **Change:**

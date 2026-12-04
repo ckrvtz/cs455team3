@@ -20,20 +20,29 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the first full `small` run (P5.2): val loss 2.6455 (ppl 14.1) after
     2,400 steps, plateau accepted (`docs/RUNS.md`).
   - the two-rater scoring pilot (P6.3): 30 of 30 score pairs within ±1.
-- **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
-  place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
-  and the matmul (B2.1–B2.2) pass on it, as do LayerNorm, softmax +
-  cross-entropy and attention (B3.1–B4.2). B5 passes on the M2000M: the whole
-  CUDA suite, sanitizers, the serial-vs-CUDA protocol (`make equiv`, with
-  cross-build resume) and the CUDA apps. With P5.3 signed off, the B5.4 result
-  counts (D-B9). B6.4 benchmarks on the M2000M laptop: CUDA is 18.9× the
-  serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
-  (`docs/PROFILE_CUDA.md`). B6.2 removes per-element double divides from
-  two softmax kernels, cutting the W-A step from 210.5 to 182.0 ms
-  (committed bench CSVs). B6.5: in 30 minutes CUDA trains on 21.95× the
-  tokens of serial, and full-dataset CUDA epochs reach val loss 2.0375
-  (`small`, 2 h 54 min) and 1.6451 (`base`, 7 h 16 min); their samples
-  await team scoring.
+
+**Status (Phase B, CUDA on one GPU):** implemented and verified on the
+Quadro M2000M (driver 580.178.04, nvcc 12.9); the CUDA Complete gate is not
+yet signed off (`ROADMAP_CUDA.md`, "Pending before sign-off").
+- **Done:**
+  - every op in CUDA (cuBLAS for the matrix products only), the device
+    backend, batched-GEMM attention;
+  - the whole suite on the GPU in float and double, the sanitizers, and the
+    serial-vs-CUDA protocol with cross-build resume (`make equiv`); last full
+    run `scripts/b5_check.sh` PASS at `3f588c8` (B5, B7.1);
+  - profiling and kernel optimization (B6.1, B6.2; `docs/PROFILE_CUDA.md`),
+    and the optional causal-tile attention benchmark (B6.3);
+  - benchmarks against serial on the same laptop, both on the `performance`
+    CPU governor: CUDA is **20.7×** (W-A), **24.0×** (W-B) and **10.3×**
+    (W-C) the serial build (B6.4, `docs/RUNS.md`);
+  - B6.5: in 30 minutes CUDA trains on 21.95× the tokens of serial; one-epoch
+    full-dataset CUDA runs reach val loss 2.0375 (`small`, 2 h 54 min) and
+    1.6451 (`base`, 7 h 16 min);
+  - device-pointer readiness of `comm.h` for Phase M (B7.1).
+- **Open before sign-off:** the two-rater scoring of the B6.5 samples
+  (`cuda-small-step56620`, `cuda-base-step56620`), then the sign-off entry.
+- **Next:** Phase M, data-parallel training with OpenMPI
+  (`ROADMAP_MPI.md`), under way.
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -198,7 +207,7 @@ make clean               # remove build/, bin/, dist/
 - **Build directories:** each configuration builds in its own
   `build/<mode>-<backend>-<comm>-<real>/`, so switching builds never mixes
   object files.
-- **CUDA build (Phase B, in progress):** needs the CUDA toolkit 12.x
+- **CUDA build (Phase B; implemented, sign-off pending):** needs the CUDA toolkit 12.x
   (`nvcc`; 13.x cannot target the sm_50 reference GPU).
 
   ```bash
