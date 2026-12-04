@@ -4819,3 +4819,51 @@ it still finished inside the budget (1,743.2 s).
     case fails (step 0 is unaffected, so the grads case passes);
   - `comm_allreduce_avg` without the division: the grads case fails.
 - NOT RUN ON THE CLUSTER. The CUDA + MPI variant follows in M3.
+
+## 2026-12-04: B7.1 closed: `test_comm_device` on the M2000M
+
+**Run:** `make clean`, then
+`NVCC_CCBIN=/opt/gcc-14/bin/g++-14 JOBS=8 scripts/b5_check.sh` at clean
+`3f588c8` (report header: `git: 3f588c8`, not dirty) on the i7-6820HQ with
+the Quadro M2000M, driver 580.178.04, nvcc 12.9.86, compute-sanitizer
+2025.2.1.0. This is also item 2 of ROADMAP_CUDA "Pending before sign-off".
+The B5.5 bench row names `8931b97`: that commit (`eval/scores.csv` only,
+two template rows) was made in the same checkout during the run, after the
+build. `git diff --stat 3f588c8 8931b97` touches no code, so the tested
+code is `3f588c8`.
+`RESULT: PASS` (report `runs/b5/report.txt`, gitignored):
+
+| Stage | Result | Wall time |
+|---|---|---|
+| B5.1 `make BACKEND=cuda test` | 38 passed, 0 failed | 278 s |
+| B5.2 `make BACKEND=cuda REAL=double test` | 38 passed, 0 failed; gradcheck PASS | 319 s |
+| B5.3 `make BACKEND=cuda sanitize` | memcheck 38/38; synccheck and racecheck clean | 564 s |
+| B5.4 `make equiv` | PASS (smoke and small, both resume directions) | 648 s |
+| B5.5 CUDA apps | all exit 0 | 11 s |
+
+The build compiled with 0 compiler warnings (the report's only `warning:`
+lines are the tests' own "overwriting the existing run" messages).
+
+**`test_comm_device` on the GPU**, in each CUDA stage:
+- float (B5.1), double (B5.2) and float under memcheck (B5.3, `ERROR
+  SUMMARY: 0 errors`): `4 tests, 0 failed`:
+  - `step_allreduces_device_grads`;
+  - `staged_identity_is_bit_exact`;
+  - `clip_reads_the_reduced_grads`;
+  - `train_run_and_bench_broadcast_device_params`.
+- So, on the M2000M, `cudaPointerGetAttributes` reports
+  `cudaMemoryTypeDevice` for the grads passed to `comm_allreduce_avg` and
+  the params passed to `comm_broadcast`, and host memory for the
+  `comm_allreduce_sum_double` scalar.
+- The host-staging path in miniature is bit-exact against no staging, and
+  the clip reads what the collective wrote.
+
+This replaces the withdrawn inference in the "B7.1 GPU check still
+pending" entry with a recorded run. **B7.1 is done.** The B7.1 decision
+(host staging, D-M12) is unchanged.
+
+The same run re-confirms the suite, `sanitize` and `make equiv` after the
+stub-helper removal in `src/ops/cuda_common.cuh`. The values B6.2
+recorded are reproduced: `make equiv` 100-step val rel smoke 3.360e-03,
+small 1.692e-09; `test_equiv_ops` `softmax_xent_forward` probs rel-L2
+4.25e-08 (tol 1e-06) and `attention_forward` att 1.79e-07 (tol 1e-05).

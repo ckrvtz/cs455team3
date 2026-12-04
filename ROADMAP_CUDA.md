@@ -672,8 +672,8 @@ M2000M laptop (Quadro M2000M, driver 580.178.04, nvcc 12.9.86) unless noted.
 | B6.2 | [x] Done | "B6.2 kernel optimizations"; before/after profiles in `docs/profile/`; step times corrected to committed CSVs (2026-12-04 correction entry). Not attempted: LayerNorm, `embedding_dwte`, memsets (optional) |
 | B6.3 (optional) | [x] Done | "B6.3 verified on the M2000M machine"; `bench/attention_cuda.csv` |
 | B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. For completeness: serial re-run with the governor on `performance` is pending (NOT RUN) |
-| B6.5 | [ ] In progress | Runs under way on the M2000M; `docs/RUNS.md` B6.5 procedure; nothing recorded yet |
-| B7.1 | [ ] Pending | "B7.1 device-pointer readiness": decision, HANDOFF Phase D notes and `test_comm_device` written and CPU-checked. Its GPU check is NOT RUN ON A GPU: no recorded output of `test_comm_device` on the M2000M (2026-12-04 entry; an earlier same-day claim of done was withdrawn) |
+| B6.5 | [ ] In progress | "B6.5 fixed-budget comparison and full-dataset CUDA runs": budget runs, `small` and `base` epochs recorded in `docs/RUNS.md` and `docs/runs/`. Open: the two-rater scores of `cuda-small-step56620` and `cuda-base-step56620` in `eval/scores.csv` |
+| B7.1 | [x] Done | "B7.1 device-pointer readiness" (decision, HANDOFF Phase D notes, `test_comm_device`); GPU check "B7.1 closed: `test_comm_device` on the M2000M" at `3f588c8` (4/4 in float, double and memcheck, within a full `b5_check.sh` PASS) |
 | B7.2 | [x] Done | 2026-11-18 (D-B8) |
 
 ### B0: setup and test infrastructure (W9, before any kernel)
@@ -887,13 +887,14 @@ Phase B closes when all of these are done, in this order. They run on the
 M2000M machine; Phase M tasks that do not need the gate (`ROADMAP_MPI.md`
 §9) proceed meanwhile.
 
-1. **B6.5 (in progress):** finish the runs, then record them in
+1. **B6.5 (runs recorded 2026-12-04 at `9682972`; scoring open):** finish the runs, then record them in
    `docs/RUNS.md`: the two 30-min budget runs (serial and CUDA,
    `max_steps` G = 9,591 for CUDA), `cuda_small_full` (and `cuda_base_full`
    if run), with their `log.csv`/`manifest.txt` under `docs/runs/`. Score the
    prompt samples with `eval/RUBRIC.md` as milestone `cuda-<preset>-step<k>`
    in `eval/scores.csv`.
-2. **One GPU run at the current commit,** after B6.5 and from a clean
+2. **Done 2026-12-04 at `3f588c8` (`RESULT: PASS`; DECISIONS "B7.1
+   closed").** **One GPU run at the current commit,** after B6.5 and from a clean
    checkout: `NVCC_CCBIN=/opt/gcc-14/bin/g++-14 JOBS=8 scripts/b5_check.sh`.
    - It re-confirms the suite (float and double), `sanitize` and
      `make equiv` boxes above, which rest on runs from before the unused

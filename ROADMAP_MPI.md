@@ -210,12 +210,18 @@ therefore split in two (§0, §8):
 
 ### 2.4 Phase B items still open that interact with this phase
 
-B6.1 (nvprof profile) and B6.4 (serial vs CUDA benchmarks) were run on the
-M2000M machine (commits `bb217f6`, `f9914ea`). B6.3, B6.5 and B7.1 still
-await their GPU runs (each reported "NOT RUN ON A GPU"). Phase M does not
-depend on their timing results, but:
-- M3.x (CUDA+MPI) builds on the B7.1 staging decision; its GPU run (V3)
-  can be done in the same session as B7.1's.
+Status 2026-12-04, all on the M2000M machine:
+- **Done:** B6.1 (nvprof profile, `bb217f6`), B6.2 (`08b71fe`), B6.3
+  (`7675d40`), B6.4 (`f9914ea`; post-B6.2 re-run `9682972`).
+- **B7.1: done.** `test_comm_device` passed on the GPU (float, double,
+  memcheck) in a full `scripts/b5_check.sh` PASS at `3f588c8` (DECISIONS
+  "B7.1 closed").
+- **B6.5: runs recorded** (`3f588c8`: budget runs, `small` and `base`
+  epochs). Only the two-rater scoring of the samples is open.
+
+Phase M does not depend on their timing results, but:
+- M3.x (CUDA+MPI) builds on the B7.1 staging decision (D-M12), which is
+  now GPU-verified; its own GPU run (V3) needs a separate session.
 - The four-version ablation (M5.4) needs single-GPU CUDA numbers on the
   **cluster's** GPU, not the M2000M ones; B6.4's M2000M CSVs are not reused
   for cluster speedups.
@@ -776,14 +782,15 @@ M5.1 ── M5.2 ── M5.3 ── M5.4 ── M5.5 ── M5.6 ── M5.7   (
 
 **Phase M while Phase B closes (2026-12-04).** The CUDA Complete gate is not
 yet signed off; its remaining items are listed in `ROADMAP_CUDA.md` §12,
-"Pending before sign-off" (B6.5 results, one GPU run at the current commit
-that also closes B7.1, README, sign-off). Until then:
+"Pending before sign-off". Done: the B6.5 runs and the GPU run at the
+current commit that closes B7.1 (`3f588c8`). Open: the B6.5 two-rater
+scoring, the README, and the sign-off. Until then:
 - **Can start now (no gate):** M0.1–M0.5, M1.1–M1.4, M2.1–M2.4, M4.1–M4.3,
-  and the code of M3.1 (its V3 run waits for the M2000M to be free of the
-  B6.5 runs).
+  and M3.1, including its V3 run (the B6.5 runs have finished, so the
+  M2000M is free).
 - **Wait for the gate:** M3.5 and M3.6 (they change the CUDA kernels that
   Phase B's results measured).
-- **Do not use the M2000M** for Phase M work while B6.5 runs are in progress.
+- **The M2000M is free:** the B6.5 runs finished on 2026-12-04.
 
 ---
 
