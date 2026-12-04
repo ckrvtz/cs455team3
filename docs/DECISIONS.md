@@ -3943,3 +3943,39 @@ CSV that matches the kernels being run; it previously named the pre-B6.2
 `bench/cuda_W-A.csv`. The user reports that the CUDA fixed-budget run used
 G = 9,591 and ran for the full 30-minute budget. Its results are to be
 recorded in `docs/RUNS.md` with its log.
+
+## 2026-12-04: CLAUDE.md updated for Phase M
+
+**Change.** Every proposal in `docs/CLAUDE_MD_PROPOSED_CHANGES.md` was
+applied to `CLAUDE.md`, as approved by the user:
+- header: the current phase is Phase M (`ROADMAP_MPI.md`); Phase B is
+  implemented with its pending items in `ROADMAP_CUDA.md` §12;
+- §1: new rule 7 (MPI rules: OpenMPI only, `<mpi.h>` only in
+  `comm_mpi.cpp`, synchronous data parallelism, host staging, cluster
+  specifics only in `scripts/slurm/`); the old rules 7 and 8 become 8 and
+  9; the CUDA target bullet covers the cluster (D-M14, TF32 off);
+- §2: MPI and cluster verification (V0–V4 and the three NOT-RUN labels),
+  geometry/interconnect/OpenMPI version on MPI numbers, MPI report items;
+- §3: the Phase M command block (each command marked with the task that
+  adds it), MPI bin dirs, timeout and container-only launcher rules, and the
+  variables `MPICXX`, `MPIRUN`, `MPIRUN_FLAGS`, `MPI_TEST_NP`,
+  `MPI_TEST_TIMEOUT`, `EQUIV_NP`, `ATTENTION`;
+- §4: rule 4 (MPI comm behaviour), rule 13 (`comm_init` then
+  `dev_init(comm_local_rank())`, T-M1, D-M13), rule 15 (singleton and
+  multi-rank suites), new rule 16 (rank discipline);
+- §5 MPI code, §6 MPI equivalence, §7 MPI benchmarks, §9 (`cluster.env`,
+  per-rank `batch_size`, `world_size` in the manifest), §10 four new
+  must-nots, §11 MPI DoD line, §12 glossary, §13 Phase M replaces Phases
+  C and D.
+
+The header bullet names D-M1 ... D-M17 and T-M3 ... T-M5 (the proposal text
+predated D-M16, D-M17 and T-M5). The proposals file was deleted, and
+`ROADMAP_MPI.md` §11 now points to CLAUDE.md, as `ROADMAP_CUDA.md` §11 did
+for Phase B.
+
+**Reason.** Phase M starts with M0.1; the working agreement must state the
+MPI rules before any MPI code lands.
+
+**Impact on other builds.** None on code: no contract, test or tolerance
+changes. The serial and CUDA rules are unchanged; the CUDA target bullet
+only adds the cluster case.

@@ -18,8 +18,8 @@ It builds on:
 - `ROADMAP_CUDA.md`, especially §9 (Phase D readiness) and B7.
 - `docs/HANDOFF.md`, "Phase D notes: collectives on device buffers (B7.1)".
 - `docs/DECISIONS.md` (B7.1, B6.5 `max_minutes`, cluster presets).
-- `CLAUDE.md`, the working agreement. The changes it needs for this phase
-  are proposed in `docs/CLAUDE_MD_PROPOSED_CHANGES.md` (not applied).
+- `CLAUDE.md`, the working agreement, updated for this phase on
+  2026-12-04 (§11).
 
 Sources: `project-proposal.pdf` (MPI plan: broadcast the initial weights,
 distribute the training data, average gradients with `MPI_Allreduce` each
@@ -813,39 +813,11 @@ that also closes B7.1, README, sign-off). Until then:
 
 ## 11. LLM working protocol for Phase M
 
-The proposed CLAUDE.md wording is in `docs/CLAUDE_MD_PROPOSED_CHANGES.md`.
-Until those changes are applied, this list governs Phase M tasks together
-with CLAUDE.md; where they disagree, CLAUDE.md wins.
-
-1. **State the verification level** (V0–V4, §0) reached, with the real
-   commands and output, and write "NOT RUN UNDER MPIRUN", "NOT RUN ON A
-   GPU" or "NOT RUN ON THE CLUSTER" whenever it applies. A task stays open
-   until its DoD level is reached.
-2. **Never fabricate** MPI results: no scaling figure, comm time,
-   equivalence number or "passes on the cluster" without output. Container
-   and oversubscribed timings are never results.
-3. **`<mpi.h>` appears only in `src/comm/comm_mpi.cpp`.** Tests use
-   `comm.h`. Cluster specifics appear only in `scripts/slurm/`.
-4. **Every collective is called by every rank, in the same order, with the
-   same count.** Never put a collective inside a rank-dependent branch;
-   never return early on one rank. Rank-dependent work (writing files,
-   printing) never contains a collective.
-5. **Rank 0 writes; all ranks compute.** No other rank writes run files.
-6. **No contract change** beyond the approved `comm_local_rank()`; step
-   order, log and checkpoint formats, CSV columns and layouts stay frozen.
-7. **Tests first:** each comm function or training-loop change comes with
-   its singleton and multi-rank tests in the same change, with a mutation
-   check (plant a bug on one rank only where possible).
-8. **Do not weaken** a test or tolerance for MPI. A test that cannot run at
-   some world size states so with `MPI_TEST_REQUIRE` and a DECISIONS entry;
-   it never passes silently.
-9. **Report format** (CLAUDE.md §2) plus: verification level; world sizes
-   and launcher used; OpenMPI version; worst equivalence numbers vs serial;
-   for any timing, the machine, geometry and whether attention ran
-   full-tile or causal-tile.
-10. **Cluster session:** work from the survey's facts, change parameters
-    before code, and re-verify every code change in the container (V1/V2)
-    before trusting it on the cluster.
+These are now part of CLAUDE.md (applied 2026-12-04: §1.6 cluster target,
+§1.7 MPI rules, §2 MPI and cluster verification, measurement procedure and
+report items, §3 Phase M commands and variables, §4.4, §4.13, §4.15, §4.16,
+§5 MPI code, §6 MPI equivalence, §7 MPI benchmarks, §9, §10, §11, §12,
+§13). If this list and CLAUDE.md ever disagree, CLAUDE.md wins.
 
 ---
 
