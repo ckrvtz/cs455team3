@@ -3561,3 +3561,43 @@ warnings.
   the whole run. No README number was changed.
 - The W-A/W-C CSVs name the cloud Xeon, as §14 requires. A same-machine
   serial baseline for the CUDA speedups is B6.4's job.
+
+## 2026-12-03: B6.4 serial vs CUDA benchmarks on the M2000M machine
+
+**Machine:** one laptop.
+- CPU: i7-6820HQ @ 2.70GHz, 8 threads, 15 GB. g++ 16.2.1;
+  `intel_pstate` `powersave` (dynamic), turbo on, AC power.
+- GPU: Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), nvcc 12.9.86,
+  CUDA runtime 12.9.
+
+**Procedure:** exactly the `docs/RUNS.md` B6.4 commands.
+- Clean checkout `e20ad74`; `make clean`, then both builds, 0 warnings.
+- For each of W-C, W-A and W-B: `VERSION=cuda BIN=bin/cuda-float
+  scripts/bench.sh`, then `TAG=i7-6820HQ scripts/bench.sh`, 3 runs each.
+- The GPU was idle (P8, 47 °C) before. Wall time 23 min.
+
+**Result** (`scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B
+W-C`, exit 0). Every spread is within ±3% and every row comes from
+`e20ad74bbe22` without `-dirty`. CUDA attention is full-tile; serial is the
+causal triangle.
+
+| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup |
+|---|---|---|---|
+| W-A | 3987.2 (±1.3%) | 210.5 (±0.0%) | 18.9× |
+| W-B | 11463.0 (±0.4%) | 496.4 (±0.1%) | 23.1× |
+| W-C | 27.7 (±1.0%) | 2.9 (±0.2%) | 9.4× |
+
+**Notes.**
+- **Consistent with earlier runs:**
+  - The serial W-A median (3,987 ms) agrees with the P5.2 log's 3.95 s/step
+    on this machine.
+  - The CUDA W-A median (210.5 ms) agrees with the B5.5 tooling check's
+    210 ms/step.
+- **Not comparable with the Xeon:** the i7's serial W-A is 10% slower than
+  the reference Xeon's 3,623 ms (`bench/serial_W-A.csv`). The two are
+  different machines, and B6.4 speedups use only the i7 rows.
+- **W-C is launch- and latency-bound:** B=4, T=32, 2.9 ms per step. Its
+  9.4× says little about kernel throughput.
+- **Peak MB columns differ in kind:** serial is `ru_maxrss`, CUDA is
+  `dev_peak_bytes()` (`src/train/bench.cpp`).
+- The CSVs and their manifests (12 files) are committed.

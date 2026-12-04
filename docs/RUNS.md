@@ -256,17 +256,48 @@ scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C
 
 ### Results
 
-NOT RUN yet. Fill in from `scripts/speedup.sh` output only.
+Run 2026-12-03 (20:22–20:45 local) with the commands above. The table is
+the `scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C`
+output (exit 0: every spread within ±3%, no dirty rows).
 
 - **Machine:**
+  - CPU: Intel Core i7-6820HQ @ 2.70GHz, 8 threads, 15 GB, Fedora,
+    g++ 16.2.1. `intel_pstate` governor `powersave` (its dynamic default),
+    turbo on, AC power, load average 0.3 at the start.
+  - GPU: Quadro M2000M (sm_50, 4 GB), driver 580.178.04, nvcc 12.9
+    (V12.9.86, host compiler g++ 14), CUDA runtime 12.9.
 - **GPU state:**
-- **Code commit:**
+  - Before: idle, P8, SM 135 MHz, 47 °C, 5 MiB used (gnome-shell only).
+  - After: P8, 41 °C.
+  - The GPU also drives the desktop; no other compute process ran.
+- **Code commit:** `e20ad74bbe22`, clean checkout. Both builds were rebuilt
+  from scratch (`make clean`), with 0 warnings.
+- **Attention:** CUDA full-tile (cuBLAS strided-batched GEMMs, masked).
+  Serial computes the causal triangle only.
+- **Wall time for 3 runs:**
+
+  | Workload | Serial | CUDA |
+  |---|---|---|
+  | W-C | 20 s | 4 s |
+  | W-A | 600 s | 33 s |
+  | W-B | 696 s | 32 s |
 
 | Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup | Serial tok/s | CUDA tok/s | Throughput | Peak MB serial / CUDA | Rows |
 |---|---|---|---|---|---|---|---|---|
-| W-A (small, B=32, T=256, 50 steps) | | | | | | | | |
-| W-B (base, B=32, T=256, 20 steps) | | | | | | | | |
-| W-C (smoke, B=4, T=32, 200 steps) | | | | | | | | |
+| W-A (small, B=32, T=256, 50 steps) | 3987.2 (±1.3%) | 210.5 (±0.0%) | **18.9×** | 2055 | 38913 | 18.9× | 1375.3 / 1268.0 | `bench/serial_i7-6820HQ_W-A.csv` lines 2-4; `bench/cuda_W-A.csv` lines 2-4 |
+| W-B (base, B=32, T=256, 20 steps) | 11463.0 (±0.4%) | 496.4 (±0.1%) | **23.1×** | 715 | 16503 | 23.1× | 2102.3 / 2050.4 | `bench/serial_i7-6820HQ_W-B.csv` lines 2-4; `bench/cuda_W-B.csv` lines 2-4 |
+| W-C (smoke, B=4, T=32, 200 steps) | 27.7 (±1.0%) | 2.9 (±0.2%) | **9.4×** | 4616 | 43461 | 9.4× | 129.4 / 20.3 | `bench/serial_i7-6820HQ_W-C.csv` lines 2-4; `bench/cuda_W-C.csv` lines 2-4 |
+
+- **Speedups are for one machine:** they compare the i7-6820HQ's CPU,
+  running the serial build on one core, with its M2000M. They are not
+  comparable with the reference Xeon's `bench/serial_W-*.csv`.
+- **Peak MB is measured differently per build:** for serial it is the
+  process's peak resident set size (`ru_maxrss`); for CUDA it is
+  `dev_peak_bytes()`, device memory requested through `dev_malloc` only
+  (D-B8).
+- **Attention work is not equal:** the CUDA attention does about twice the
+  serial build's arithmetic (full tile against triangle). The speedups
+  include that handicap.
 
 ## B6.5: fixed-budget comparison and full-dataset CUDA runs
 
