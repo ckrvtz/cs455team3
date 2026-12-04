@@ -350,13 +350,23 @@ memory clock on a 128-bit GDDR5 bus. They are not measured bounds.
   That file's `git` line ends in `-dirty` because the profiled code was the
   uncommitted B6.2 diff.
 
-**W-A step** (`bench`, 3 runs of 50 steps each; CSVs kept out of the repo,
-as the B6.4 rows stay the pre-B6.2 record):
-- before: 212.052 / 212.636 / 211.912 ms;
-- after: 181.376 / 181.153 / 181.485 ms.
+**W-A step** (`bench`, 3 runs of 50 steps each, from committed CSVs):
+- before: `bench/cuda_W-A.csv` (B6.4, clean `e20ad74`): 210.520 / 210.514 /
+  210.563 ms;
+- after: `bench/cuda_post-b62_W-A.csv` (clean `08b71fe`): 182.045 /
+  181.790 / 182.076 ms.
 
-The median step drops from 212.052 to **181.376 ms (−14.5%, 1.17×)**.
-Tokens/s rise from 38,632 to 45,166.
+The median step drops from 210.520 to **182.045 ms (−13.5%, 1.16×)**.
+Tokens/s (median) rise from 38,913 to 45,000.
+- Between those two commits only `src/ops/softmax_xent_cuda.cu` and
+  `src/ops/attention_cuda.cu` changed (the B6.2 diff).
+- The two runs were on different days with different CPU governors
+  (`powersave` before, `performance` after; `docs/RUNS.md`). W-A is
+  GPU-bound (B6.1), so the governor should matter little, but it was not
+  measured.
+- The bench runs made during B6.2 itself are not quoted: their CSVs were not
+  committed (CLAUDE.md §7, correction of 2026-12-04 in
+  `docs/DECISIONS.md`).
 
 | Op (ms per step, nvprof) | Before | After | Change |
 |---|---|---|---|

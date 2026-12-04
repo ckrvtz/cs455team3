@@ -3740,8 +3740,10 @@ CPU i7-6820HQ. Each candidate was measured on its own with
 - **Attention forward softmax row kernel** (`src/ops/attention_cuda.cu`,
   shared with the B6.3 causal path): the same reciprocal change.
   5.834 → 2.660 ms per step.
-- **W-A step:** 212.052 → 181.376 ms median (−14.5%), from-scratch builds,
-  `bench` 3 runs each.
+- **W-A step:** 210.520 → 182.045 ms median (−13.5%), from the committed
+  `bench/cuda_W-A.csv` (B6.4, `e20ad74`) and `bench/cuda_post-b62_W-A.csv`
+  (`08b71fe`). (Corrected 2026-12-04: this entry first quoted bench runs
+  whose CSVs were not committed; see the correction entry below.)
 
 **Numerics decision:**
 - probs and att now take two roundings (`real_t(1/S)`, then the product)
@@ -3813,3 +3815,37 @@ exit 0, spreads within ±3%):
   It was not changed in this session.
 - It applies only to the CUDA rows' host side.
 - W-A and W-B are GPU-bound (B6.1). W-C may be more sensitive to it.
+
+## 2026-12-04: correction: B6.2 W-A step times cite committed CSVs; serial re-run on `performance` pending
+
+**Correction.** The B6.2 entry and `docs/PROFILE_CUDA.md` quoted W-A step
+times of 212.052 → 181.376 ms (−14.5%) and tokens/s of 38,632 → 45,166.
+Those came from bench runs whose CSVs were never committed, which CLAUDE.md
+§7 does not allow ("Never quote a number that is not in a committed CSV").
+They are replaced by the committed figures:
+- before: `bench/cuda_W-A.csv` (B6.4, clean `e20ad74`), median 210.520 ms,
+  38,913 tok/s;
+- after: `bench/cuda_post-b62_W-A.csv` (clean `08b71fe`), median 182.045 ms,
+  45,000 tok/s;
+- change: −13.5% (1.16×).
+
+Only the B6.2 diff (`src/ops/softmax_xent_cuda.cu`,
+`src/ops/attention_cuda.cu`) separates the two commits. The two sets of rows
+ran on different days with different CPU governors (`powersave`, then
+`performance`); W-A is GPU-bound (B6.1), so this should matter little, but
+it was not measured. The per-op nvprof figures of B6.2 (45.478 → 19.006 ms,
+5.834 → 2.660 ms) are unchanged: they are in the committed profiles under
+`docs/profile/`. The 08b71fe commit message keeps the old figures; history
+is not rewritten.
+
+Edited: the B6.2 entry above, `docs/PROFILE_CUDA.md` (B6.2), and one line of
+`docs/RUNS.md` (post-B6.2 re-run).
+
+**Pending, for completeness: serial rows on `performance`.** The post-B6.2
+speedups (21.9×, 25.0×, 11.2×) pair CUDA rows run under `performance` with
+the B6.4 serial rows run under `powersave`. The serial workloads W-A, W-B
+and W-C are to be re-run on the same laptop with the governor set to
+`performance`, as a separate entry (`TAG=i7-6820HQ-performance`). The
+existing CSVs and speedup tables stay unchanged. Procedure:
+`docs/RUNS.md`, "Pending: serial re-run with the CPU governor on
+`performance`". Status: NOT RUN.

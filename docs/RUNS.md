@@ -349,12 +349,44 @@ separate re-run of the CUDA side after the B6.2 kernel optimizations
 | W-B | 496.4 | 458.6 (−7.6%) | 23.1× | 25.0× |
 | W-C | 2.9 | 2.5 | 9.4× | 11.2× |
 
-- **W-A:** 182.0 ms agrees with B6.2's own W-A bench (181.4 ms at
-  `7675d40` plus the B6.2 diff).
+- **W-A:** 182.0 ms is the post-B6.2 W-A figure that `docs/PROFILE_CUDA.md`
+  (B6.2) cites. B6.2's own bench runs are not quoted: their CSVs were not
+  committed.
 - **W-B:** a larger absolute saving than W-A (37.8 against 28.5 ms) but a
   smaller relative one. This is likely because the softmax-xent cost
   depends on N × V, which is the same in both presets, while base's other
   ops are larger. Not profiled for W-B.
+
+### Pending: serial re-run with the CPU governor on `performance`
+
+**Status: NOT RUN.** For completeness, the serial rows are to be re-run on
+the same laptop with the CPU governor set to `performance`, the setting the
+post-B6.2 CUDA rows ran under. Then both sides of a speedup share one CPU
+setting.
+- **A separate entry:** `TAG=i7-6820HQ-performance` writes
+  `bench/serial_i7-6820HQ-performance_W-*.csv`. The B6.4 serial CSVs
+  (`powersave`) and both existing speedup tables stay as committed.
+- **Serial code is unchanged** since the B6.4 rows: `git diff e20ad74 HEAD`
+  over `src include apps Makefile configs scripts/bench.sh` touches only
+  `src/ops/attention_cuda.cu` and `src/ops/softmax_xent_cuda.cu`.
+- **Cost** (estimate from the B6.4 serial medians, not measured): about
+  25–30 min for the three workloads.
+
+Commands (on the M2000M machine; do not overlap with a B6.5 run):
+
+```bash
+git status --short        # must print nothing
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # record the setting before
+sudo cpupower frequency-set -g performance                   # or write "performance" to each cpu*/cpufreq/scaling_governor
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor   # must print performance
+make clean && make
+for W in W-C W-A W-B; do TAG=i7-6820HQ-performance scripts/bench.sh $W; done
+scripts/speedup.sh bench/serial_i7-6820HQ-performance bench/cuda_post-b62 W-A W-B W-C
+```
+
+Then commit the three CSVs and their manifests, add the output here as a
+new results subsection with the governor named, and add a DECISIONS entry
+comparing the `performance` serial medians with the `powersave` ones.
 
 ## B6.5: fixed-budget comparison and full-dataset CUDA runs
 
