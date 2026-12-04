@@ -189,8 +189,10 @@ therefore split in two (§0, §8):
 
 ### 2.4 Phase B items still open that interact with this phase
 
-B6.1, B6.3, B6.4, B6.5 and B7.1 still await their GPU runs (each reported
-"NOT RUN ON A GPU"). Phase M does not depend on their timing results, but:
+B6.1 (nvprof profile) and B6.4 (serial vs CUDA benchmarks) were run on the
+M2000M machine (commits `bb217f6`, `f9914ea`). B6.3, B6.5 and B7.1 still
+await their GPU runs (each reported "NOT RUN ON A GPU"). Phase M does not
+depend on their timing results, but:
 - M3.x (CUDA+MPI) builds on the B7.1 staging decision; its GPU run (V3)
   can be done in the same session as B7.1's.
 - The four-version ablation (M5.4) needs single-GPU CUDA numbers on the
