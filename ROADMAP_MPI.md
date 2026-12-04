@@ -644,9 +644,10 @@ recorded, speedups only from committed CSVs). Additions for MPI:
 
 Expectations (estimates to plan with, not results): the allreduce of
 `small`'s ≈ 6.8 MB of gradients is small next to a CPU step of seconds
-(serial `small` measured 3,961 ms per W-A step on the M2000M machine's CPU,
-B5), so CPU MPI strong scaling should be compute-bound for small world
-sizes; on GPUs, where a `small` step measured 210 ms on the M2000M (B5),
+(serial W-A median 3,987.2 ms on the M2000M laptop's i7-6820HQ,
+`bench/serial_i7-6820HQ_W-A.csv`), so CPU MPI strong scaling should be
+compute-bound for small world sizes; on GPUs, where the W-A median is
+182.0 ms on the M2000M after B6.2 (`bench/cuda_post-b62_W-A.csv`),
 the allreduce and the two staging copies are a larger share and may limit
 scaling. Measure before believing either.
 
