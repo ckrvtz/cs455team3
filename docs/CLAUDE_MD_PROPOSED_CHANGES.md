@@ -138,7 +138,7 @@ scripts/slurm/*.sbatch                  # cluster jobs; see scripts/slurm/README
 
 **Add to "Variables":** `MPICXX` (default `mpicxx`), `MPIRUN` (default
 `mpirun`), `MPIRUN_FLAGS`, `MPI_TEST_NP` (default `2 4`),
-`MPI_TEST_TIMEOUT` (default 300 s), `EQUIV_NP`.
+`MPI_TEST_TIMEOUT` (default 300 s), `EQUIV_NP`, and `ATTENTION` (CUDA builds: `cublas`, the default, or `causal` for the B6.3 causal-tile products; D-M17, from M3.6). With `causal`, CUDA timings state the mode and bench rows use `version` `cuda_causal`/`mpi_cuda_causal`.
 
 ---
 

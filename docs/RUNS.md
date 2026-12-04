@@ -418,9 +418,13 @@ Record the tokens consumed and the final val loss.
   - Set each build's `max_steps` to the steps it can run in the budget, so
     that both builds finish their cosine:
     `max_steps = floor(0.97 × 1,800,000 ms / W-A median step ms)`.
-  - Take the W-A median from that build's B6.4 CSV on this machine:
-    `bench/serial_i7-6820HQ_W-A.csv` and `bench/cuda_W-A.csv`, the median of
-    the three runs' `median_step_ms`.
+  - Take the W-A median from the CSV that matches the code being run, on
+    this machine: `bench/serial_i7-6820HQ_W-A.csv` for serial, and
+    `bench/cuda_post-b62_W-A.csv` for CUDA (the kernels after B6.2), the
+    median of the three runs' `median_step_ms`. For CUDA that is 182.045 ms,
+    so G = 9,591. (`bench/cuda_W-A.csv` is the pre-B6.2 record, 210.520 ms;
+    G = 8,293 from it would end the cosine after about 25 min on the current
+    kernels.)
   - The 3% margin allows for logging. If the budget still ends the run
     first, the run reports where it stopped.
 - **Validation only at the end** (`--eval_every` = `max_steps`): every

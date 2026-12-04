@@ -33,8 +33,13 @@ commit `e20ad74`.
   per GPU are not expected to help);
 - OpenMPI installed in the dev container and its environment setup script
   (T-M2, M0.1);
-- **still open:** the official scaling grid (T-M3) and the large-dataset
-  preset and token budget (T-M4), to be decided by the team.
+- two CUDA speedups from the B6.2 review are implemented in this phase,
+  before the cluster runs: a faster bit-exact `embedding_backward` (D-M16,
+  M3.5) and the B6.3 causal-tile attention as a compile-time build option
+  (D-M17, M3.6);
+- **still open:** the official scaling grid (T-M3), the large-dataset
+  preset and token budget (T-M4), and which attention mode the cluster runs
+  use by default (T-M5), to be decided by the team.
 
 **The cluster is not available while this phase is written.** The phase is
 therefore split in two (§0, §8):
@@ -142,7 +147,10 @@ therefore split in two (§0, §8):
   checkpoint".
 - `MPI_Scatter` of the token data (D-M3 explains why the sharded loader is
   used instead).
-- Changing the locked presets, the tokenizer, the data format, or any op.
+- Changing the locked presets, the tokenizer, the data format, or any op's
+  semantics. The two CUDA kernel speedups of D-M16/D-M17 change how ops are
+  computed on the GPU, not what they compute; the other B6.2 candidates
+  (LayerNorm, the `d_logits` memset) are not pursued.
 
 ---
 
@@ -246,13 +254,30 @@ depend on their timing results, but:
 ### Still open (TEAM DECISION pending)
 
 These remain open until the team discusses them. No task may fix them on its
-own; M5.1 collects the facts the discussion needs (step times, allocation
-limits), and the decision goes into DECISIONS before M5.4 / M5.6 start.
+own. M5.1 collects the facts T-M3 and T-M4 need (step times, allocation
+limits), and those decisions go into DECISIONS before M5.4 / M5.6 start.
+M5.4 measures both attention modes for T-M5, which is decided before M5.5.
 
 | ID | Question | Default proposed for the discussion |
 |---|---|---|
 | T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | gB = 32 for W-A/W-B (B = 32/world, world ∈ {1, 2, 4, 8}); weak scaling at B = 32 per rank up to the largest allocation the cluster grants. |
 | T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | The largest preset whose run fits the allocation at the full train set for at least one epoch, from step times measured after M5.1. |
+| T-M5 | Which attention mode (D-M17: `ATTENTION=cublas` or `causal`) do the cluster CUDA runs use by default (M5.5, M5.6, and the main ablation table)? | Decided from M5.4, which measures both modes on the cluster GPU: `causal` if it is faster there at the presets being run and `make equiv` passes in that mode; otherwise `cublas`. The other mode is still reported as a supplementary row. |
+
+### CUDA speedups carried into Phase M (TEAM DECISION, 2026-12-04)
+
+The B6.2 review (`docs/PROFILE_CUDA.md`, "Estimated gains of the open
+candidates") estimated the remaining CUDA kernel speedups. The team chose
+to implement two of them in Phase M, before the cluster runs, so the
+cluster measures the faster CUDA build. LayerNorm (an estimated 1–3 ms of a
+182 ms W-A step under the double-statistics rule) and removing the
+`d_logits` memset (an `ops.h` change) are not pursued. The Phase B results
+(B6.1–B6.5) stay as recorded, on the kernels they measured.
+
+| ID | Decision |
+|---|---|
+| D-M16 | **Bit-exact `embedding_backward` by token groups (M3.5).** Replaces the column-owner `dwte` kernel (C threads walking all N rows in order; 4.48 ms per W-A step, latency-bound) in every CUDA build. Estimate: ≈ 4 ms per step saved in both `small` and `base`, ≈ 3.7 min per one-epoch run (ESTIMATE, not measured). **Rules:** (1) the result stays **bit-exact** vs serial (HANDOFF): each `dwte[v, c]` receives its `dout[n, c]` terms in increasing n, exactly serial's order; (2) the grouping of positions by token is integer-only and **stable** (positions of a token in increasing n). No floating-point atomics; integer atomics only where the result cannot depend on scheduling (e.g. histogram counts), never to choose an element's position; (3) no allocation in the op: the integer scratch (about N + V + 1 int32) is created once by `backend_cuda` in `dev_init` with fixed caps, reached through `cuda_internal.h` (not a contract header), and a larger N or V is a CHECK failure naming the cap; (4) `dwpe` keeps its current kernel unless the profile shows otherwise. |
+| D-M17 | **Causal-tile attention as a compile-time option (M3.6).** A new Makefile variable `ATTENTION=cublas|causal` (default `cublas`; CUDA builds only, `BACKEND=cpu` with `causal` is a `$(error)`, since serial attention is already triangular). With `causal`, `ops::attention_forward/backward` in `src/ops/attention_cuda.cu` call the B6.3 `causal::` implementation, selected by a preprocessor define, never at run time (CLAUDE.md §4.10). Estimate from `bench/attention_cuda.csv` (pre-B6.2 kernels): ≈ 14.7 ms per W-A step (≈ 13.8 min per `small` epoch) and ≈ 45.4 ms per W-B step (≈ 43 min per `base` epoch), ESTIMATES, not measured in the model. **Rules:** (1) cuBLAS stays the default (D-B2); bespoke attention products are allowed by CLAUDE.md §1.6 because they are written for this project, but switching the default is T-M5; (2) the option changes the binary, so it is part of the configuration tag, the stamp and the binary directory (`bin/cuda-causal-<real>/`, `bin/mpi-cuda-causal-<real>/`, and the same with a mode); (3) bench rows use `version` `cuda_causal` / `mpi_cuda_causal` (as `bench/attention_cuda.csv` already does), manifests record `attention=causal|cublas`, and every speedup table states the mode; (4) the whole CUDA suite, the double build, `sanitize` and `make equiv` must pass in **both** modes (one suite for every build, D-B7); (5) the 64×64 tiles were tuned on sm_50; retuning for the cluster GPU is optional and measured. |
 
 ### 3.1 More than one rank per GPU? (supports D-M13)
 
@@ -301,6 +326,8 @@ experiment in `docs/PROFILE_MPI.md`, never in the scaling tables.
 | `scripts/bench.sh` | edit (M2.4) | `NP`, `LAUNCH`, `SCALING=strong|weak` (§7). |
 | `scripts/mpi_local.sh` | new (M0.4) | The container/workstation launcher: sets the root-allow variables only when run as root, `--oversubscribe`, `--tag-output`, `timeout`. |
 | `scripts/slurm/` | new (M4.1) | `cluster.env.example`, `survey.sh`, `common.sh`, `build.sbatch`, `test.sbatch`, `equiv.sbatch`, `bench.sbatch`, `train.sbatch`, `README.md` (§4.7). |
+| `src/ops/embedding_cuda.cu`, `src/backend/backend_cuda.cu`, `src/backend/cuda_internal.h` | edit (M3.5) | D-M16: token-grouped `dwte` kernel and its integer scratch, created once in `dev_init` with fixed caps. |
+| `src/ops/attention_cuda.cu`, `include/tslm/attention_causal.h`, `Makefile` | edit (M3.6) | D-M17: `ATTENTION=cublas|causal`, the compile-time switch to the B6.3 `causal::` products, tag/stamp/bin directory, bench `version`, manifest line. |
 | `docs/PROFILE_MPI.md` | new (M2.4, M5.4) | Allreduce cost model, comm share of step time per world size, staging cost (CUDA). |
 | `docs/RUNS.md` | edit (M4.2, M5.x) | Cluster run procedures and results. |
 | `THIRD_PARTY.md` | edit (M0.1, M5.1) | OpenMPI versions (container and cluster), license (BSD-3-Clause-style "New BSD"), use. |
@@ -333,6 +360,7 @@ experiment in `docs/PROFILE_MPI.md`, never in the scaling tables.
   | `MPIRUN_FLAGS` | empty | extra flags (`--oversubscribe`, `--bind-to core`, `--mca ...`) |
   | `MPI_TEST_NP` | `2 4` | world sizes for `test-mpi` |
   | `MPI_TEST_TIMEOUT` | `300` | seconds per multi-rank test program (`timeout`), so a deadlock fails instead of hanging |
+  | `ATTENTION` | `cublas` | CUDA builds: `causal` selects the B6.3 causal-tile attention products (D-M17); part of the configuration tag and binary directory |
 
   `scripts/mpi_local.sh` supplies `--oversubscribe` and the root-allow
   environment in the container; the cluster uses `scripts/slurm/`.
@@ -626,6 +654,10 @@ recorded, speedups only from committed CSVs). Additions for MPI:
    - CUDA: `bin/cuda-float/` on one cluster GPU;
    - MPI: `bin/mpi-float/` at np ∈ {2, 4, 8, ...};
    - MPI+CUDA: `bin/mpi-cuda-float/` at np = 1 .. GPUs available.
+   The CUDA and MPI+CUDA rows are measured in both attention modes
+   (`bin/cuda-causal-float/`, `bin/mpi-cuda-causal-float/`; D-M17). The main
+   table uses the T-M5 default and the other mode is a supplementary row.
+   Serial attention is always the causal triangle.
    Speedups are relative to the serial row of the same cluster.
    `scripts/speedup.sh` is extended (if needed) to read the new files; it
    names the CPU and GPU of both rows, and whether attention ran full-tile
@@ -697,6 +729,8 @@ large-dataset runs).
 | M3.2 | `make equiv EQUIV_B=mpi_cuda EQUIV_NP=2` on the M2000M machine (`smoke`, `small` at gB 32: B = 16 per rank fits, from the HANDOFF memory table); `make BACKEND=cuda COMM=mpi sanitize` (memcheck on suite (a); `compute-sanitizer mpirun ...` is not required) | §10 protocol met; output in DECISIONS (V3) |
 | M3.3 | Optional, after M5.1: CUDA-aware MPI path (`#if` on a Makefile flag `CUDA_AWARE_MPI=1`, plus a run-time `MPIX_Query_cuda_support()` CHECK), only if the cluster's OpenMPI reports CUDA support | `test_mpi_device` passes in both modes on the cluster; bench shows which is faster; DECISIONS chooses the default |
 | M3.4 | Optional: pinned staging buffer, only if M5.4 measures the staging copies as a significant share of `comm_ms`. Needs a `backend.h` proposal (`host_malloc_pinned`/`host_free_pinned`) and approval first | Approval recorded; measured before/after in `docs/PROFILE_MPI.md` |
+| M3.5 | D-M16: bit-exact token-grouped `embedding_backward` and its integer scratch in `backend_cuda`. Start after the CUDA Complete gate (B6.5 recorded on the current kernels); does not depend on any MPI task. Follow the B6.2 procedure: nvprof W-A profile before and after (`scripts/profile_cuda.sh`), committed bench CSVs under a new `TAG` (the B6.4 and post-B6.2 CSVs stay as they are), a `docs/PROFILE_CUDA.md` entry with measured before/after | Container: CPU `make test` unchanged, `make BACKEND=cuda` (float, double) compiles warning-free (V0). M2000M (V3): `test_equiv_ops` `embedding_backward` rows bit-exact incl. repeated tokens and the tied head, repeat bit-identical; a test that hits the scratch cap CHECK; `make BACKEND=cuda test` and `REAL=double test`, `sanitize`, `make equiv` green; measured W-A/W-B step change in committed CSVs. Until then: "NOT RUN ON A GPU" |
+| M3.6 | D-M17: `ATTENTION=cublas|causal` build option wiring the B6.3 `causal::` products into `ops::attention_forward/backward`; tag, stamp and bin directory; bench `version` `cuda_causal`/`mpi_cuda_causal`; manifest `attention=` line; `scripts/speedup.sh` and `scripts/equiv.sh` accept the mode; README entry. After M3.5 (both change the CUDA build; measure one at a time) | Container (V0): both modes compile warning-free, float and double; `ATTENTION=causal` with `BACKEND=cpu` stops with one message; default build byte-identical in behaviour (cuBLAS). M2000M (V3), in `ATTENTION=causal`: the whole CUDA suite in float and double, `sanitize` (racecheck on the causal GEMM as in B6.3), `make equiv` (§10 protocol for `smoke` and `small`), determinism; W-A and W-B bench CSVs for both modes committed; model-level gain recorded in `docs/PROFILE_CUDA.md`. With MPI (after M3.1): `test-mpi` and `make equiv EQUIV_B=mpi_cuda` in `causal` mode at np 2. Until then: "NOT RUN ON A GPU" |
 
 ### M4: cluster job scripts and procedures (written now)
 
@@ -719,7 +753,7 @@ code change goes back through V1/V2 in the container before it is trusted.
 | M5.1 | Run `survey.sh`; fill `cluster.env`; decide `CUDA_ARCH`/toolkit (D-M14), launcher, data placement (D-M3); gather the facts for the team's T-M3/T-M4 discussion (the team decides them, not the task); THIRD_PARTY cluster OpenMPI version | DECISIONS entry with the survey output |
 | M5.2 | `build.sbatch` + `test.sbatch`: all four builds (and `REAL=double`) from clean, suite (a) and suite (b) within one node and across two nodes; CUDA MPI at one rank per GPU; TF32 check (D-M14) | Real output in DECISIONS; failures fixed (with container re-verification for code changes) |
 | M5.3 | `equiv.sbatch`: `EQUIV_B=mpi` at np 2, 4, 8 across 1 and 2 nodes; `EQUIV_B=mpi_cuda` at np = GPUs available; determinism (D-M10) across two identical jobs; `sync_check_every=1` on a 200-step `small` run | §10 protocol met in every configuration; numbers in DECISIONS |
-| M5.4 | `bench.sbatch`: strong and weak scaling for both MPI builds; `bench_allreduce`; the four-version ablation on the cluster's own CPU and GPU (§7) | CSVs committed; `docs/PROFILE_MPI.md` filled from them; speedup tables generated by `scripts/speedup.sh` |
+| M5.4 | `bench.sbatch`: strong and weak scaling for both MPI builds; `bench_allreduce`; the four-version ablation on the cluster's own CPU and GPU (§7), with the CUDA and MPI+CUDA rows in both attention modes (D-M17) | CSVs committed; `docs/PROFILE_MPI.md` filled from them; speedup tables generated by `scripts/speedup.sh`, each naming its attention mode; the facts for T-M5 handed to the team before M5.5 |
 | M5.5 | Fixed-budget runs of the four versions (§7.8) | `docs/RUNS.md` table with tokens seen and val loss per version; logs referenced |
 | M5.6 | Large-dataset runs with the chosen cluster preset (T-M4) on the full train set via `train.sbatch` (resumable); generate samples from the final checkpoint; score the prompts with the P6 tooling | `docs/RUNS.md` entry; `eval/scores.csv` rows; loss curves plotted under `dev_only/` |
 | M5.7 | README (MPI commands verified on the cluster and locally), STATUS only on request, and the "MPI Complete" gate (§12) | Gate checklist ticked with evidence |
@@ -733,6 +767,8 @@ M0.1 ─┬─ M0.3 ── M0.4 ── M1.1 ── M1.2 ─┬─ M1.3 ── M1
       │                                 ├─ M2.1
 M0.2 ─┘ (comm_local_rank; M1.3 needs it) ├─ M2.3 ── M2.4
                                         └─ M3.1 ── M3.2   (V3 on the M2000M)
+CUDA Complete gate ── M3.5 ── M3.6               (V3 on the M2000M; before M5;
+                                                  M3.6's MPI checks after M3.1)
 M0.5, M4.1 ── M4.2, M4.3                 (any time after M0.3)
 ──────────────── cluster available ────────────────
 M5.1 ── M5.2 ── M5.3 ── M5.4 ── M5.5 ── M5.6 ── M5.7   (M3.3, M3.4 optional after M5.4)
@@ -816,6 +852,10 @@ with CLAUDE.md; where they disagree, CLAUDE.md wins.
   met for `smoke` and `small`; cross-build and cross-world resume work
 - [ ] Determinism at fixed geometry and rank agreement
   (`sync_check_every`) shown on the cluster
+- [ ] M3.5 and M3.6 verified on a GPU: token-grouped `embedding_backward`
+  bit-exact; both attention modes pass the whole CUDA suite and `make
+  equiv`; T-M5 (default attention mode for the cluster runs) decided from
+  M5.4 and recorded in DECISIONS
 - [ ] Scaling CSVs (strong and weak, both MPI builds) and the four-version
   ablation committed; `docs/PROFILE_MPI.md` written from them
 - [ ] Fixed-budget comparison and a large-dataset run with a cluster preset

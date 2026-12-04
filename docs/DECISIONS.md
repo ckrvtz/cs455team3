@@ -3884,3 +3884,62 @@ the file's header comment updated.
 **Estimates for the open B6.2 candidates** (embedding backward, LayerNorm,
 memsets, and causal-tile attention for comparison) are in
 `docs/PROFILE_CUDA.md`, B6.2, labelled as estimates. Not measured.
+
+## 2026-12-04: Phase M carries two CUDA speedups: token-grouped `embedding_backward` and a causal-tile attention build option
+
+**Decision (team, 2026-12-04).** Of the open B6.2 candidates
+(`docs/PROFILE_CUDA.md`, "Estimated gains of the open candidates"), two are
+implemented in Phase M, before the cluster runs, so the cluster measures the
+faster CUDA build:
+- **D-M16, task M3.5:** a bit-exact `embedding_backward` that groups
+  positions by token, replacing the column-owner `dwte` kernel (4.48 ms per
+  W-A step in `docs/profile/cuda_W-A_nvprof_b62_after.txt`). It applies to
+  every CUDA build.
+- **D-M17, task M3.6:** the B6.3 causal-tile attention as a compile-time
+  option, `ATTENTION=cublas|causal` (default `cublas`).
+
+The details and rules are in `ROADMAP_MPI.md` §3 ("CUDA speedups carried
+into Phase M") and tasks M3.5–M3.6.
+
+**Not pursued:** LayerNorm (an estimated 1–3 ms per W-A step under the
+double-statistics rule) and removing the `d_logits` memset (≈ 5.6 ms, but it
+needs an `ops.h` change).
+
+**Expected gains: ESTIMATES, not measured.** From the post-B6.2 profile and
+the committed `bench/attention_cuda.csv` (measured before B6.2). One epoch is
+56,620 steps; at the committed post-B6.2 medians that is 2.86 h for `small`
+and 7.21 h for `base` (step time only).
+
+| Change | `small` | `base` |
+|---|---|---|
+| `embedding_backward` (D-M16) | ≈ 4 ms/step, ≈ 3.7 min per epoch | ≈ 4 ms/step (not profiled for W-B), ≈ 3.7 min |
+| causal-tile attention (D-M17) | ≈ 14.7 ms/step, ≈ 13.8 min per epoch | ≈ 45.4 ms/step, ≈ 43 min per epoch |
+
+Both are re-measured in M3.5/M3.6 on the M2000M (B6.2 procedure: nvprof
+before and after, committed bench CSVs) and on the cluster GPU in M5.4.
+
+**Constraints kept:**
+- **D-B2:** cuBLAS stays the default attention. The bespoke products are
+  allowed by CLAUDE.md §1.6 (written for this project); making `causal` the
+  default for the cluster runs is team question T-M5, decided from the M5.4
+  measurements of both modes.
+- **D-B3:** both stay deterministic. `embedding_backward` stays bit-exact vs
+  serial (HANDOFF); its grouping is integer-only and stable, with no
+  floating-point atomics.
+- **CLAUDE.md §4.12:** no allocation in ops. The grouping scratch is created
+  once in `dev_init` with fixed caps (CHECK failure beyond them), reached
+  through `cuda_internal.h`, not a contract header.
+- **CLAUDE.md §4.15 (one suite for every build):** the whole CUDA suite,
+  the double build, `sanitize` and `make equiv` must pass in both attention
+  modes.
+- **Phase B results unchanged:** B6.1–B6.5 stay as recorded, on the kernels
+  they measured. New bench rows go under new tags.
+- **No contract change:** `ops.h` signatures and semantics, layouts and
+  formats are untouched.
+
+**Also (B6.5 procedure):** `docs/RUNS.md` now takes the CUDA budget-run
+`max_steps` from `bench/cuda_post-b62_W-A.csv` (182.045 ms, G = 9,591), the
+CSV that matches the kernels being run; it previously named the pre-B6.2
+`bench/cuda_W-A.csv`. The user reports that the CUDA fixed-budget run used
+G = 9,591 and ran for the full 30-minute budget. Its results are to be
+recorded in `docs/RUNS.md` with its log.
