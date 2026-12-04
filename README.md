@@ -6,7 +6,8 @@ from scratch in C++17. It is planned in four builds: serial, CUDA, serial+MPI
 and CUDA+MPI. The plan is in [`ROADMAP.md`](ROADMAP.md) and the working rules
 are in [`CLAUDE.md`](CLAUDE.md).
 
-**Status (Phase A, serial):** the serial build is complete and tested.
+**Status (Phase A, serial):** Phase A is complete. The Serial Complete gate
+(P5.3) was signed off on 2026-12-03 (`docs/DECISIONS.md`).
 - **Done:**
   - the data pipeline: download, our own BPE tokenizer, dataset preparation,
     loader;
@@ -18,15 +19,14 @@ are in [`CLAUDE.md`](CLAUDE.md).
   - the CUDA hand-off notes (P7.4) and build stubs (P7.5);
   - the first full `small` run (P5.2): val loss 2.6455 (ppl 14.1) after
     2,400 steps, plateau accepted (`docs/RUNS.md`).
-- **Pending:** the Serial Complete review (P5.3). The two-rater scoring
-  pilot (P6.3) passed: 30 of 30 score pairs within ±1 (`docs/DECISIONS.md`).
+  - the two-rater scoring pilot (P6.3): 30 of 30 score pairs within ±1.
 - **Next:** the CUDA build (`ROADMAP_CUDA.md`). Its build plumbing is in
   place and verified on the GPU (B0.1–B0.5), and the first kernels (B1.1–B1.4)
   and the matmul (B2.1–B2.2) pass on it, as do LayerNorm, softmax +
   cross-entropy and attention (B3.1–B4.2). B5 passes on the M2000M: the whole
   CUDA suite, sanitizers, the serial-vs-CUDA protocol (`make equiv`, with
-  cross-build resume) and the CUDA apps. B5.4's sign-off still waits on P5.3
-  (D-B9). Next are the CUDA benchmarks and profile (B6).
+  cross-build resume) and the CUDA apps. With P5.3 signed off, the B5.4 result
+  counts (D-B9). Next are the CUDA benchmarks and profile (B6).
 
 ## Quick start (clean clone to a trained smoke model)
 

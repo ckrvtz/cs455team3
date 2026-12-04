@@ -3526,3 +3526,38 @@ buffer of `num_params_padded` reals allocated at the first collective
   M2000M.
 
 HANDOFF has the Phase D notes.
+
+## 2026-12-03: P5.3 Serial Complete gate signed off (ROADMAP §14)
+
+Reviewed on the M2000M machine (Intel i7-6820HQ, 8 threads, 15 GB, Fedora,
+g++ 16.2.1). Every box in ROADMAP §14 holds, so **Phase A is complete**.
+Under D-B9 the B5.4 result ("CUDA matches serial", entry above) now counts.
+
+**Clean-clone run.** On this machine, a fresh `git clone` of
+`claude/wizardly-einstein-0ilutz` at `ec59a90` ran every serial README
+command in README order: 43 commands, all exit 0, 73 min, 0 compiler
+warnings.
+- The 2.7 h `small` run and its `--resume` were each stopped once they had
+  shown they work: the first at `ckpt_250.bin`, the resume at step 260.
+- `make clean` ran last.
+- The CUDA README commands were not rerun in the clone. They were run on
+  this machine in B0–B5 and B2.3 (entries above).
+
+| §14 box | Evidence |
+|---|---|
+| `make test` green incl. gradcheck, golden fwd/bwd/AdamW, determinism, resume, causality, param counts | Clone: `make test` 33/33 (smoke val 5.7445, params FNV-1a `0d80323551e3bb51`). `make debug` 33/33 (ASan/UBSan). `make test REAL=double` 33/33 (smoke val 5.7434). `bin/release-double/gradcheck` PASS, tied and `--tie_embeddings 0`. Golden tiny loss rel err 8.43e-09 (float), 0 (double). `make equiv EQUIV_B=cpu` PASS, every error 0. `B5_BACKEND=cpu … b5_check.sh` PASS |
+| `smoke` and `small` runs complete; curves plotted; no NaNs | Clone smoke run: 200 steps, train 6.1013, val 5.6889, matching the P4.5 value. `small` (P5.2, run on this machine): `runs/small_p52/log.csv` is byte-identical to `docs/runs/small_p52/log.csv`: 241 rows, 0 non-finite values, final val 2.64546051 at step 2400. `ckpt_latest` == `ckpt_2400`. `docs/runs/small_p52/curves.svg` is committed, and `plot_log.py` ran in the clone |
+| `generate` gives grammatical continuations from `small` | Greedy (`--max_new 80`, `--vocab_map data/p52/vocab_map.txt`) is byte-identical on repeat and to the RUNS.md P6.1 text ("Once upon a time, there was a little girl named Lily. She loved to play outside in the park…"). Sampled seeds 1–3 (T 0.8, top-k 50) are grammatical TinyStories prose with weak long-range consistency |
+| Prompt evaluation scored, in `eval/scores.csv` | `bin/eval` regenerates `samples_2400.txt` byte-identical to the scored file. `eval/scores.csv` holds 20 `serial-small-2400` rows (10 per rater). P6.3 pilot: 30/30 pairs within ±1 |
+| W-A, W-C benchmark CSVs with machine spec | `bench/serial_W-A.csv` and `bench/serial_W-C.csv` (3 rows each, `machine_id` cloud Xeon @ 2.30GHz, 4 cores, 16 GB) and their manifests (g++ 13.3.0, flags, prewarm). `scripts/bench.sh W-A`/`W-C` also ran in the clone (output to gitignored `runs/`; not recorded) |
+| `ops.h`, `backend.h`, `comm.h` frozen; `HANDOFF.md` written | `ops.h` was last changed in P4.1, `comm.h` in P0.3 and `layout.h` in P3.5. `backend.h` changed once since, in D-B8 (`eba5da5`), through the contract-change process. `docs/HANDOFF.md` exists (P7.4) |
+| Checkpoint and `log.csv` formats frozen | `LOG_CSV_HEADER` (`src/common/logging.cpp`) equals ROADMAP §9. `logging.cpp`, `checkpoint.h` and `checkpoint.cpp` are unchanged since P4.3 (`bbfedd8`). Resume works across builds (B5.4) |
+| `THIRD_PARTY.md` complete; no Python outside `dev_only/`; `make dist` purity check | 0 tracked `.py`, `.ipynb` or `requirements*.txt` files outside `dev_only/`. Clone: `make dist` passed both purity checks and wrote `dist/tslm.tar.gz`. **Fixed in this review:** PyTorch 2.5.1 (`dev_only/gen_golden.py`, pinned in `dev_only/requirements.txt`) was missing from `THIRD_PARTY.md`, so it now has a row |
+| README current, run from a clean clone; Status says Phase A complete | The clean-clone run above covers every serial command. The Status line now reads "Phase A is complete", and the P5.3 "Pending" item is removed |
+
+**Notes.**
+- The timings in the README (for example "smoke in about 5 s") are from
+  the cloud Xeon. On this i7 the clone took 8 s for smoke and 73 min for
+  the whole run. No README number was changed.
+- The W-A/W-C CSVs name the cloud Xeon, as §14 requires. A same-machine
+  serial baseline for the CUDA speedups is B6.4's job.

@@ -1,6 +1,6 @@
 # CLAUDE.md: Rules for LLM-Assisted Development
 
-Project: TinyStories small-scale transformer language model, trained in four modes (serial, CUDA, serial+MPI, CUDA+MPI). Current phase: **Phase B, CUDA on a single GPU** (`ROADMAP_CUDA.md`). Phase A (serial) is complete except the manual story evaluations (P6.3 pilot) and the P5.3 review (D-B9).
+Project: TinyStories small-scale transformer language model, trained in four modes (serial, CUDA, serial+MPI, CUDA+MPI). Current phase: **Phase B, CUDA on a single GPU** (`ROADMAP_CUDA.md`). Phase A (serial) is complete (P5.3 Serial Complete gate signed off 2026-12-03).
 
 Read this file fully at the start of every session. Then read the relevant section of the roadmap for the task you were given:
 - **Phase B tasks** (`B0.1` ... `B7.2`): `ROADMAP_CUDA.md`. Its §3 holds the team decisions (D-B1 ... D-B12).
@@ -229,7 +229,7 @@ These exist so CUDA and MPI versions can be added without rewriting the model. S
 
 ## 13. Phases
 
-- **Phase A (serial):** complete except the P6.3 manual story evaluations and the P5.3 review (D-B9). `ROADMAP.md`.
+- **Phase A (serial):** complete; Serial Complete gate signed off in P5.3 (2026-12-03). `ROADMAP.md`.
 - **Phase B (CUDA, single GPU), current:** `ROADMAP_CUDA.md`.
   - The CUDA implementation of the identical `ops.h` signatures, one `.cu` per family, with cuBLAS for the matrix products.
   - The device backend shim (`dev_init`, `dev_peak_bytes`).

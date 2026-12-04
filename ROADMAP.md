@@ -486,15 +486,17 @@ Implications (this is why the proposal truncates data):
 
 ## 14. Serial Complete gate (all must be true before Phases B–D start)
 
-- [ ] `make test` green, including gradcheck (double build), golden forward/backward/AdamW, determinism, resume, causality, param counts
-- [ ] `smoke` and `small` runs complete; loss curves plotted; no NaNs
-- [ ] `generate` produces grammatical story continuations from the `small` checkpoint
-- [ ] Prompt evaluation run for the serial milestone scored and stored in `eval/scores.csv`
-- [ ] Benchmark CSV for W-A, W-C committed with machine spec
-- [ ] `ops.h`, `backend.h`, `comm.h` frozen; `HANDOFF.md` written
-- [ ] Checkpoint and `log.csv` formats frozen
-- [ ] `THIRD_PARTY.md` complete; no Python outside `dev_only/`; `make dist` passes its purity check
-- [ ] `README.md` current: every command in it run successfully from a clean clone; Status line says Phase A is complete
+Signed off 2026-12-03 (P5.3, `docs/DECISIONS.md`): every box holds.
+
+- [x] `make test` green, including gradcheck (double build), golden forward/backward/AdamW, determinism, resume, causality, param counts
+- [x] `smoke` and `small` runs complete; loss curves plotted; no NaNs
+- [x] `generate` produces grammatical story continuations from the `small` checkpoint
+- [x] Prompt evaluation run for the serial milestone scored and stored in `eval/scores.csv`
+- [x] Benchmark CSV for W-A, W-C committed with machine spec
+- [x] `ops.h`, `backend.h`, `comm.h` frozen; `HANDOFF.md` written
+- [x] Checkpoint and `log.csv` formats frozen
+- [x] `THIRD_PARTY.md` complete; no Python outside `dev_only/`; `make dist` passes its purity check
+- [x] `README.md` current: every command in it run successfully from a clean clone; Status line says Phase A is complete
 
 ---
 

@@ -144,9 +144,9 @@ Not yet compatible with CUDA (B0 fixes these):
 - **The development container has no GPU and no CUDA toolkit**
   (`nvidia-smi`, `nvcc` absent). See §11.
 
-Open Phase A items: the manual story evaluations (the P6.3 two-rater pilot
-on `docs/runs/small_p52/samples_2400.txt`), then the P5.3 Serial Complete
-review. P5.2 and P6.1 are done. Phase B may proceed (D-B9).
+Phase A is complete: the P6.3 two-rater pilot passed, and the P5.3 Serial
+Complete review was signed off on 2026-12-03 (`docs/DECISIONS.md`), so the
+B5.4 result counts (D-B9).
 
 ### 2.1 Target GPU and toolkit (D-B1)
 
@@ -210,7 +210,7 @@ Consequences:
 | D-B1 | **Target GPU:** NVIDIA Quadro M2000M (sm_50, 4 GB), driver 580.178.04, CUDA Toolkit **nvcc 12.9**. | §2.1; `CUDA_ARCH ?= sm_50`; toolkit pinned at 12.x; estimates in §7 sized for this GPU; B0.1 verifies the specifications. |
 | D-B2 | **cuBLAS is used for the matrix products in the model,** with citation in `THIRD_PARTY.md` (added). | `matmul_forward/backward` call `cublasSgemm` (`cublasDgemm` in the double build); the attention ops call `cublasSgemmStridedBatched`. Everything else is bespoke. The cuBLAS handle is owned by `backend_cuda` (§4.3). The bespoke GEMM becomes an optional comparison exercise (B2.3). |
 | D-B8 | **`backend.h` gains `dev_init(int local_rank)` and `dev_peak_bytes()`.** | Done 2026-11-18: header, CPU implementation, `test_runtime` test, and `dev_init(0)` in every app (§4.4). The CUDA implementation is part of B0.2. |
-| D-B9 | **Phase B may begin.** Phase A waits only on the manual story evaluations (P6.3 pilot), then the P5.3 review. | Serial Complete sign-off is still required before B5.4. |
+| D-B9 | **Phase B may begin.** Phase A waits only on the manual story evaluations (P6.3 pilot), then the P5.3 review. | Serial Complete sign-off is still required before B5.4. Done: P5.3 signed off 2026-12-03. |
 | D-B11 | **One `.cu` file per op family, mirroring the serial files:** `src/ops/{embedding,layernorm,elementwise,matmul,attention,softmax_xent,optim}_cuda.cu`, plus `src/ops/cuda_common.cuh` for shared device helpers. | The P7.5 stub `src/ops/ops_cuda.cu` is removed in B0.2. |
 
 ---
