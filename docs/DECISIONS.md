@@ -3850,18 +3850,17 @@ existing CSVs and speedup tables stay unchanged. Procedure:
 `docs/RUNS.md`, "Pending: serial re-run with the CPU governor on
 `performance`". Status: NOT RUN.
 
-## 2026-12-04: B7.1 GPU check confirmed; HANDOFF tolerances marked final; stub helper removed
+## 2026-12-04: HANDOFF tolerances marked final; stub helper removed; B7.1 GPU check still pending
 
-**B7.1 on the GPU.** The B7.1 entry left its device-pointer checks "NOT RUN
-ON A GPU". `tests/test_comm_device.cpp` is part of every build's suite, and
-B7.1 (`36b4241`) is an ancestor of both later GPU runs of the whole CUDA
-suite on the M2000M (Quadro M2000M, driver 580.178.04, nvcc 12.9.86):
-- B6.3 at `e1e6186`: `make BACKEND=cuda test` 38/38, `REAL=double` 38/38;
-- B6.2 on the final kernels: 38/38 in float and `REAL=double`, sanitize
-  passed.
-So its `cudaMemoryTypeDevice` checks (grads and params reach `comm.h` as
-device pointers) have passed on the GPU. No separate run was made for this
-entry; the evidence is those two recorded runs. B7.1 is done.
+**B7.1 on the GPU: PENDING (NOT RUN ON A GPU).** This entry first claimed
+that B7.1's device-pointer checks had passed on the GPU, inferred from the
+later 38/38 CUDA suite runs of B6.3 and B6.2 at commits after B7.1. That
+was an inference, not a recorded run of the check, and the team does not
+accept it: no output shows `test_comm_device`'s `cudaMemoryTypeDevice`
+checks passing on the M2000M. The claim is withdrawn (same day). B7.1 stays
+open until a GPU run of `test_comm_device` (for example
+`make BACKEND=cuda test`, with that program's output shown) is recorded
+here.
 
 **HANDOFF tolerances.** `docs/HANDOFF.md` ("How CUDA is checked") still
 called the per-op tolerances "PROPOSED … pending GPU measurement". They
