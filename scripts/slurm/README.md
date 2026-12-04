@@ -124,7 +124,10 @@ byte for byte.
   (463,833,312 train tokens; 4,667,152 val tokens).
 - Before route B, confirm the M2000M's `data/` matches with `sha256sum
   data/train.bin data/val.bin data/vocab_map.txt`. If it differs, its
-  B6.5 runs used other data: stop and record that.
+  B6.5 runs used other data: stop and record that. Checked on 2026-12-04
+  (M4.3 verification): all five files and the `meta.txt` hash lines match,
+  so the M2000M, the container and the cluster share one `prepare_data`
+  output.
 
 Link `data/` in the checkout to `DATA_DIR`. `scripts/bench.sh`, `make equiv`,
 `eval` and the tokenizer test read `data/`. The link is gitignored.
@@ -171,6 +174,16 @@ sha256sum data/train.bin data/val.bin data/vocab_map.txt data/vocab.json data/me
   `OK` for all six files.
 - The `ln -s` link and the free-space check ran as written.
 - Not run here: the network copy itself, `srun`, and the quota tools.
+
+**Re-run on the M2000M machine (M4.3 verification).** The same steps ran
+here, with the same results:
+- Route A: `download_data.sh` found all four files cached and verified
+  them; `prepare_data` into a scratch directory took about a minute and
+  matched the reference (`sha256sum -c` OK, `meta.txt` hash lines
+  identical).
+- Route B: `SHA256SUMS`, then `cp` and `sha256sum -c`, six `OK`.
+- The link, the free-space check, and the smoke, small and base
+  checkpoint sizes in the table also matched.
 
 ## 3. Submit
 

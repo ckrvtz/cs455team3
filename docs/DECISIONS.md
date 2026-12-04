@@ -5707,3 +5707,36 @@ had found that `test.sbatch` ran only the CPU MPI double suite, although
 - The log has 0 warning lines in the build.sbatch pattern.
 
 **Status:** NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M4.3 verified on the M2000M machine; its `data/` matches the reference
+
+**What:** the `scripts/slurm/README.md` section 2 procedure, re-run on the
+M2000M machine.
+- **Machine:** i7-6820HQ, Fedora 44.
+- **Setup:** commit `c0142f7`; scratch directories under `runs/`, deleted
+  afterwards. `data/` was not changed.
+
+**The open check from the M4.3 entry: the M2000M's `data/`.**
+- `sha256sum -c` against the README's reference table: `OK` for
+  `train.bin`, `val.bin`, `vocab_map.txt`, `vocab.json` and `merges.txt`.
+- The `meta.txt` hash lines are identical: `dfbb9b66b38c31e0`,
+  `8c13bedf6e94cb38`, `4491c5cd732d6706`.
+- The token counts are identical: 463,833,312 train and 4,667,152 val.
+- So the B6.5 runs used the reference data, and route B may copy from this
+  machine.
+
+| Step | Result |
+|---|---|
+| Route A 1: `DATA_DIR=data scripts/download_data.sh` | rc 0; all four inputs `[cached]` and verified against the pinned SHA-256 values; nothing downloaded |
+| Route A 3: `prepare_data` with the README's command into a scratch `DATA_DIR` | rc 0, about 1 min. It printed val 4,667,152 tokens with 5,544 `<unk>` and 29,362 distinct GPT tokens |
+| Route A 4: check | `sha256sum -c`: three `OK`; `meta.txt` hash lines identical |
+| Route B 1–3: `SHA256SUMS`, `cp` in place of `scp`, `sha256sum -c` | six `OK`. The list was written into the scratch directory, not `data/` |
+| `ln -s` link, then `sha256sum` through it | the five reference values |
+| Free-space check | "space ok" |
+| Size table | six files 938,531,134; the two `.txt` sources 1,943,728,838; `SCRATCH_LOCAL` copy 937,000,992. Checkpoints: smoke 4,005,632, small 20,514,944 (four runs), base 69,421,184 (`cuda_base_full`): all as in the table |
+
+**Not run:** the network copy, `srun`, and the quota tools (`quota` is
+installed here, but a laptop has no per-user quota to check).
+
+**Status:** M4.3's DoD is met; now also verified on the M2000M. NOT RUN ON
+THE CLUSTER.
