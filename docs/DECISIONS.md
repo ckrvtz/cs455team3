@@ -5343,3 +5343,55 @@ case is covered by `test_mpi_comm`'s broadcast-from-root-1 check.
 **Status:** M3.1's DoD is met at V3. NOT RUN ON THE CLUSTER (V4, M5). Not
 run here: np 4 on one GPU (not in the DoD), and the `REAL=double`
 CUDA + MPI build (compile-checked in the container only).
+
+## 2026-12-04: M4.1 cluster job scripts (`scripts/slurm/`)
+
+**Change.** New: `scripts/slurm/common.sh`, `build.sbatch`, `test.sbatch`,
+`equiv.sbatch`, `bench.sbatch`, `train.sbatch`, `README.md` (ROADMAP_MPI.md
+§4.7). Main README: one bullet. No code, Makefile, contract or test change.
+
+**Design choices** (within §4.7; none changes a contract):
+- **Launching.** `common.sh` alone knows how ranks are launched:
+  - `launch` runs `timeout … srun --label` or `scripts/mpi_local.sh` (mpirun with `--tag-output` and its own timeout);
+  - the timeout is the job's time left (`squeue %L`) minus 2 min;
+  - so cluster scripts never carry `--oversubscribe` or the root-allow variables.
+  
+  `make test-mpi` and `make equiv` always use mpirun. `LAUNCHER_FLAGS` reaches them only when `LAUNCHER=mpirun`.
+- **Build cleaning is per configuration.** `build.sbatch` runs `rm -rf build/<tag>`, not `make clean`, which would delete every configuration's `bin/`. Any `warning:` line fails the configuration.
+- **Placement.**
+  - `test.sbatch` runs the multi-rank suite packed on one node and, with two or more nodes, again with `--map-by node`. `equiv.sbatch` uses `--map-by node` so every world size crosses nodes.
+  - `bench.sbatch` places `np/nodes` ranks per node (`--map-by ppr:…:node`, or `srun -N`). It writes `MACHINE_ID` = `<cluster>:<nodes>n x <rpn>r:<CPU>[:<GPU>:<driver>]` with commas removed (§7 item 1). `BENCH_PLACEMENT=spread` gives §7 item 6's one-rank-per-node rows.
+- **Where CSVs go.** `bench.sbatch` writes to `bench/` only inside a Slurm job; outside one it writes to `runs/bench_dryrun/`, so container rows can never be committed by mistake.
+- **Training resume.** `train.sbatch` sets `max_minutes` = time left − `TRAIN_MARGIN_MIN` (default 10). It resumes from `RUNS_DIR/RUN_NAME/ckpt_latest.bin` and exits 0 when `log.csv` has reached the manifest's `max_steps`. `TRAIN_AUTO_REQUEUE=1` (opt-in) runs `scontrol requeue` after a budget stop that made progress.
+- **Not yet.** The causal-tile rows (D-M17) are added to `bench.sbatch` with M3.6.
+
+**Dry runs** (container: Xeon @ 2.10GHz, 4 cores, Open MPI 4.1.6, nvcc 12.0 compile-only, no GPU, no Slurm). Each ran with `CLUSTER_ENV=scripts/slurm/cluster.env.local`, a gitignored file with `LAUNCHER="mpirun"`, `DATA_DIR="$PWD/data"` and `RUNS_DIR="runs/slurm-dryrun"`, at np 2, at commit f278246 plus these files. Timings were not recorded.
+
+| Job | Result |
+|---|---|
+| `bash -n`, `shellcheck -x` 0.9.0 on all eight scripts | clean |
+| `build.sbatch` `BUILD_SET=cpu` | 3 built, 0 failed (serial, mpi-float, mpi-double) |
+| `build.sbatch` `BUILD_SET=cuda` (compile only) | 3 built, 0 failed |
+| mutation: an unused variable planted in `apps/inspect_data.cpp` | `build.sbatch`: 0 built, 3 failed (warnings); restored and `touch`ed, rebuilt clean |
+| `test.sbatch` `MPI_TEST_NP=2` | serial 36/36, mpi 36/36, mpi double 36/36, test-mpi np 2 8/8: 4 steps passed |
+| `equiv.sbatch` `EQUIV_NPS=2 EQUIV_PRESETS=smoke` | PASS (step-0 loss rel 0, worst grad rel-L2 6.209e-07, val rel 2.348e-07); `report_np2_1n.txt` kept |
+| `bench.sbatch` W-C, 1 run, np 1 and 2, weak | 4 passed: serial, mpi np 1, mpi np 2, `bench_allreduce` np 2; rows in `runs/bench_dryrun/` with the `machine_id` above |
+| `train.sbatch` smoke, `TRAIN_MINUTES=0.05`, twice | fresh run stopped by its budget at step 98 with a checkpoint; second job resumed 98 → 204 |
+| the same with `TRAIN_VERSION=serial` | budget stop with a checkpoint |
+| with `SCRATCH_LOCAL` set | data staged, run resumed |
+| run already at `max_steps` | reported complete, exit 0 |
+
+The error paths were also checked:
+- a missing `cluster.env`, `__FILL_ME__` placeholders, a missing parameter, and a bad `BUILD_SET` each exit 2 with a message;
+- with a fake `squeue`, the time parser handles `1-02:03:04`, `07:30:00`, `45:10` and `59`, and `UNLIMITED` stops `launch` with exit 2;
+- the multi-node `mpirun` and `srun` flags were printed with `SLURM_JOB_NUM_NODES=2` and match the design.
+
+**Found, not fixed (outside M4.1).** A checkpoint does not record which
+training file it came from. Resuming a run on a different `train_data` goes
+ahead silently; the loader state is applied to the new file.
+`train.sbatch` keeps `DATA_DIR` fixed per run, but the check belongs in the
+checkpoint/resume code (a contract change, so it needs approval).
+
+**Status:** M4.1's DoD is met at V2 (container dry runs). NOT RUN ON THE
+CLUSTER (V4, M5): Slurm itself (`sbatch`, `srun`, `squeue`, `scontrol
+requeue`), multi-node placement and the CUDA jobs are untested.

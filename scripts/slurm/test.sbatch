@@ -1,0 +1,79 @@
+#!/bin/bash
+#SBATCH --job-name=tslm-test
+#SBATCH --nodes=1
+#SBATCH --ntasks=4
+#SBATCH --time=01:00:00
+#SBATCH --output=slurm-%x-%j.out
+# test.sbatch: the test suites on the cluster (ROADMAP_MPI.md §4.7, M5.2).
+# Run build.sbatch first; make rebuilds only what changed. Submit from the
+# repository root (scripts/slurm/README.md):
+#   sbatch -p <PARTITION_CPU> -N 1 -n 4 scripts/slurm/test.sbatch    within one node
+#   sbatch -p <PARTITION_CPU> -N 2 -n 4 scripts/slurm/test.sbatch    also across 2 nodes
+#   sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,TEST_SET=cuda scripts/slurm/test.sbatch
+# TEST_SET (default auto):
+#   cpu   make test; make COMM=mpi test; make COMM=mpi REAL=double test;
+#         make COMM=mpi test-mpi at MPI_TEST_NP with the ranks packed on one
+#         node, and, when the job has 2 or more nodes, again with consecutive
+#         ranks on different nodes (--map-by node)
+#   cuda  make BACKEND=cuda test; make BACKEND=cuda COMM=mpi test;
+#         make BACKEND=cuda COMM=mpi test-mpi at CUDA_MPI_TEST_NP (one rank
+#         per GPU, D-M13)
+#   all   cpu, then cuda
+#   auto  cpu, plus cuda when a GPU is visible
+# MPI_TEST_NP     world sizes of the CPU multi-rank suite (default "2 4");
+#                 sizes above the job's task count are dropped
+# CUDA_MPI_TEST_NP world sizes of the CUDA multi-rank suite (default: the
+#                 GPUs visible on the node)
+# make test-mpi launches with mpirun through scripts/mpi_local.sh (timeout
+# MPI_TEST_TIMEOUT per program); MPIRUN_FLAGS come from mpirun_flags
+# (common.sh). Every step runs; the job fails at the end if any failed.
+# shellcheck source=scripts/slurm/common.sh
+. "${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}/scripts/slurm/common.sh"
+
+TEST_SET=${TEST_SET:-auto}
+NTASKS=$(job_ntasks)
+NODES=$(job_nodes)
+case $TEST_SET in
+    cpu) SETS="cpu" ;; cuda) SETS="cuda" ;; all) SETS="cpu cuda" ;;
+    auto) SETS="cpu"; if have_gpu; then SETS="cpu cuda"; fi ;;
+    *) die "TEST_SET must be cpu, cuda, all or auto (got '$TEST_SET')" ;;
+esac
+# World sizes in $1 that fit the job's $NTASKS tasks.
+fit() {
+    local n out=""
+    for n in $1; do if [ "$n" -le "$NTASKS" ]; then out="${out:+$out }$n"; fi; done
+    [ -n "$out" ] || die "none of the world sizes '$1' fits the job's $NTASKS tasks"
+    echo "$out"
+}
+
+job_header "test.sbatch: TEST_SET=$TEST_SET ($SETS), $NTASKS tasks on $NODES node(s)"
+
+pass=0 fail=0 failed=""
+step() {
+    local name=$1; shift
+    echo "== $name"
+    if mk "$@"; then pass=$((pass + 1)); else fail=$((fail + 1)) failed="$failed [$name]"; fi
+}
+for set in $SETS; do
+    if [ "$set" = cpu ]; then
+        nps=$(fit "${MPI_TEST_NP:-2 4}")
+        step "serial: make test" test
+        step "mpi singletons: make COMM=mpi test" COMM=mpi test
+        step "mpi double singletons: make COMM=mpi REAL=double test" COMM=mpi REAL=double test
+        step "mpi multi-rank, one node: np $nps" COMM=mpi test-mpi MPI_TEST_NP="$nps" \
+            MPIRUN_FLAGS="$(mpirun_flags packed)"
+        if [ "$NODES" -gt 1 ]; then
+            step "mpi multi-rank, across $NODES nodes: np $nps" COMM=mpi test-mpi MPI_TEST_NP="$nps" \
+                MPIRUN_FLAGS="$(mpirun_flags spread)"
+        fi
+    else
+        have_gpu || die "TEST_SET=$TEST_SET asks for the CUDA suites but no GPU is visible"
+        nps=$(fit "${CUDA_MPI_TEST_NP:-$(gpu_count)}")
+        step "cuda: make BACKEND=cuda test" BACKEND=cuda test
+        step "cuda+mpi singletons: make BACKEND=cuda COMM=mpi test" BACKEND=cuda COMM=mpi test
+        step "cuda+mpi multi-rank: np $nps" BACKEND=cuda COMM=mpi test-mpi MPI_TEST_NP="$nps" \
+            MPIRUN_FLAGS="$(mpirun_flags spread)"
+    fi
+done
+echo "== test.sbatch: $pass steps passed, $fail failed"
+if [ "$fail" -ne 0 ]; then echo "FAILED:$failed"; exit 1; fi

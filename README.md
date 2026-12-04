@@ -308,6 +308,13 @@ make clean               # remove build/, bin/, dist/
     adds the account and node names for `scripts/slurm/cluster.env` (copied
     from `cluster.env.example`, gitignored). Missing tools are reported,
     not fatal. Not yet run on a cluster.
+  - **Cluster jobs** (M4.1): `scripts/slurm/{build,test,equiv,bench,train}.sbatch`
+    plus `common.sh`. `scripts/slurm/README.md` covers how to fill
+    `cluster.env`, submit each job, where output lands and what to copy
+    back. They have been dry-run in the container only, with a gitignored
+    `scripts/slurm/cluster.env.local` (`LAUNCHER="mpirun"`), for example
+    `CLUSTER_ENV=scripts/slurm/cluster.env.local MPI_TEST_NP=2 bash scripts/slurm/test.sbatch`.
+    Not yet run on a cluster.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 
 ### Gradient check
