@@ -646,3 +646,30 @@ done
   |---|---|---|---|
   | float | 39–64 | 8,448 / 6,400 B | 0 |
   | double | 60–120 | 16,896 / 12,800 B | 0 |
+
+## M3.5: token-grouped `embedding_backward` (D-M16)
+
+**Change.** The column-owner `dwte` kernel is replaced (`src/ops/embedding_cuda.cu`, M3.5, ROADMAP_MPI.md).
+
+- **Old kernel.** One thread per column walked all N rows. B6.1 measured 4.48 ms per W-A step on the M2000M: latency-bound, one block on one SM.
+- **New kernel.** A bitonic sort of the 64-bit keys `(token << 32) | n` (8,192 keys at W-A: 1 tile launch and 5 merge launches), then one block per sorted row. Only the first row of each token's run of rows does work: it walks its token's rows in increasing n.
+- **Numerics.** Still bit-exact vs serial, deterministic, no atomics.
+- **Estimate (from B6.2's candidate table, not measured):** about 4 ms per step saved.
+
+**Measurement (B6.2 procedure, on the M2000M; NOT RUN ON A GPU yet).**
+- **Before:** the parent commit `3cbf3f4`, with
+  `docs/profile/cuda_W-A_nvprof_m35_before.txt` and
+  `bench/cuda_pre-m35_W-{A,B}.csv`.
+- **After:** the M3.5 commit, with
+  `docs/profile/cuda_W-A_nvprof_m35_after.txt` and
+  `bench/cuda_post-m35_W-{A,B}.csv`.
+- **Same conditions:** both run on the same day, from clean builds, with the
+  same CPU governor.
+- **Why not compare with B6.2's CSVs:** `bench/cuda_post-b62_*.csv` predate
+  later edits to `cuda_common.cuh` and `train.cpp`, so they are not a clean
+  "before".
+
+**Results:** none yet. Filled in from the committed files above:
+- the per-op `embedding_backward` ms (before and after);
+- the W-A and W-B median step ms;
+- tokens/s.

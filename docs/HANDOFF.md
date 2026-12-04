@@ -82,7 +82,10 @@ These come from `ops.h` and CLAUDE.md §4.
 - **Determinism:** float atomics make the summation order, and therefore the
   last bits, run-dependent. Prefer a deterministic reduction, or document
   that the CUDA build is not bit-reproducible run to run (serial is).
-- **Tolerance:** rel-L2 ≤ 1e-6.
+- **Tolerance:** rel-L2 ≤ 1e-6. Since M3.5 (D-M16) the CUDA kernel groups
+  the rows by token with a bitonic sort and adds them in serial's order, so
+  `test_equiv_ops` checks `dwte` and `dwpe` **bit-exactly** (a tighter
+  bound, docs/DECISIONS.md).
 
 **`layernorm_forward(out, mean, rstd, inp, gamma, beta, N, C)`.**
 - **Computes:** per row, the mean and the biased variance (divide by C), eps

@@ -406,18 +406,26 @@ TEST(adamw_step) {
     });
 }
 
-// ---- embedding (HANDOFF: forward bit-exact; backward rel-L2 1e-6) ------------
+// ---- embedding (forward bit-exact, HANDOFF; backward bit-exact, D-M16) -------
+// The CUDA backward groups rows by token with a bitonic sort (M3.5) and adds
+// each token's rows in increasing n, serial's order, so dwte and dwpe must be
+// bit-identical to serial (tighter than HANDOFF's 1e-6, docs/DECISIONS.md).
 
 TEST(embedding_forward_backward) {
     run_sweep([] {
         Table table;
         Row& fwd = table.add("embedding_forward", "out", Row::EXACT, 0);
-        Row& bwte = table.add("embedding_backward", "dwte", Row::REL_L2, 1e-6);
-        Row& bwpe = table.add("embedding_backward", "dwpe", Row::REL_L2, 1e-6);
-        // (B, T, C, V): V = 32 forces many repeated tokens; then the smoke,
-        // small and base batches (N = 128, 8192, 8192).
-        const int shapes[][4] = {{1, 1, 16, 32},     {1, 7, 16, 32},       {2, 32, 32, 32},
-                                 {4, 32, 32, 10000}, {32, 256, 128, 10000}, {32, 256, 256, 10000}};
+        Row& bwte = table.add("embedding_backward", "dwte", Row::EXACT, 0);
+        Row& bwpe = table.add("embedding_backward", "dwpe", Row::EXACT, 0);
+        // (B, T, C, V): V = 32 forces many repeated tokens, V = 1 one segment
+        // of all N rows, V = 2 two long interleaved ones; N = 1, 7, 64; N =
+        // 1025, 3000, 4097 (not powers of two: padded sort, one and several
+        // 2048-key tiles plus global merges); the smoke, small and base
+        // batches (N = 128, 8192, 8192); N = 65536, the sort scratch cap.
+        const int shapes[][4] = {{1, 1, 16, 32},     {1, 7, 16, 32},        {2, 32, 32, 32},
+                                 {1, 1025, 16, 1},   {3, 1000, 16, 2},      {1, 4097, 8, 32},
+                                 {4, 32, 32, 10000}, {32, 256, 128, 10000}, {32, 256, 256, 10000},
+                                 {16, 4096, 8, 32}};
         Rng rng(1006);
         for (const auto& sh : shapes) {
             const int B = sh[0], T = sh[1], C = sh[2], V = sh[3];
@@ -450,6 +458,64 @@ TEST(embedding_forward_backward) {
         }
     });
 }
+
+// Tied model (model_backward): the output head's matmul_backward writes its dW
+// into dwte before embedding_backward adds the token rows. dwte is seeded with
+// this build's head gradient (copied to both sides), then embedding_backward
+// must add to it bit-exactly vs serial, never overwrite it.
+TEST(embedding_backward_tied_head) {
+    run_sweep([] {
+        Table table;
+        Row& tied = table.add("embedding_backward", "dwte+hd", Row::EXACT, 0);
+        const int shapes[][4] = {{4, 32, 32, 10000}, {2, 256, 128, 10000}};  // (B, T, C, V)
+        Rng rng(1016);
+        for (const auto& sh : shapes) {
+            const int B = sh[0], T = sh[1], C = sh[2], V = sh[3];
+            const std::string s = shape("B=%ld T=%ld C=%ld V=%ld", B, T, C, V);
+            const size_t N = size_t(B) * T;
+            if (skip_over_cap(double(N) * C * V)) continue;
+            const IVec tok = rand_tokens(rng, N, V);
+            const Vec wte = randn(rng, size_t(V) * C), x = randn(rng, N * C), dlogits = randn(rng, N * size_t(V), 1e-2);
+            const Vec dout = randn(rng, N * C), dwpe0 = randn(rng, size_t(T) * C);
+            DevBuf<int32_t> d_tok(tok);
+            DevBuf<real_t> d_wte(wte), d_x(x), d_dlogits(dlogits), d_dout(dout);
+            // The head gradient of this build, into a zeroed dwte.
+            DevBuf<real_t> d_head(Vec(size_t(V) * C, real_t(0))), d_dx(Vec(N * C, real_t(0)));
+            ops::matmul_backward(d_dx.ptr(), d_head.ptr(), nullptr, d_dlogits.ptr(), d_x.ptr(), d_wte.ptr(),
+                                 static_cast<int>(N), C, V);
+            const Vec head = d_head.to_host();
+            Vec ref = head, ref_pe = dwpe0;
+            ops_ref::embedding_backward(ref.data(), ref_pe.data(), dout.data(), tok.data(), B, T, C);
+            Vec got[2];
+            for (int rep = 0; rep < 2; ++rep) {
+                DevBuf<real_t> d_dwte(head), d_dwpe(dwpe0);
+                ops::embedding_backward(d_dwte.ptr(), d_dwpe.ptr(), d_dout.ptr(), d_tok.ptr(), B, T, C);
+                got[rep] = d_dwte.to_host();
+            }
+            tied.add_exact(got[0], ref, s);
+            tied.add_repeat(got[0], got[1], s);
+        }
+    });
+}
+
+#if defined(TSLM_BACKEND_CUDA)
+// The token sort's scratch holds EMBEDDING_SORT_MAX_ROWS = 65,536 keys
+// (src/backend/cuda_internal.h); one row more must abort with the cap named,
+// never write past the scratch. (N = 65,536 itself is in the sweep above.)
+TEST(embedding_backward_scratch_cap) {
+    std::string err;
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            const int B = 1, T = 65537, C = 1;
+            DevBuf<int32_t> d_tok(IVec(size_t(T), 0));
+            DevBuf<real_t> d_dwte(Vec(1, real_t(0))), d_dwpe(Vec(size_t(T), real_t(0))),
+                d_dout(Vec(size_t(T), real_t(1)));
+            ops::embedding_backward(d_dwte.ptr(), d_dwpe.ptr(), d_dout.ptr(), d_tok.ptr(), B, T, C);
+        },
+        &err));
+    EXPECT_TRUE(err.find("exceed the embedding sort scratch cap of 65536 rows") != std::string::npos);
+}
+#endif
 
 // ---- LayerNorm (HANDOFF: forward rel-L2 1e-6 each; backward 1e-5 each) -------
 

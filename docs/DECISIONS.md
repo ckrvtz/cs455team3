@@ -5558,3 +5558,90 @@ recorded there).
 
 **Status:** M4.3's DoD is met (procedure written; the copy and prepare
 commands were dry-run locally). NOT RUN ON THE CLUSTER.
+
+## 2026-12-04: M3.5 token-grouped `embedding_backward` (D-M16), code; NOT RUN ON A GPU
+
+**Change.**
+
+| File | What |
+|---|---|
+| `src/ops/embedding_cuda.cu` | The column-owner `dwte` kernel is replaced; `dwpe` is unchanged. |
+| `src/backend/cuda_internal.h`, `src/backend/backend_cuda.cu` | A 512 KiB scratch, `embedding_sort_scratch()`: `EMBEDDING_SORT_MAX_ROWS` = 65,536 uint64 keys, created once in `dev_init`. |
+| `tests/test_equiv_ops.cpp` | The test changes listed below. |
+| `docs/HANDOFF.md` | Tolerance note. |
+| `docs/PROFILE_CUDA.md` | M3.5 measurement plan. |
+
+No contract change: the `ops.h` signatures, layouts and file formats are
+unchanged, and the serial and MPI builds are untouched.
+
+**Deviation from D-M16's sketch (approved by the user, 2026-12-04, option 1
+of three).**
+- **The conflict.** D-M16 describes a scratch of "about N + V + 1 int32" and
+  says "a larger N or V is a CHECK failure". `ops::embedding_backward(dwte,
+  dwpe, dout, tokens, B, T, C)` receives no V, so a V-indexed histogram can
+  be neither sized nor checked inside the op.
+- **What was chosen.** The op sorts the unique 64-bit keys `(uint64(token)
+  << 32) | n` (padded with `UINT64_MAX` to a power of two P ≥ max(N, 2))
+  with a bitonic network:
+  - a 2048-key shared-memory tile kernel;
+  - global-memory merge stages for j ≥ tile;
+  - a shared-memory merge kernel for the rest of each k.
+
+  Then `dwte_segment_kernel` (grid N × ceil(C/128), 128 threads) lets the
+  head of each token's run of rows accumulate `acc = dwte[v,c]; acc +=
+  dout[n,c]` over its rows in increasing n, followed by one store. These are
+  exactly serial's additions in serial's order.
+- **D-M16's rules still hold.** The result is bit-exact. The grouping is
+  integer-only and stable (the keys are unique, ordered by token then n).
+  There are no atomics at all, nothing is allocated in the op, and the
+  scratch is reached through `cuda_internal.h`. N > 65,536 is a CHECK
+  failure naming the cap; there is no V limit.
+- **The rejected options.**
+  - A fixed V cap of 65,536: an out-of-range token could not be checked
+    inside the op without a host sync, so it would write out of bounds
+    silently.
+  - Adding V to `ops.h`: a contract change affecting all builds, for no
+    gain.
+
+**Tolerance tightened, not loosened.** `test_equiv_ops` now checks
+`embedding_backward` `dwte` and `dwpe` with `Row::EXACT`; the HANDOFF bound
+is rel-L2 1e-6. The sweep gains:
+- V = 1 (one segment of all N rows) and V = 2;
+- N = 1025, 3000 and 4097 (padded sorts over one and several tiles, with
+  global merges);
+- N = 65,536 (exactly the cap).
+
+New tests:
+- `embedding_backward_tied_head`: dwte seeded with this build's head
+  `matmul_backward` dW, then bit-exact vs serial, plus a repeat;
+- `embedding_backward_scratch_cap` (CUDA only): 65,537 rows abort with "B*T
+  = 65537 rows exceed the embedding sort scratch cap of 65536 rows".
+
+**Verification in the container (V0; Xeon @ 2.10GHz, nvcc 12.0, no GPU).**
+- **Compiles:** `make BACKEND=cuda` (float), `make BACKEND=cuda REAL=double`
+  (both with all test binaries) and `make BACKEND=cuda COMM=mpi` are
+  warning-free (0 `warning:` lines).
+- **CPU suites:**
+  - `make test`: 36 passed, 0 failed (the smoke values are unchanged: same
+    suite);
+  - `make test REAL=double`: 36 passed;
+  - `make debug`: 36 passed;
+  - `test_equiv_ops` (CPU build, both sides serial): the embedding rows are
+    exact, 0.00e+00, 10 cases, and `dwte+hd` exact over 2 cases.
+- **Host replay of the GPU algorithm** (a scratchpad program, not
+  committed). It ran the exact launch schedule and stage logic serially,
+  which is valid because the pairs of one stage are disjoint.
+  - It covered 288 cases: N from 1 to 65,536 including non-powers of two and
+    the tile edges 2047/2048/2049, V ∈ {1, 2, 32, 10000}, C ∈ {1, 3, 16}.
+  - Keys were strictly sorted before N with padding after, and dwte was
+    bit-identical to serial in every case.
+  - Mutations, each caught: reversing the order within a token gave 163
+    mismatches; flipping the bitonic direction rule crashed (padding keys
+    sorted first).
+
+**NOT RUN ON A GPU.** Left open until the M2000M (V3) output is back:
+- `test_equiv_ops` bit-exact on the GPU;
+- the CUDA suite in float and double;
+- `sanitize` (including racecheck and synccheck on the shared-memory sort);
+- `make equiv`;
+- the before/after profile and bench CSVs (`docs/PROFILE_CUDA.md`, M3.5).
