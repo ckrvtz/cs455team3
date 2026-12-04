@@ -655,6 +655,27 @@ integration). The weeks follow its timeline:
 Every task's DoD includes "real output from a GPU machine shown"
 (CLAUDE.md, §11).
 
+### Status as of 2026-12-04 (reviewed against the DoDs below)
+
+Evidence is the named `docs/DECISIONS.md` entry, each recording a run on the
+M2000M laptop (Quadro M2000M, driver 580.178.04, nvcc 12.9.86) unless noted.
+
+| ID | Status | Evidence |
+|---|---|---|
+| B0.1–B0.5 | [x] Done | "B0.1 GPU machine verification"; "B0.2 / B0.3 / B0.4 / B0.5 verified on the M2000M machine" |
+| B1.1–B1.4 | [x] Done | "B1.1–B1.4 verified on the M2000M machine" (HANDOFF tolerances confirmed for these ops) |
+| B2.1–B2.2 | [x] Done | "B2.1–B2.2 verified"; cuBLAS GFLOP/s at the W-A head shape in `docs/PROFILE_CUDA.md` from `bench/matmul_cuda.csv` |
+| B2.3 (optional) | [x] Done | "B2.3 verified on the M2000M machine"; `bench/matmul_tiled_cuda.csv` |
+| B3.1–B4.2 | [x] Done | "B3.1–B4.2 verified on the M2000M machine; the whole CUDA suite passes" (every `test_equiv_ops` row measured; tolerances confirmed) |
+| B5.1–B5.5 | [x] Done | "B5.1–B5.5 run on the M2000M machine" at `2d9f89b`; P5.3 signed off 2026-12-03, so B5.4 counts (D-B9). Suite, sanitize and `make equiv` re-run on the final kernels in B6.2 (38/38 float and double, sanitize clean, equiv PASS) |
+| B6.1 | [x] Done | "B6.1 W-A profile on the M2000M"; `docs/profile/cuda_W-A_nvprof.txt` |
+| B6.2 | [x] Done | "B6.2 kernel optimizations"; before/after profiles in `docs/profile/`; step times corrected to committed CSVs (2026-12-04 correction entry). Not attempted: LayerNorm, `embedding_dwte`, memsets (optional) |
+| B6.3 (optional) | [x] Done | "B6.3 verified on the M2000M machine"; `bench/attention_cuda.csv` |
+| B6.4 | [x] Done | "B6.4 serial vs CUDA benchmarks"; six CSVs, spreads ≤ ±3%, table in `docs/RUNS.md`. For completeness: serial re-run with the governor on `performance` is pending (NOT RUN) |
+| B6.5 | [ ] In progress | Runs under way on the M2000M; `docs/RUNS.md` B6.5 procedure; nothing recorded yet |
+| B7.1 | [x] Done | "B7.1 device-pointer readiness"; its GPU check (`test_comm_device`, part of every build's suite) ran in the 38/38 CUDA suites of B6.3 (`e1e6186`) and B6.2, both after B7.1 (`36b4241`). Not yet stated in a DECISIONS entry |
+| B7.2 | [x] Done | 2026-11-18 (D-B8) |
+
 ### B0: setup and test infrastructure (W9, before any kernel)
 
 | ID | Task | Owner | DoD |
@@ -815,24 +836,47 @@ GPU verification and measurement procedure, §3 commands, §4.12–4.15, §5–�
 
 ## 12. "CUDA Complete" gate (before Phase D integration)
 
-- [ ] Every `ops.h` function implemented in CUDA; no "not implemented" path
+Reviewed 2026-12-04; each ticked box names its evidence. Not signed off
+until every box is ticked and a DECISIONS entry records the sign-off.
+
+- [x] Every `ops.h` function implemented in CUDA; no "not implemented" path
   left; `ops_cuda.cu` stub removed
-- [ ] `make BACKEND=cuda test` and `make BACKEND=cuda REAL=double test`
+  - No call to `TSLM_CUDA_NOT_IMPLEMENTED` remains; `ops_cuda.cu` is gone.
+    The unused helper itself is still defined in `src/ops/cuda_common.cuh`
+    (its comment says "Removed with the last stub"): cleanup pending.
+- [x] `make BACKEND=cuda test` and `make BACKEND=cuda REAL=double test`
   green on the reference GPU, the Quadro M2000M (output recorded)
-- [ ] `make BACKEND=cuda sanitize` clean
-- [ ] `make equiv`: §10 protocol met for `smoke` and `small`; cross-build
+  - B5.1/B5.2; re-run 38/38 in both on the final kernels (B6.2, B6.3).
+- [x] `make BACKEND=cuda sanitize` clean
+  - B5.3; re-run clean in B6.2 and B6.3.
+- [x] `make equiv`: §10 protocol met for `smoke` and `small`; cross-build
   checkpoint resume works both ways
-- [ ] CPU build unchanged: `make test` green with the recorded values
+  - B5.4 table; re-run PASS after B6.2 (smoke 100-step val rel 3.36e-03).
+- [x] CPU build unchanged: `make test` green with the recorded values
   (smoke 5.7445, checksum `0d80323551e3bb51` on the serial reference
   machine)
-- [ ] `bench/cuda_W-A.csv`, `cuda_W-B.csv`, `cuda_W-C.csv` committed (±3%);
+  - 2026-12-04 at `5f0a80b`, cloud container (Intel Xeon @ 2.30GHz):
+    `make test` 35 passed, 0 failed; `test_smoke` val 5.7445;
+    `test_signoff` FNV-1a `0d80323551e3bb51`.
+- [x] `bench/cuda_W-A.csv`, `cuda_W-B.csv`, `cuda_W-C.csv` committed (±3%);
   serial re-benchmarked on the same machine's CPU; speedups computed from
   CSVs with CPU and GPU named
-- [ ] `docs/PROFILE_CUDA.md` with the per-kernel profile and every
+  - B6.4 (18.9×, 23.1×, 9.4×), post-B6.2 re-run kept separately. Pending
+    for completeness: serial rows with the governor on `performance`.
+- [x] `docs/PROFILE_CUDA.md` with the per-kernel profile and every
   optimization
+  - B6.1 profile; B6.2 kept and rejected candidates; B2.3 and B6.3
+    comparisons.
 - [ ] Fixed-budget comparison and a CUDA full-dataset run recorded in
   `docs/RUNS.md`; prompt samples scored
+  - B6.5, in progress.
 - [ ] README: CUDA build, test, run and bench commands verified on the GPU
   machine
+  - Commands verified (B5.5, B6.3, B6.4). Still to do: the B6.5 commands
+    once run, and the Status lines (top of README, "CUDA build (Phase B, in
+    progress)") at sign-off.
 - [ ] `docs/HANDOFF.md` updated with the final tolerances and the Phase D
   notes (B7)
+  - Phase D notes: done (B7.1). Tolerances: confirmed unchanged on the GPU
+    in DECISIONS (B1.1–B1.4 and B3.1–B4.2 verification entries), but
+    HANDOFF still calls them "PROPOSED … pending GPU measurement".

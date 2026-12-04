@@ -29,7 +29,8 @@ are in [`CLAUDE.md`](CLAUDE.md).
   counts (D-B9). B6.4 benchmarks on the M2000M laptop: CUDA is 18.9× the
   serial build on W-A (`docs/RUNS.md`). B6.1 profiles the CUDA step
   (`docs/PROFILE_CUDA.md`). B6.2 removes per-element double divides from
-  two softmax kernels, cutting the W-A step from 212 to 181 ms. Next is the
+  two softmax kernels, cutting the W-A step from 210.5 to 182.0 ms
+  (committed bench CSVs). Next is the
   fixed-budget comparison (B6.5).
 
 ## Quick start (clean clone to a trained smoke model)
