@@ -6164,3 +6164,28 @@ fails its grad-norm check at 1.7e-4.
 
 **Status:** V3 reached for every M3.6 check except the known `test_golden`
 failure above. Left open by decision.
+
+## 2026-12-04: Checkpoint data hashes and hostfile prep verified on the M2000M (CUDA, CUDA + MPI, V3)
+
+**What:** the user's two verification commands, run on the M2000M at
+`595aea6`.
+- **Code under test:** that commit holds `defafa9` (checkpoints record the
+  train/val data hashes), `726978a` and `02ec657` (hostfile mode), on top of
+  M3.6.
+- **Later commits:** `36846bc` and `8c8ccc2` only move and de-duplicate
+  `CLUSTER_INFO.md` and change a path in two comments; no build input
+  changed, so the results also stand for them.
+- **Machine:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+  i7-6820HQ; Open MPI 5.0.9.
+
+| Command | Result |
+|---|---|
+| `make BACKEND=cuda NVCC_CCBIN=/opt/gcc-14/bin/g++-14 test` | 39 passed, 0 failed (5.5 min) |
+| `make BACKEND=cuda COMM=mpi NVCC_CCBIN=/opt/gcc-14/bin/g++-14 test test-mpi MPI_TEST_NP=2` | singletons 39 passed, 0 failed. `test-mpi` np 2: 11 passed, 0 failed, including the new `xfail_mpi_data_hash` (it stopped with "pass --allow_data_change 1 if that is intended") and `test_mpi_resume`'s data-hash cases (7.5 min) |
+
+- **Compiler warnings:** none (145 compile commands in the second log).
+- **The only "warning:" lines** are the checkpoint tests' own runtime
+  messages: the `allow_data_change=1` resume on other data, and the
+  pre-change checkpoint that "does not record its train and val data".
+- **Not run here:** np 4 (`MPI_TEST_NP` was 2 by request), the serial and CPU
+  MPI suites, and anything on the two-laptop cluster. NOT RUN ON THE CLUSTER.
