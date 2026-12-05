@@ -740,4 +740,29 @@ the bench rows have versions `cuda_causal` and `mpi_cuda_causal`.
   `scripts/profile_cuda.sh` refuses it, because `nvprof_ops.awk` identifies
   attention by its cuBLAS launches.
 
-**Results.** NOT RUN ON A GPU yet; filled in from the committed CSVs at V3.
+**Results** (2026-12-04, M2000M: Quadro M2000M, driver 580.178.04, nvcc
+12.9.86, i7-6820HQ on `performance`).
+- **Build:** both modes from scratch at `3b4f7bc`, 0 warnings.
+- **Order:** benched back to back, A-B-A: cublas, causal, cublas again.
+- **Values:** the median of each file's three `median_step_ms` rows.
+
+| Workload | `cuda_m36` (cublas) | `cuda_causal` | `cuda_m36-repeat` (cublas) | Change | tok/s cublas → causal |
+|---|---|---|---|---|---|
+| W-A | 171.971 ms | 157.240 ms | 171.826 ms | −14.73 / −14.59 ms (1.09×) | 47,636 → 52,099 |
+| W-B | 452.784 ms | 406.166 ms | 452.711 ms | −46.62 / −46.55 ms (1.11×) | 18,093 → 20,169 |
+
+- **Drift:** the two cublas series agree within 0.1%.
+- **Against the estimate:** D-M17 estimated 14.7 and 45.4 ms. Peak memory
+  is unchanged (1,268.0 / 2,050.4 MB).
+- **Speedup over serial** (`scripts/speedup.sh` against
+  `bench/serial_i7-6820HQ-performance_W-*`, the like-for-like serial rows
+  of B6.4 on the same governor):
+
+  | Workload | cublas | causal |
+  |---|---|---|
+  | W-A | 21.9× | 23.9× |
+  | W-B | 24.3× | 27.0× |
+
+  Serial attention is triangular in both.
+- **Accuracy:** one known test failure in the float causal build (golden
+  `tiny_untied_x10`), recorded in `docs/DECISIONS.md`, M3.6.

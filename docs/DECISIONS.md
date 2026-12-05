@@ -6056,3 +6056,103 @@ choice), and it would add daemons, MUNGE and root administration.
 No timings were recorded. Cross-node behaviour (ssh launch, shared
 filesystem, firewall) cannot be exercised in the container. NOT RUN ON THE
 CLUSTER; the M5.1 survey with `--hostfile` is the first step there.
+
+## 2026-12-04: M3.6 on the M2000M (V3): one known failure, recorded and left open (team decision)
+
+**What:** the M3.6 `ATTENTION=causal` build (D-M17) run on the GPU.
+- **Machine:** Quadro M2000M (sm_50), driver 580.178.04, nvcc 12.9.86;
+  i7-6820HQ on `performance`; Open MPI 5.0.9.
+- **Commit:**
+  - The tests ran on `9663525`, the M3.6 commit before an accidental
+    commit was removed from the branch (force-push, 2026-12-04).
+  - `3b4f7bc` is the same M3.6 change on the cleaned branch.
+    `git diff 9663525 3b4f7bc` only removes the four files of that
+    accidental commit, none of them a build input.
+  - The bench rows were re-measured from scratch at `3b4f7bc` (below).
+- **Build:** `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`; 0 compiler warnings in
+  every build log.
+
+**Checks** (the runtime `warning: overwriting the existing run` lines are
+not compiler warnings):
+
+| Check | Result |
+|---|---|
+| `make BACKEND=cuda test` (cublas, regression) | 39 passed, 0 failed |
+| `make BACKEND=cuda ATTENTION=causal test` | **38 passed, 1 failed:** `test_golden`, below. `attention_causal_build_wiring` ok; gradcheck PASS |
+| `make BACKEND=cuda ATTENTION=causal REAL=double test` | 39 passed, 0 failed; gradcheck PASS (tied, untied) |
+| `make equiv ATTENTION=causal` (smoke, small) | PASS: step-0 loss rel 8.081e-10 / 1.184e-09; worst grad rel-L2 2.421e-06 / 1.795e-06; 100-step val rel 3.360e-03 / 1.692e-09; both resume directions |
+| `make BACKEND=cuda COMM=mpi ATTENTION=causal test` | 38 passed, 1 failed (the same `test_golden` case) |
+| `… test-mpi MPI_TEST_NP=2` | 10 passed, 0 failed |
+| `make equiv EQUIV_B=mpi_cuda EQUIV_NP=2 ATTENTION=causal` | PASS: step-0 loss rel 4.043e-10 / 1.184e-09; worst grad rel-L2 2.628e-06 / 1.778e-06; 100-step val rel 1.006e-06 / 0; both resume directions |
+| `make BACKEND=cuda ATTENTION=causal sanitize` | memcheck 38 passed, 1 failed (the same `test_golden` assertion; 0 memcheck errors in every summary); synccheck on `test_equiv_ops` passed; racecheck on `test_equiv_ops`, `test_matmul_tiled_cuda` and `test_attention_causal_cuda` passed, 0 hazards |
+
+**Bit-identical to cuBLAS at the model shapes.**
+- At smoke and small on this GPU, the causal build's step-0 gradient dumps
+  (`runs/equiv-causal/*_b.tsgd`) are byte-identical to the cublas build's
+  (`runs/equiv/*_b.tsgd`, from the M3.5 run). The deterministic columns of
+  the 100-step `log.csv` are identical too.
+- So for these products cuBLAS's sm_50 kernels evidently use the same
+  ascending-k FMA chain per element.
+- The golden case below is the exception (T = 8, hs = 8). There cuBLAS
+  presumably chooses a different algorithm.
+
+**The failure.** `test_golden` `tiny_untied_x10`, float causal builds only:
+gradient rel-L2 1.08e-4 (h1.ln1_g), 1.04e-4 (h1.ln1_b), 1.08e-4
+(h1.qkv_w) and 1.03e-4 (h1.qkv_b), against 1e-4. The AdamW ×5 variant
+fails its grad-norm check at 1.7e-4.
+- **Context:** the cuBLAS build reads 3.98e-5 and serial 5.7e-6. The double
+  causal build matches the float64 golden to 7.3e-14.
+- **Diagnosis.** No defect; float rounding in the causal GEMM, amplified by
+  this deliberately ill-conditioned case (the B4 entry already called it the
+  tightest margin, 2.5× under cuBLAS). Experiments, each restored with
+  `git checkout` and `touch`, then rebuilt from scratch:
+  - per-BK partial sums: 1.08e-4, unchanged (at T = 8 every dot product
+    fits in one k step);
+  - descending k: 9.31e-5;
+  - even/odd two accumulators: 6.79e-5;
+  - double accumulation: 5.44e-5.
+
+  Equally valid summation orders thus move the result between 0.68× and
+  1.08× of the tolerance, and double accumulation brings it near cuBLAS.
+  The remaining 4–5e-5 is shared with the cublas build (float storage,
+  shared kernels).
+- **Options considered:**
+  1. record the failure and leave M3.6 open;
+  2. the two-accumulator order (rejected: chosen by trial to pass, with a
+     thin 1.47× margin that another GPU or compiler could lose);
+  3. a causal-only tolerance for this case (needs team approval);
+  4. double accumulation (5.44e-5; FP64 runs at about 1/32 rate on
+     Maxwell, so it likely cancels causal mode's gain; not measured).
+
+**Decision (user, 2026-12-04): option 1.**
+- No kernel, test or tolerance change.
+- M3.6 stays open with this one known failure in the float causal builds.
+- `ATTENTION=cublas` stays the default, and its suite passes 39/39.
+- The README states the known failure.
+- **Option 3** stays available as a proposal for the T-M5 discussion: if
+  the team picks causal for the cluster, it decides then between a
+  causal-only tolerance on `tiny_untied_x10` (for example 2e-4, with this
+  evidence) and a kernel change.
+- The MPI Complete gate item "M3.5 and M3.6 verified on a GPU" stays open.
+
+**Measurement** (rebuilt from scratch at `3b4f7bc`, A-B-A; details in
+`docs/PROFILE_CUDA.md`, M3.6):
+- **Rows:** `bench/cuda_m36_W-{A,B}.csv`, `bench/cuda_causal_W-{A,B}.csv`
+  and `bench/cuda_m36-repeat_W-{A,B}.csv`.
+- **Medians:**
+
+  | Workload | cublas | causal | repeat (cublas) |
+  |---|---|---|---|
+  | W-A | 171.971 | 157.240 | 171.826 ms |
+  | W-B | 452.784 | 406.166 | 452.711 ms |
+
+  That is 1.09× and 1.11× for causal.
+- **Speedup over serial** (`scripts/speedup.sh` against
+  `bench/serial_i7-6820HQ-performance`): W-A 21.9× (cublas) / 23.9×
+  (causal), W-B 24.3× / 27.0×.
+- **Discarded rows:** a first set of rows measured at `9663525` was deleted
+  before commit, because that commit left the branch history. Its numbers
+  are not quoted.
+
+**Status:** V3 reached for every M3.6 check except the known `test_golden`
+failure above. Left open by decision.

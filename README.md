@@ -236,8 +236,8 @@ make clean               # remove build/, bin/, dist/
   CUDA timings use full-tile attention (cuBLAS; B4.1) unless stated
   otherwise.
 
-  - **Causal-tile attention build** (M3.6, `ROADMAP_MPI.md` D-M17; compiled
-    in the container, NOT YET RUN ON A GPU): `ATTENTION=causal` makes
+  - **Causal-tile attention build** (M3.6, `ROADMAP_MPI.md` D-M17; run on
+    the M2000M, with one known test failure, below): `ATTENTION=causal` makes
     `attention_forward/backward` use the B6.3 causal-tile products, which
     skip the work above the causal diagonal, instead of cuBLAS. It is a
     compile-time option of the CUDA builds with its own directories:
@@ -252,8 +252,16 @@ make clean               # remove build/, bin/, dist/
       mode, T-M5). `ATTENTION=causal` with `BACKEND=cpu` stops make with
       one message: serial attention is already triangular.
     - The `test`, `sanitize`, `test-mpi` and `equiv` targets accept the
-      same variable; their GPU runs are pending (M3.6 V3). The equiv
-      output of the causal build goes to `runs/equiv-causal/`.
+      same variable. The equiv output of the causal build goes to
+      `runs/equiv-causal/`.
+    - **Known failure (float builds only).** In `make BACKEND=cuda
+      ATTENTION=causal test`, `test_golden` fails its ×10 stress case
+      `tiny_untied_x10`: gradient rel-L2 1.08e-4 against 1e-4. Float rounding
+      in the causal GEMM causes it, not a bug (`docs/DECISIONS.md`, M3.6). The
+      double build and every other test pass. The team decides with T-M5
+      (`docs/DECISIONS.md`).
+    - On the M2000M it is 1.09× faster than cuBLAS on W-A and 1.11× on W-B
+      (`docs/PROFILE_CUDA.md`, M3.6).
     - Manifests and eval/samples headers record the mode in their build
       line (`... mode=release attention=causal`).
     - Bench rows have version `cuda_causal` / `mpi_cuda_causal`. `bench`
