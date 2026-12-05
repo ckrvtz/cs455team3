@@ -172,13 +172,16 @@ if [ -n "$HOSTFILE" ]; then
     for i in "${!_hosts[@]}"; do if is_this_host "${_hosts[i]}"; then _self=$i; break; fi; done
     [ "$_self" -ge 0 ] || die "this machine ($(hostname 2>/dev/null)) is not listed in HOSTFILE=$HOSTFILE: run the jobs on a listed node (rank 0 runs here and writes the run files)"
     # This node first (rank 0 and the run files stay here), then the others
-    # in the listed order, NODES lines in all.
+    # in the listed order, NODES lines in all. awk reads all of its input and
+    # counts the lines itself: a reader that stops early (head -n 0, awk's
+    # exit) would SIGPIPE the writer, which set -o pipefail turns into a job
+    # failure (exit 141; M5.2).
     JOB_HOSTFILE=$(mktemp "${TMPDIR:-/tmp}/tslm-hostfile.XXXXXX")
     trap 'rm -f "$JOB_HOSTFILE"' EXIT
-    {
-        sed -e 's/#.*//' "$HOSTFILE" | awk -v h="${_hosts[_self]}" 'NF && $1 == h { print; exit }'
-        sed -e 's/#.*//' "$HOSTFILE" | awk -v h="${_hosts[_self]}" 'NF && $1 != h' | head -n $((NODES - 1))
-    } > "$JOB_HOSTFILE"
+    sed -e 's/#.*//' "$HOSTFILE" | awk -v h="${_hosts[_self]}" -v n=$((NODES - 1)) '
+        NF && $1 == h && !self { self = $0 }
+        NF && $1 != h && c < n { other[++c] = $0 }
+        END { print self; for (i = 1; i <= c; i++) print other[i] }' > "$JOB_HOSTFILE"
     export MPI_LOCAL_CLUSTER=1
     unset _hosts _self i
 fi
