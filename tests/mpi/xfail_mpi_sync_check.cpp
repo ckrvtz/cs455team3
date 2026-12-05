@@ -32,8 +32,12 @@ MPI_TEST_REQUIRE(comm_size() >= 2);
 MPI_TEST_CASE(perturbed_last_rank_is_caught) {
     const std::string tag = "np" + std::to_string(comm_size());
     const std::string data = test::tmp_dir() + "/xfail_sync_tokens_" + tag + ".bin";
-    if (comm_rank() == 0) {  // 1 + 8*30 periodic tokens, vocab 32
-        const uint64_t n = 1 + 8 * 30;
+    if (comm_rank() == 0) {
+        // Periodic tokens, vocab 32: 30 chunks of T = 8, or as many as
+        // validation needs (val_batches 2 x batch_size 2 x world) when that is
+        // more, so the run also starts at world 8 (M5.2).
+        const uint64_t need = uint64_t(2) * 2 * uint64_t(comm_size());
+        const uint64_t n = 1 + 8 * (need > 30 ? need : 30);
         std::FILE* f = std::fopen(data.c_str(), "wb");
         CHECK(f, "cannot write %s", data.c_str());
         TokenFileHeader h;

@@ -1,8 +1,9 @@
 // test_mpi_train.cpp: train_run across ranks (ROADMAP_MPI.md §6.2), run by
-// `make COMM=mpi test-mpi` at np 2 and 4.
+// `make COMM=mpi test-mpi` (np 2 and 4 by default; the cluster also runs np 8).
 //
-// The §6.2 cases, on the mpi_train_util.h fixture (tiny model, 241-token
-// periodic stream, batch_size 2 per rank, 20 steps):
+// The §6.2 cases, on the mpi_train_util.h fixture (tiny model, periodic
+// stream of 241 tokens up to world 7 and more from world 8, batch_size 2 per
+// rank, 20 steps):
 //   (1) determinism (D-M10, M2.2): two identical runs give identical log.csv
 //       values (timing columns excluded) and identical final checkpoints.
 //   (2) rank agreement (D-M11, M1.4): with sync_check_every = 1 params agree

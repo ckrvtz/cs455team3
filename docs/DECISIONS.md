@@ -6765,3 +6765,54 @@ in runs that were not benchmarks; M5.4 measures timings.
 **Status:** M5.3's DoD is met. The §10 protocol passed in every
 configuration the cluster can run, and the numbers are above. Verification
 level V4.
+
+## 2026-12-05: The multi-rank test fixtures now run at world 8; summary of the M5.2 fixes
+
+**What:** the M5.2 entry found that four multi-rank programs aborted at
+np 8: `test_mpi_train`, `test_mpi_resume`, `xfail_mpi_data_hash` and
+`xfail_mpi_sync_check`. Their generated token files had 30 chunks of T = 8,
+but validation at world 8 needs `val_batches × batch_size × world` =
+2 × 2 × 8 = 32 chunks.
+- **The fix (a test change only):** each fixture file now holds
+  `max(30, val_batches × batch_size × world)` chunks.
+  - In `tests/mpi/mpi_train_util.h`, the new `fixture_chunks()` serves
+    `tokens_file()`, which `test_mpi_train` and `test_mpi_resume` use.
+  - The two xfail programs have their own writers, with the same formula.
+  - Worlds up to 7 keep the old 241-token, 30-chunk files byte for byte,
+    so the np 2 and np 4 results recorded so far are unaffected.
+- **Alternative not taken:** refusing world > 4 as an unsupported
+  configuration. The fix makes world 8, the cluster's largest CPU world,
+  testable instead.
+- **Unchanged:** no source file under `src/`, no tolerance and no test
+  expectation.
+
+**Verified on the M2000M machine** (node a of the cluster, own checkout;
+container-style local launch with oversubscription, so V2-equivalent, no
+timings):
+
+| Command | Result |
+|---|---|
+| `make COMM=mpi test-mpi MPI_TEST_NP="2 4 8"` | 27 passed, 0 failed (M5.2: 23 passed, 4 failed) |
+| the same at np 8 with `fixture_chunks()` mutated back to a fixed 30 (then restored and touched) | 7 passed, 2 failed: `test_mpi_train`, `test_mpi_resume` abort as before |
+| `make test` / `make COMM=mpi test` | 36/36 / 36/36 |
+| `make BACKEND=cuda COMM=mpi test-mpi MPI_TEST_NP=2` (two ranks sharing the GPU) | 11 passed, 0 failed |
+
+The xfail programs at np 8 now fail for the intended reason:
+- `xfail_mpi_sync_check` on `CHECK failed: hash_of(r) == hash_of(0)`;
+- `xfail_mpi_data_hash` on `CHECK failed: tc.allow_data_change == 1`.
+
+Neither fails on the old chunk check any more.
+
+**Summary of the fixes found by M5.2:**
+
+| Commit | File(s) | Problem | Fix | Verified |
+|---|---|---|---|---|
+| `890a31d` | `scripts/slurm/common.sh` | every one-node hostfile job died at start-up with exit 141 (`head -n 0` broke a pipe under `set -o pipefail`) | one `awk` reads all of its input and counts the lines | node a: 300/300 at each of NODES=1 and 2, the old code 300/300 failures at NODES=1; then every M5.2/M5.3 job |
+| `ce9311d` | `scripts/slurm/test.sbatch`, `scripts/slurm/README.md` | one-node jobs on a one-GPU node ran the CUDA multi-rank suite at np 1, which every program refuses | the step is reported as SKIPPED with the reason; it runs in the NODES=2 job | stub `make` at NODES=1/2; the M5.2 jobs |
+| this entry's commit | `tests/mpi/mpi_train_util.h`, `tests/mpi/test_mpi_train.cpp` (comment), `tests/mpi/xfail_mpi_data_hash.cpp`, `tests/mpi/xfail_mpi_sync_check.cpp` | four multi-rank programs aborted at np 8 (fixture too small) | fixture sized by the world size | the table above |
+
+**Still open:**
+- Re-verify the three in the development container (V2).
+- Run the np 8 suite on the cluster across both nodes:
+  `NODES=2 NP=8 MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch`.
+  NOT RUN ON THE CLUSTER for this fix.

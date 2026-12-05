@@ -4,9 +4,16 @@
 //
 //   gather_world(x)      every rank's x at its own slot, summed over ranks
 //   world_tag()          "np<world>", so np 2 and np 4 runs use separate files
-//   tokens_file(prefix)  rank 0 writes a 241-token periodic stream (vocab 32;
-//                        30 chunks of T = 8) into TSLM_TEST_TMPDIR; a barrier
-//                        keeps the others from opening it early
+//   fixture_chunks(vb, B) chunks of T = 8 in a fixture token file: 30, or
+//                        vb * B * world when that is more, so validation's
+//                        vb global batches fit at every world size (30 is
+//                        enough up to world 7 with vb = B = 2; world 8 needs
+//                        32; M5.2). Worlds up to 7 keep the 30-chunk file
+//   tokens_file(prefix)  rank 0 writes a periodic stream of 1 + 8 *
+//                        fixture_chunks(2, 2) tokens (vocab 32; 241 tokens,
+//                        30 chunks of T = 8, up to world 7) into
+//                        TSLM_TEST_TMPDIR; a barrier keeps the others from
+//                        opening it early
 //   tiny_config(prefix, run)  V=32, C=16, one layer, B = 2 per rank, T = 8,
 //                        20 steps, out_dir TSLM_TEST_TMPDIR/<prefix>_runs
 //   det_columns(log)     log.csv without the timing columns (step,
@@ -52,10 +59,15 @@ inline std::vector<double> gather_world(double mine) {
 
 inline std::string world_tag() { return "np" + std::to_string(comm_size()); }
 
+inline uint64_t fixture_chunks(int val_batches, int batch_size) {
+    const uint64_t need = uint64_t(val_batches) * uint64_t(batch_size) * uint64_t(comm_size());
+    return need > 30 ? need : 30;
+}
+
 inline std::string tokens_file(const std::string& prefix) {
     const std::string path = test::tmp_dir() + "/" + prefix + "_tokens_" + world_tag() + ".bin";
     if (comm_rank() == 0) {
-        const uint64_t n = 1 + 8 * 30;
+        const uint64_t n = 1 + 8 * fixture_chunks(2, 2);  // tiny_config: val_batches 2, batch_size 2
         std::FILE* f = std::fopen(path.c_str(), "wb");
         CHECK(f, "cannot write %s", path.c_str());
         TokenFileHeader h;
