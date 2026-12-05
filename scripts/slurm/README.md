@@ -259,7 +259,8 @@ jobs. In `cluster.env`:
 
 The survey also probes the other nodes over ssh and launch-tests `mpirun`
 across them (`SURVEY_MPIRUN_FLAGS` adds launcher flags before
-`cluster.env` exists):
+`cluster.env` exists). `scripts/slurm/CLUSTER_INFO.md` §3 has the full
+steps for the team's cluster:
 
 ```bash
 bash scripts/slurm/survey.sh --hostfile scripts/slurm/hostfile > runs/survey.txt
@@ -276,7 +277,9 @@ root:
 - **Launch flags.** Launches never add `--oversubscribe`, and they forward
   the `TSLM_*` variables (`-x`) to the remote ranks.
 - **Time budget.** There is no job time limit: `train.sbatch` needs
-  `JOB_MINUTES` (or `TRAIN_MINUTES`). `TRAIN_AUTO_REQUEUE` does nothing.
+  `JOB_MINUTES` (or `TRAIN_MINUTES`), and every launch still gets a
+  timeout (`LAUNCH_TIMEOUT`, default 3600 s). `TRAIN_AUTO_REQUEUE` does
+  nothing.
 - **Bench output.** `bench.sbatch` writes to `bench/` as on a Slurm
   cluster.
 
@@ -293,14 +296,10 @@ NODES=2 NP=8 JOB_MINUTES=120 TRAIN_CONFIG=configs/small.cfg bash scripts/slurm/t
 These have not been run on the cluster. Only `test.sbatch` (`NODES=1`) and
 the survey were dry-run in the container, with a one-node hostfile.
 
-Cross-node runs need the requirements in `scripts/slurm/CLUSTER_INFO.md` §2:
-- the checkout, binaries, data and `RUNS_DIR` at the same path on every
-  node, on a shared filesystem;
-- matching driver, CUDA, GCC and OpenMPI versions;
-- OpenMPI's daemon on the non-interactive ssh PATH (or `--prefix` in
-  `LAUNCHER_FLAGS`);
-- a firewall that lets the nodes connect;
-- MPI kept on the LAN interface.
+Cross-node runs have prerequisites: a shared filesystem at the same path,
+matching software, OpenMPI reachable over ssh, the firewall and the network
+interface. `scripts/slurm/CLUSTER_INFO.md` §2 lists them, with the checks
+for each.
 
 The job header prints the node names: never paste it whole (section 5).
 

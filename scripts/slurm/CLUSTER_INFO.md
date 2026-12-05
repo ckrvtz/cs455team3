@@ -36,21 +36,11 @@ nodes is not known yet. The survey shows each node's versions.
 
 ### Launching: hostfile mode, no scheduler
 
-- **Hostfile mode.** `cluster.env` sets `LAUNCHER="mpirun"` and
-  `HOSTFILE="scripts/slurm/hostfile"`. The hostfile is an OpenMPI hostfile
-  with one line per node, `<host> slots=4`, using the names in `/etc/hosts`.
-  `PARTITION_CPU`, `PARTITION_GPU`, `ACCOUNT`, `QOS` and `GPU_GRES` are `""`.
-- **Running a job.** Run the jobs with `bash`, not `sbatch`, on either node
-  (`scripts/slurm/README.md`, "Cluster without Slurm"):
-  - `NODES` (1 or 2) and `NP` choose the geometry;
-  - the node you run on hosts rank 0 and the run files;
-  - `common.sh` writes a per-job hostfile with this node first.
-- **Time limits.** There is no job time limit. `train.sbatch` takes
-  `JOB_MINUTES` (or `TRAIN_MINUTES`), and every launch gets a timeout
-  (`LAUNCH_TIMEOUT`, default 3600 s).
-- **Oversubscription.** Hostfile mode never adds `--oversubscribe`, so a
-  launch that asks for more ranks than slots fails instead of running
-  oversubscribed.
+The jobs run in hostfile mode, as `scripts/slurm/README.md` section 6
+describes. For this cluster:
+- `scripts/slurm/hostfile` has two lines, `<host> slots=4`, with the names
+  from `/etc/hosts`;
+- `NODES` is 1 or 2, and either laptop can start a job.
 
 ### Ranks and geometry
 
