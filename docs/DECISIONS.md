@@ -6051,6 +6051,12 @@ choice), and it would add daemons, MUNGE and root administration.
   - `COMM=mpi test` 36/36;
   - `COMM=mpi REAL=double test` 36/36;
   - `test-mpi` at np 2 and 4 with `--hostfile`: 18/18.
+- **Regression, the existing non-hostfile dry run:** `CLUSTER_ENV=scripts/slurm/cluster.env.local NP=2 TEST_SET=cpu bash scripts/slurm/test.sbatch` passed 4 steps, 0 failed (36/36, 36/36, 36/36, `test-mpi` np 2 9/9).
+- **`survey.sh --hostfile`** with this container and a nonexistent second node (`SURVEY_TIMEOUT=20`):
+  - exit 0, with every section present;
+  - the unreachable node appears as `<node2>` with "password-less ssh to this node failed", and the cross-node `mpirun` launches fail with that reason;
+  - neither host name appears in the report;
+  - the new OS, interface and firewall sections print, or report the tool missing.
 - **Unit check of `bench.sbatch` `nodes_for`:** `mpi_cuda` np 2 uses 2 nodes on a 2-node job and 1 node on a 1-node job; `mpi` np 8 at 4 tasks per node uses 2 nodes.
 
 No timings were recorded. Cross-node behaviour (ssh launch, shared
