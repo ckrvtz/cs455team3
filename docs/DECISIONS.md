@@ -5987,3 +5987,72 @@ header. Old checkpoints load and resume in every build.
 **Cluster use (M5.6).** Node-local staging copies the data to a new path in
 each job. The hash is of the content, so those resumes pass, and a job
 pointed at the wrong `DATA_DIR` stops at start-up instead of training on it.
+
+## 2026-12-05: The cluster is two laptops without Slurm: hostfile mode (M5.1 prep); NOT RUN ON THE CLUSTER
+
+**Reported by the user (unverified until the M5.1 survey):**
+- two laptops on one LAN, each with an Intel i7-6820HQ, a Quadro M2000M and Fedora 44;
+- no scheduler;
+- a password-less MPI account, the same on both machines, reachable by ssh in both directions;
+- identical `/etc/hosts` files.
+
+The facts, and what each one means for operation, are in
+`docs/CLUSTER_INFO.md`. Host names and the account name stay out of the
+repository (CLAUDE.md §1.7): they go in `scripts/slurm/hostfile` and
+`cluster.env`, both gitignored.
+
+**Decision (user, 2026-12-05): stay with hostfile mode, no Slurm.** Slurm could
+be installed on the two machines. It would not remove any cross-node
+requirement (shared filesystem, matching software, firewall, interface
+choice), and it would add daemons, MUNGE and root administration.
+
+**Changes (`scripts/slurm/`, `scripts/mpi_local.sh`):**
+- **`cluster.env`:**
+  - new parameter `HOSTFILE`: an OpenMPI hostfile, `""` on a Slurm cluster;
+  - the Slurm-only parameters are `""` in hostfile mode;
+  - `CORES_PER_NODE` and `GPUS_PER_NODE` are now validated.
+- **`common.sh`, hostfile mode:**
+  - requires `LAUNCHER=mpirun`, and that this node is listed in the hostfile;
+  - `NODES` (default 1) and `NP` (default `CORES_PER_NODE` × `NODES`) give the geometry;
+  - writes a per-job hostfile with this node first, so rank 0 and the run files stay here; it is removed when the job exits;
+  - every `mpirun_flags` result carries `--hostfile` with that file;
+  - `stage_data` copies to each node with one mpirun rank per node;
+  - new `cluster_job` helper; the job header shows the hostfile geometry.
+- **`mpi_local.sh`:** with `MPI_LOCAL_CLUSTER=1` (exported by `common.sh` in hostfile mode):
+  - no `--oversubscribe`, so a launch beyond the slots fails;
+  - every set `TSLM_*` variable and `NVIDIA_TF32_OVERRIDE` is forwarded with `-x`. Ranks launched over ssh do not inherit the environment, and the multi-rank tests need `TSLM_TEST_TMPDIR` on every rank.
+- **Job bodies:** fixes for CUDA + MPI on more than one node, which apply under Slurm too. ROADMAP_MPI §4.7 expected only `launch` and the job header to change, so these are recorded here.
+  - `test.sbatch` and `equiv.sbatch`: the default CUDA world size is the GPUs on this node × the job's nodes (it was the GPUs on this node).
+  - `bench.sbatch`:
+    - packed CUDA ranks take one GPU each per node, capped at the job's nodes (it packed by the job's tasks per node, which put 2 CUDA ranks on one GPU);
+    - in hostfile mode, output goes to `bench/`.
+  - `train.sbatch`: `mpi_cuda` defaults to one rank per GPU of the job's nodes, spread evenly over them.
+- **`survey.sh --hostfile FILE`:**
+  - per-node ssh probes: OS, CPU, GPU, tools on the non-interactive PATH, OpenMPI, firewalld, SELinux, the repository at the same path and commit, NTP, and the clock offset;
+  - cross-node `mpirun`: `hostname`, `test_mpi_comm` at np 2 with one rank per node, and the shared-directory probe;
+  - new sections: OS, network interfaces (name, state, speed, no addresses), firewall and SELinux;
+  - redaction also covers the hostfile's node names and IPv4 addresses;
+  - `SURVEY_MPIRUN_FLAGS` passes launcher flags.
+- **`.gitignore`:** `/scripts/slurm/hostfile`.
+
+**Verification (container: Xeon, 4 cores, OpenMPI 4.1.6; V2 on one node only):**
+- **Lint:** `bash -n` and `shellcheck -x` are clean on every changed script.
+- **`common.sh` in hostfile mode,** with test hostfiles:
+  - `NODES=2` gives the per-job hostfile in the order this node, then the other;
+  - spread gives `--map-by node`; `ppr 4 2` gives `--map-by ppr:2:node`;
+  - `NODES=3` with 2 listed hosts stops with "NODES=3 but HOSTFILE lists 2 host(s)";
+  - a hostfile that does not list this machine stops with a message;
+  - the per-job hostfile is removed when the job exits.
+- **`mpi_local.sh`:**
+  - the launch line is `mpirun --tag-output -x TSLM_PROBE --hostfile <job hostfile> -np 2 ...`, and both ranks print `TSLM_PROBE=xyz`;
+  - np 5 against `slots=4` fails with "not enough slots", with no oversubscription.
+- **`CLUSTER_ENV=<one-node hostfile env> NODES=1 NP=4 TEST_SET=cpu bash scripts/slurm/test.sbatch`:** 4 steps passed, 0 failed:
+  - `make test` 36/36;
+  - `COMM=mpi test` 36/36;
+  - `COMM=mpi REAL=double test` 36/36;
+  - `test-mpi` at np 2 and 4 with `--hostfile`: 18/18.
+- **Unit check of `bench.sbatch` `nodes_for`:** `mpi_cuda` np 2 uses 2 nodes on a 2-node job and 1 node on a 1-node job; `mpi` np 8 at 4 tasks per node uses 2 nodes.
+
+No timings were recorded. Cross-node behaviour (ssh launch, shared
+filesystem, firewall) cannot be exercised in the container. NOT RUN ON THE
+CLUSTER; the M5.1 survey with `--hostfile` is the first step there.

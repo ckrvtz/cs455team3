@@ -21,7 +21,7 @@ NOT RUN ON THE CLUSTER.
 | GPU | NVIDIA Quadro M2000M on both (Maxwell, compute capability 5.0 → `CUDA_ARCH=sm_50`, 4 GB) | `nvidia-smi` query on each node | pending |
 | OS | Fedora 44 on both | `/etc/os-release` on each node | pending |
 | Network | the two machines on one LAN | interface names, state and link speed; cross-node `mpirun` | pending |
-| Scheduler | none: plain `mpirun` over ssh (no Slurm) | `sinfo` absent; the jobs run in hostfile mode | pending |
+| Scheduler | none: plain `mpirun` over ssh. Decided 2026-12-05: stay with hostfile mode, no Slurm (DECISIONS) | `sinfo` absent; the jobs run in hostfile mode | pending |
 | Account | a password-less MPI account, the same on both machines, with ssh in both directions | `ssh -o BatchMode=yes` to every node | pending |
 | Name resolution | identical `/etc/hosts` on both machines | the hostfile's names resolve on both nodes (the cross-node launch) | pending |
 | Software | freely available tooling may be installed where missing | per-node probe: nvcc, g++, OpenMPI, firewalld | pending |
