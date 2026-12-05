@@ -6876,3 +6876,43 @@ OpenMPI 4.1.6; np 8 oversubscribed, so no timings):**
 - Run the np 8 suite on the cluster across both nodes:
   `NODES=2 NP=8 MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch`.
   NOT RUN ON THE CLUSTER for this fix.
+
+## 2026-12-05: T-M3 decided: the official scaling grid (TEAM DECISION)
+
+**Decision (confirmed by the user for the team, 2026-12-05):** the
+proposed T-M3 default is adopted unchanged. It is restated for the
+two-laptop cluster, as the M5.1-era hostfile entry asked:
+
+| | CPU (`mpi`) | GPU (`mpi_cuda`) |
+|---|---|---|
+| Strong scaling: gB = 32 for W-A and W-B, B = 32 / world | world 1, 2, 4, 8 (B = 32, 16, 8, 4) | world 1, 2 (B = 32, 16) |
+| Weak scaling: B = 32 per rank, gB = 32 × world | up to world 8 | up to world 2 |
+
+- **"The largest allocation the cluster grants"** is fixed here at 8 CPU
+  ranks (2 nodes × 4 physical cores; the cluster jobs never oversubscribe
+  the hyperthreads) or 2 GPU ranks (one per node, D-M13). World 8 always
+  spans both nodes, over the 100 Mb/s link.
+- `bench.sbatch`'s defaults already produce this grid (BENCH_NPS: powers of
+  two up to the job's tasks or GPUs; strong scaling skips sizes that do not
+  divide 32). No script change is needed.
+- `ROADMAP_MPI.md` §3 now lists T-M3 as decided. CLAUDE.md's list of open
+  team questions is updated to T-M4 and T-M5.
+
+**Facts checked before adopting:**
+- **Strong scaling:** 32 divides by every world size, and M5.3 passed the
+  §10 equivalence at np 2, 4, 8 (CPU) and np 2 (GPU) on this cluster.
+- **GPU weak scaling:** each GPU holds W-B (`base`) at batch 32. Phase B
+  benchmarked it on this M2000M (`bench/cuda_m36_W-B.csv`).
+- **CPU weak scaling memory**, 4 ranks per node at batch 32. One serial
+  rank measured on node a (`/usr/bin/time -v`, one training step plus one
+  validation batch, not a benchmark):
+  - `base`: 2,126,564 KB peak resident, activation arena 1962.1 MB;
+  - `small`: 1,312,192 KB peak resident, activation arena 1241.8 MB.
+
+  W-B weak scaling at world 8 therefore needs about 8.5 GB per node. Node b
+  (31 GiB) has ample room. Node a (15 GiB; about 9 GiB available with the
+  desktop session and a test job running) fits, with little to spare:
+  nothing else large may run on node a during that benchmark.
+
+**Still open:** T-M4 (M5.6) and T-M5 (decided from M5.4's measurements;
+the causal-mode `make equiv` on the cluster is still to run for it).

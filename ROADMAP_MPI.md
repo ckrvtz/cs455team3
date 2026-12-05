@@ -37,9 +37,10 @@ commit `e20ad74`.
   before the cluster runs: a faster bit-exact `embedding_backward` (D-M16,
   M3.5) and the B6.3 causal-tile attention as a compile-time build option
   (D-M17, M3.6);
-- **still open:** the official scaling grid (T-M3), the large-dataset
-  preset and token budget (T-M4), and which attention mode the cluster runs
-  use by default (T-M5), to be decided by the team.
+- **decided 2026-12-05:** the official scaling grid (T-M3);
+- **still open:** the large-dataset preset and token budget (T-M4), and
+  which attention mode the cluster runs use by default (T-M5), to be decided
+  by the team.
 
 **The cluster is not available while this phase is written.** The phase is
 therefore split in two (§0, §8):
@@ -258,6 +259,12 @@ Phase M does not depend on their timing results, but:
 | T-M1 | Approve the `comm_local_rank()` contract addition (D-M5)? | **Approved.** M0.2 makes the change and records it in DECISIONS (date, change, reason, impact on all four builds). For the cluster runs the team expects **one GPU per rank** (D-M13); more ranks per GPU only if gains are expected (§3.1: none are). |
 | T-M2 | May the dev container install OpenMPI 4.1.6 from apt, and may the environment's setup script do so for future sessions (M0.1)? | **Approved**, for both the container and the environment setup script. OpenMPI is already in the expected library set (CLAUDE.md §1.4). |
 
+### Decided by the team, 2026-12-05 (TEAM DECISION)
+
+| ID | Question | Decision |
+|---|---|---|
+| T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | **Adopted as proposed**, stated for the two-laptop cluster (M5.1). **Strong scaling:** gB = 32 for W-A and W-B, B = 32/world, CPU (`mpi`) world ∈ {1, 2, 4, 8} and GPU (`mpi_cuda`) world ∈ {1, 2}. **Weak scaling:** B = 32 per rank up to the largest world the cluster holds, 8 CPU ranks (2 nodes × 4 cores, no oversubscription) or 2 GPU ranks (one per node, D-M13). World 8 always spans both nodes (100 Mb/s link). DECISIONS, 2026-12-05. |
+
 ### Still open (TEAM DECISION pending)
 
 These remain open until the team discusses them. No task may fix them on its
@@ -267,7 +274,6 @@ M5.4 measures both attention modes for T-M5, which is decided before M5.5.
 
 | ID | Question | Default proposed for the discussion |
 |---|---|---|
-| T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | gB = 32 for W-A/W-B (B = 32/world, world ∈ {1, 2, 4, 8}); weak scaling at B = 32 per rank up to the largest allocation the cluster grants. |
 | T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | The largest preset whose run fits the allocation at the full train set for at least one epoch, from step times measured after M5.1. |
 | T-M5 | Which attention mode (D-M17: `ATTENTION=cublas` or `causal`) do the cluster CUDA runs use by default (M5.5, M5.6, and the main ablation table)? | Decided from M5.4, which measures both modes on the cluster GPU: `causal` if it is faster there at the presets being run and `make equiv` passes in that mode; otherwise `cublas`. The other mode is still reported as a supplementary row. |
 

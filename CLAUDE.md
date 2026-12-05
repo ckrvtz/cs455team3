@@ -3,7 +3,7 @@
 Project: TinyStories small-scale transformer language model, trained in four modes (serial, CUDA, serial+MPI, CUDA+MPI). Current phase: **Phase M, data-parallel training with OpenMPI** (`ROADMAP_MPI.md`), merging the former Phases C (serial + MPI) and D (CUDA + MPI). Phase A (serial) is complete (P5.3 Serial Complete gate signed off 2026-12-03). Phase B (CUDA, single GPU) is complete (CUDA Complete gate signed off 2026-12-04; the two-rater scores of the B6.5 samples are still pending).
 
 Read this file fully at the start of every session. Then read the relevant section of the roadmap for the task you were given:
-- **Phase M tasks** (`M0.1` ... `M5.7`): `ROADMAP_MPI.md`. Its §3 holds the decisions (D-M1 ... D-M17), the team decisions (T-M1, T-M2) and the team questions still open (T-M3 ... T-M5); §0 defines the verification levels V0–V4; §9 says which tasks may start before the CUDA Complete gate.
+- **Phase M tasks** (`M0.1` ... `M5.7`): `ROADMAP_MPI.md`. Its §3 holds the decisions (D-M1 ... D-M17), the team decisions (T-M1 ... T-M3) and the team questions still open (T-M4, T-M5); §0 defines the verification levels V0–V4; §9 says which tasks may start before the CUDA Complete gate.
 - **Phase B tasks** (`B0.1` ... `B7.2`): `ROADMAP_CUDA.md`. Its §3 holds the team decisions (D-B1 ... D-B12).
 - **Phase A tasks** (`P*.*`) and every contract (§2, §4, §6, §8, §9, §10, §12): `ROADMAP.md`. It remains the base specification.
 - **Per-kernel requirements:** `docs/HANDOFF.md`.
