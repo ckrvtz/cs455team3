@@ -6852,8 +6852,27 @@ Neither fails on the old chunk check any more.
 | `ce9311d` | `scripts/slurm/test.sbatch`, `scripts/slurm/README.md` | one-node jobs on a one-GPU node ran the CUDA multi-rank suite at np 1, which every program refuses | the step is reported as SKIPPED with the reason; it runs in the NODES=2 job | stub `make` at NODES=1/2; the M5.2 jobs |
 | this entry's commit | `tests/mpi/mpi_train_util.h`, `tests/mpi/test_mpi_train.cpp` (comment), `tests/mpi/xfail_mpi_data_hash.cpp`, `tests/mpi/xfail_mpi_sync_check.cpp` | four multi-rank programs aborted at np 8 (fixture too small) | fixture sized by the world size | the table above |
 
+**Container re-verification (2026-12-05, at `c056f9d`; Xeon, 4 cores,
+OpenMPI 4.1.6; np 8 oversubscribed, so no timings):**
+- **`890a31d` and `ce9311d`:** see the M5.2 entry's container re-check.
+- **The np 8 fixture fix:**
+
+  | Command | Result |
+  |---|---|
+  | `make COMM=mpi test-mpi MPI_TEST_NP="2 4 8"` | 27 passed, 0 failed |
+  | `make COMM=mpi REAL=double test-mpi MPI_TEST_NP="2 4 8"` | 27 passed, 0 failed |
+  | `make test` / `make COMM=mpi test` | 36/36 / 36/36 |
+  | `fixture_chunks()` mutated to return 30, `make COMM=mpi test-mpi MPI_TEST_NP=8` | 7 passed, 2 failed: `test_mpi_train` and `test_mpi_resume` abort on every rank with "val_batches=2 needs 32 chunks of T=8 at global batch 16; ... has 30" |
+  | restored and touched, the same command | 9 passed, 0 failed |
+
+  - The rebuilds of the changed tests had no compiler warnings. The
+    "warning:" lines in the logs are the tests' own runtime messages
+    (overwriting a run, a legacy checkpoint).
+  - At np 8 the xfail programs fail for the intended reasons, in both
+    builds: the data-hash mismatch, and the sync check on rank 7. No chunk
+    check fires.
+
 **Still open:**
-- Re-verify the three in the development container (V2).
 - Run the np 8 suite on the cluster across both nodes:
   `NODES=2 NP=8 MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch`.
   NOT RUN ON THE CLUSTER for this fix.
