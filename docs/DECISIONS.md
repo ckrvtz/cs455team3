@@ -6600,3 +6600,85 @@ ntp synchronized: yes
 clock: 1796434303.442553361
 clock offset vs this node: +0.440 s (ssh round trip 0.884 s)
 ```
+
+## 2026-12-04: M5.2 builds and test suites on the cluster (V4)
+
+**What:** M5.2 on the two-laptop cluster (M5.1 entry), in hostfile mode,
+as the MPI account in the shared checkout.
+- **Machine:** both nodes are an i7-6820HQ (4 cores) with a Quadro M2000M
+  (sm_50, 4 GB), driver 580.178.04.
+- **Toolchain:** nvcc 12.9.86 (build 36037853_0), g++ 16.2.1, Open MPI
+  5.0.9, launcher `mpirun`.
+- **Interconnect:** 100 Mb/s Ethernet, Cat6 crossover.
+- **Logs:** `runs/jobs/` in the shared checkout (not committed).
+
+**Two script bugs found and fixed** (each committed on its own):
+1. **`890a31d`, `common.sh`:** every one-node hostfile job died at start-up
+   with exit 141. `head -n 0` broke the pipe under `set -o pipefail`.
+   Checked on node a: 300/300 clean at each of NODES=1 and 2; the old code
+   failed 300/300 at NODES=1. **Not yet re-verified in the container.**
+2. **`ce9311d`, `test.sbatch`:** on a one-GPU node, a one-node job ran the
+   CUDA multi-rank suite at np 1, which every program refuses (9/11
+   "failed").
+   - The step is now reported as SKIPPED, with the reason, and runs in the
+     NODES=2 job. A hand-set `CUDA_MPI_TEST_NP` is still run.
+   - Checked with a stub `make`; the real runs are below.
+
+**build.sbatch** (`BUILD_SET=all`, on node a, at `890a31d`): **8 built,
+0 failed**, every configuration from clean and warning-free:
+- serial;
+- `COMM=mpi`;
+- `COMM=mpi REAL=double`;
+- `BACKEND=cuda`;
+- `BACKEND=cuda COMM=mpi`;
+- `BACKEND=cuda COMM=mpi REAL=double`;
+- `BACKEND=cuda ATTENTION=causal`;
+- `BACKEND=cuda COMM=mpi ATTENTION=causal`.
+
+The fix in `ce9311d` touches only the job script, not the sources.
+
+**test.sbatch** (at `ce9311d`; a, b = the two nodes):
+
+| Step | 1 node, a (`NODES=1 NP=4`) | 1 node, b (`NODES=1 NP=4`) | 2 nodes (`NODES=2 NP=8 MPI_TEST_NP="2 4 8"`) |
+|---|---|---|---|
+| `make test` (serial) | 36/36 | 36/36 | 36/36 |
+| `make COMM=mpi test` | 36/36 | 36/36 | 36/36 |
+| `make COMM=mpi REAL=double test` | 36/36 | 36/36 | 36/36 |
+| `make COMM=mpi test-mpi`, ranks packed | np 2 4: 18/18 | np 2 4: 18/18 | np 2 4 8: 23 passed, 4 failed (all at np 8; see below) |
+| `make COMM=mpi test-mpi`, spread across nodes (`--map-by node`) | n/a | n/a | np 2 4 8: 23 passed, 4 failed (all at np 8) |
+| `make BACKEND=cuda test` | 39/39 | 39/39 | 39/39 |
+| `make BACKEND=cuda COMM=mpi test` | 39/39 | 39/39 | 39/39 |
+| `make BACKEND=cuda COMM=mpi REAL=double test` | 39/39 | 39/39 | 39/39 |
+| `make BACKEND=cuda COMM=mpi test-mpi`, one rank per GPU, one per node | skipped (1 GPU) | skipped (1 GPU) | np 2: **11/11** |
+
+- **Suite (b) at np 2 and 4:** every program passes, packed and across
+  the nodes. The 23 passes are 18 at np 2/4, plus 5 programs at np 8.
+- **Times:** one-node job a: 21:31 to 21:52; one-node job b: 21:52 to
+  22:12; two-node job: 22:12 to 22:39.
+
+**World 8 is outside the multi-rank suite's range** (found, not fixed).
+At np 8, four programs abort (exit 134): `test_mpi_train`,
+`test_mpi_resume`, `xfail_mpi_data_hash` and `xfail_mpi_sync_check`.
+- **Cause:** the training loop's input check refuses to start, correctly:
+  `val_batches=2 needs 32 chunks of T=8 at global batch 16; ... has 30`.
+- The fixture token files these tests generate are sized for world ≤ 4,
+  the default `MPI_TEST_NP="2 4"` that M5.2 runs. 8 was added in this
+  session to try the largest CPU world (2 nodes × 4 cores).
+- **Proposed (the team decides):** size the fixture by the world size, or
+  have the programs refuse world > 4 as "unsupported configuration" (as
+  they do for world 1). Either is a test change, verified in the container
+  first.
+- The full 8-rank training path is exercised next by M5.3/M5.4, on the
+  real data.
+
+**TF32 check (D-M14):** not applicable, and confirmed off.
+- Both GPUs are compute capability 5.0; TF32 needs 8.0 or newer.
+- The cuBLAS handle is set to `CUBLAS_DEFAULT_MATH`
+  (`src/backend/backend_cuda.cu:69`).
+- `NVIDIA_TF32_OVERRIDE` is unset on both nodes.
+
+**Status:** M5.2's DoD is met at the suite's world sizes: real output
+recorded, failures fixed.
+- **V4** for all four builds and both suites, within one node and across
+  two; CUDA MPI at one rank per GPU.
+- **Open:** the container re-verification of `890a31d` and `ce9311d` (V2).
