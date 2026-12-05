@@ -130,12 +130,31 @@ mk() { run make "${MAKE_VARS[@]+"${MAKE_VARS[@]}"}" "$@"; }
 # ---- hostfile mode (a cluster without a scheduler) ---------------------------
 # The host names of a hostfile: the first word of each line, without comments.
 hostfile_hosts() { sed -e 's/#.*//' "$1" | awk 'NF { print $1 }'; }
-# True if host $1 names this machine.
+# This machine's IP addresses, space-separated with a leading and trailing
+# space.
+local_addrs() {
+    local a
+    a=$(hostname -I 2>/dev/null) || a=""
+    if command -v ip >/dev/null 2>&1; then
+        a="$a $(ip -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' | tr '\n' ' ')"
+    fi
+    echo " $a "
+}
+# True if host $1 names this machine: one of its host names, or a name that
+# resolves (getent, so /etc/hosts counts) to a loopback address or to one of
+# its own addresses. The second test matters when the hostfile uses the
+# /etc/hosts names and the machine's own hostname is something else (e.g.
+# Fedora's default "fedora").
 is_this_host() {
     case $1 in localhost|127.*|::1) return 0 ;; esac
-    local n
+    local n addrs ip
     for n in "$(hostname 2>/dev/null)" "$(hostname -s 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
         [ -n "$n" ] && [ "$1" = "$n" ] && return 0
+    done
+    addrs=$(local_addrs)
+    for ip in $(getent ahosts "$1" 2>/dev/null | awk '{ print $1 }' | sort -u); do
+        case $ip in 127.*|::1) return 0 ;; esac
+        [[ $addrs == *" $ip "* ]] && return 0
     done
     return 1
 }

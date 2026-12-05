@@ -118,8 +118,15 @@ until it holds.
    - Bench `machine_id` rows name the geometry (`2n x 4r`) and the cluster
      name.
 
-### Laptop-specific practice for measurements
+### Operating practice (laptops, no scheduler)
 
+- **One job at a time across both laptops.** Without a scheduler, nothing
+  stops two jobs from sharing cores, GPUs or the LAN. A second job slows
+  the first, and in `bench.sbatch` it corrupts the timings. Before
+  starting a job, check that nothing is running on either laptop
+  (`pgrep -a mpirun`, `nvidia-smi`).
+- **Long jobs in `tmux`.** Install `tmux` on both laptops if it is missing,
+  and start jobs inside it (`scripts/slurm/README.md` section 6).
 - **Power and sleep.** Keep both machines on AC power, with the same power
   profile and suspend on lid close disabled for the whole run. A node that
   sleeps kills the job; the launch timeout ends it.

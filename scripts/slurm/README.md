@@ -226,7 +226,7 @@ on a cluster.
 
 | Output | Where |
 |---|---|
-| Job log: header, every command (`$ ...`), summaries | `slurm-<job name>-<job id>.out` in the submit directory (`train.sbatch` appends across requeues). |
+| Job log: header, every command (`$ ...`), summaries | `slurm-<job name>-<job id>.out` in the submit directory (`train.sbatch` appends across requeues). Hostfile mode: the terminal only, so tee it to `runs/jobs/` (section 6). |
 | Build logs | `build/build-<mode>-<backend>-<comm>-<real>[-causal].log`. |
 | Binaries | `bin/`, `bin/mpi-float/`, `bin/mpi-double/`, `bin/cuda-float/`, `bin/mpi-cuda-float/`, `bin/mpi-cuda-double/`, `bin/cuda-causal-float/`, `bin/mpi-cuda-causal-float/`. |
 | Multi-rank test logs (expected failures) | `build/<tag>/tests/tmp/*.log`. |
@@ -282,6 +282,25 @@ root:
   nothing.
 - **Bench output.** `bench.sbatch` writes to `bench/` as on a Slurm
   cluster.
+- **Job log.** Nothing writes a `slurm-*.out` file. Run every job through
+  `tee` into `runs/jobs/` (gitignored), with `pipefail` so the job's exit
+  status survives the pipe. Section 5 says what to copy back from it.
+- **Disconnects.** A job started from an ssh session dies when the session
+  drops. Run jobs inside `tmux` (or under `nohup`) on the node that starts
+  them.
+- **No exclusivity.** Nothing stops two jobs from overlapping on the
+  nodes. Run one job at a time (`scripts/slurm/CLUSTER_INFO.md` §2).
+
+A job, run this way:
+
+```bash
+tmux new -s tslm                     # reattach later with: tmux attach -t tslm
+mkdir -p runs/jobs
+set -o pipefail
+NODES=2 NP=4 bash scripts/slurm/test.sbatch 2>&1 | tee "runs/jobs/test-$(date +%Y%m%d-%H%M%S).log"
+```
+
+The jobs below are written without the `tee`, for brevity.
 
 ```bash
 BUILD_SET=all bash scripts/slurm/build.sbatch                     # once, in the shared checkout

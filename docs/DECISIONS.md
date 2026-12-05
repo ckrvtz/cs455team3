@@ -6164,3 +6164,50 @@ fails its grad-norm check at 1.7e-4.
 
 **Status:** V3 reached for every M3.6 check except the known `test_golden`
 failure above. Left open by decision.
+
+## 2026-12-05: Hostfile mode: node recognition by address, job logs, one job at a time; NOT RUN ON THE CLUSTER
+
+Follow-ups to the hostfile-mode entry above, made before the cluster
+session starts.
+
+**Node recognition.** `common.sh`'s `is_this_host` matched hostfile names
+only against `hostname`. The hostfile uses the `/etc/hosts` names, and a
+Fedora machine's own hostname may differ from them (for example its
+default, `fedora`), so every job would have stopped with "not listed".
+- **The fix.** A hostfile name now also counts as this node when it
+  resolves (`getent ahosts`, so `/etc/hosts` counts) to a loopback address
+  or to one of this machine's addresses (`hostname -I`, `ip -o addr`).
+- **The survey.** It uses the same test to skip probing itself over ssh.
+
+**Operating practice** (`scripts/slurm/README.md` §4 and §6,
+`scripts/slurm/CLUSTER_INFO.md` §2):
+- every job runs through `tee` into `runs/jobs/` (gitignored), with
+  `pipefail`, since nothing writes a `slurm-*.out`;
+- jobs run inside `tmux` (or under `nohup`), so an ssh disconnect does not
+  kill them;
+- one job at a time across both laptops, since there is no `--exclusive`.
+
+**Verification (container):**
+- `shellcheck -x` is clean.
+- **`common.sh`,** with `NODES=2` hostfiles:
+  - this container listed by its IP address: accepted, and listed first in
+    the job hostfile;
+  - `runsc`, an `/etc/hosts` alias of this container that differs from its
+    hostname `vm`: accepted. The previous code (stashed) rejects the same
+    hostfile with "not listed", so the bug was real.
+  - a foreign address (`10.255.255.1`), an unresolvable name, and
+    `ip6-localhost` (not defined in this container): rejected.
+- **`survey.sh --hostfile`** with `runsc` and a nonexistent node:
+  - prints "(<node1> is this node: not probed)";
+  - reports the other node's ssh failure;
+  - exit 0, and no host name appears in the report.
+- **Logging pattern:** `set -o pipefail; ... bash scripts/slurm/test.sbatch 2>&1 | tee runs/jobs/test-<date>.log` with a failing job (`NODES=3`, 2 hosts listed) returns exit 2 and writes the log.
+
+**Team decisions.** T-M3 and T-M4 are not changed here, but their wording
+assumes an allocation:
+- T-M3's weak scaling "up to the largest allocation the cluster grants"
+  is fixed at 8 CPU ranks or 2 GPU ranks here;
+- T-M4's "fits the allocation" has no job time limit to fit. The cap is
+  how long the team is willing to occupy both laptops.
+
+The team should restate both in these terms when it decides them.

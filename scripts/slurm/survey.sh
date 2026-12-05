@@ -299,6 +299,7 @@ echo "ntp synchronized: $(timedatectl show -p NTPSynchronized --value 2>/dev/nul
 echo "clock: $(date +%s.%N)"
 PROBE
 }
+MY_ADDRS=" $(hostname -I 2>/dev/null) $(ip -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' | tr '\n' ' ') "
 if [ ${#NODES[@]} -ge 1 ]; then
     section "Nodes of the hostfile (over ssh, non-interactive)"
     echo "this node: repository commit $(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo '?')"
@@ -306,6 +307,13 @@ if [ ${#NODES[@]} -ge 1 ]; then
         h=${NODES[i]}
         case $h in localhost|127.*) continue ;; esac
         if [ "$h" = "$HOST_SHORT" ] || [ "$h" = "$HOST_FULL" ] || [ "$h" = "$(hostname 2>/dev/null)" ]; then continue; fi
+        # A /etc/hosts name of this machine (its hostname may differ).
+        self=0
+        for ip in $(getent ahosts "$h" 2>/dev/null | awk '{ print $1 }' | sort -u); do
+            case $ip in 127.*|::1) self=1 ;; esac
+            [[ $MY_ADDRS == *" $ip "* ]] && self=1
+        done
+        if [ $self = 1 ]; then echo "(<node$((i + 1))> is this node: not probed)"; continue; fi
         printf '\n$ ssh <node%s> (probe script)\n' $((i + 1))
         t0=$(date +%s.%N)
         out=$(timeout "$T" ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" bash -s -- "$ROOT" < <(probe_node) 2>&1); rc=$?
