@@ -320,6 +320,9 @@ make clean               # remove build/, bin/, dist/
     It wraps `mpirun` in `timeout` (`MPI_TIMEOUT`, default 300 s), adds
     `--tag-output` and (outside Slurm) `--oversubscribe`, and sets OpenMPI's
     run-as-root variables only when run as root (the container).
+    `MPI_LOCAL_CLUSTER=1` (set by `scripts/slurm/common.sh` in hostfile
+    mode) drops `--oversubscribe` and forwards the `TSLM_*` variables to
+    the ranks with `-x`.
     `make test-mpi` uses it for every program.
   - Variables: `MPICXX=` (default `mpicxx`), `MPIRUN=` (default `mpirun`),
     `MPIRUN_FLAGS=`, `MPI_TEST_NP=` (default `2 4`), `MPI_TEST_TIMEOUT=`
@@ -332,7 +335,9 @@ make clean               # remove build/, bin/, dist/
     home directory and host names replaced by placeholders; `--private`
     adds the account and node names for `scripts/slurm/cluster.env` (copied
     from `cluster.env.example`, gitignored). Missing tools are reported,
-    not fatal. Not yet run on a cluster.
+    not fatal. Without Slurm, `--hostfile scripts/slurm/hostfile` also
+    probes the other nodes over ssh and launch-tests `mpirun` across them.
+    Not yet run on a cluster.
   - **Cluster jobs** (M4.1): `scripts/slurm/{build,test,equiv,bench,train}.sbatch`
     plus `common.sh`. `scripts/slurm/README.md` covers how to fill
     `cluster.env`, get the data onto the cluster (M4.3), submit each job,
@@ -341,6 +346,10 @@ make clean               # remove build/, bin/, dist/
     with a gitignored
     `scripts/slurm/cluster.env.local` (`LAUNCHER="mpirun"`), for example
     `CLUSTER_ENV=scripts/slurm/cluster.env.local MPI_TEST_NP=2 bash scripts/slurm/test.sbatch`.
+    A cluster without Slurm sets `HOSTFILE` in `cluster.env` and runs the
+    jobs with `bash`, with `NODES` and `NP` choosing the geometry
+    (hostfile mode, `scripts/slurm/README.md` section 6). The team's cluster
+    is two laptops on a LAN, so it runs this way (`docs/CLUSTER_INFO.md`).
     Not yet run on a cluster.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 

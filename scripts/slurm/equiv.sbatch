@@ -11,14 +11,17 @@
 #   sbatch -p <PARTITION_CPU> -N 1 -n 8 scripts/slurm/equiv.sbatch       np 2, 4, 8 on one node
 #   sbatch -p <PARTITION_CPU> -N 2 -n 8 scripts/slurm/equiv.sbatch       np 2, 4, 8 across 2 nodes
 #   sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,EQUIV_SET=mpi_cuda scripts/slurm/equiv.sbatch
+# Without Slurm (HOSTFILE in cluster.env), run it with bash on a listed node:
+#   NODES=2 NP=8 bash scripts/slurm/equiv.sbatch                   np 2, 4, 8 across 2 nodes
+#   NODES=2 NP=2 EQUIV_SET=mpi_cuda bash scripts/slurm/equiv.sbatch one rank per node's GPU
 # EQUIV_SET (default auto):
 #   mpi       make equiv EQUIV_B=mpi EQUIV_NP=<np> for np in EQUIV_NPS
 #             (default "2 4 8"; sizes above the job's task count are
 #             dropped). On 2 or more nodes consecutive ranks go to different
 #             nodes (--map-by node), so every world size crosses nodes.
 #   mpi_cuda  make equiv EQUIV_B=mpi_cuda EQUIV_NP=<np> for np in
-#             CUDA_EQUIV_NPS (default: the GPUs visible on the node; one rank
-#             per GPU, D-M13)
+#             CUDA_EQUIV_NPS (default: the GPUs visible on this node x the
+#             job's nodes; one rank per GPU, D-M13)
 #   auto      mpi, plus mpi_cuda when a GPU is visible
 # EQUIV_ATTENTION attention modes of the mpi_cuda set, run in turn (D-M17):
 #             default "cublas"; "cublas causal" also checks the causal-tile
@@ -60,7 +63,7 @@ for b in $SETS; do
     if [ "$b" = mpi ]; then nps=$(fit "${EQUIV_NPS:-2 4 8}")
     else
         have_gpu || die "EQUIV_SET=$EQUIV_SET asks for mpi_cuda but no GPU is visible"
-        nps=$(fit "${CUDA_EQUIV_NPS:-$(gpu_count)}")
+        nps=$(fit "${CUDA_EQUIV_NPS:-$(( $(gpu_count) * NODES ))}")
     fi
     modes=cublas
     if [ "$b" = mpi_cuda ]; then modes=$EQUIV_ATTENTION; fi

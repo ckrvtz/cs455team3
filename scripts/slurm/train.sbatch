@@ -11,12 +11,17 @@
 # (scripts/slurm/README.md), one rank per core (CPU) or per GPU (CUDA):
 #   sbatch -p <PARTITION_CPU> -N 1 -n 8 --export=ALL,TRAIN_CONFIG=configs/small.cfg scripts/slurm/train.sbatch
 #   sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,TRAIN_VERSION=mpi_cuda scripts/slurm/train.sbatch
+# Without Slurm (HOSTFILE in cluster.env), run it with bash on a listed node;
+# JOB_MINUTES is the time the run may take (there is no job time limit):
+#   NODES=2 NP=8 JOB_MINUTES=120 TRAIN_CONFIG=configs/small.cfg bash scripts/slurm/train.sbatch
+#   NODES=2 JOB_MINUTES=120 TRAIN_VERSION=mpi_cuda bash scripts/slurm/train.sbatch
 # Variables:
 #   TRAIN_VERSION   serial, cuda, mpi (default) or mpi_cuda, or the
 #                   causal-tile CUDA builds cuda_causal / mpi_cuda_causal
 #                   (D-M17; T-M5 picks the mode); serial, cuda and
-#                   cuda_causal run one process, the MPI versions one rank
-#                   per task of the job (NP overrides)
+#                   cuda_causal run one process, mpi one rank per task of
+#                   the job, mpi_cuda one rank per GPU of the job's nodes,
+#                   spread evenly over them (NP overrides either)
 #   TRAIN_CONFIG    config file (default configs/small.cfg)
 #   RUN_NAME        default <config name>-<version>-np<ranks>; the run is
 #                   RUNS_DIR/RUN_NAME (out_dir = RUNS_DIR)
@@ -53,7 +58,15 @@ bin=$(version_bin "$TRAIN_VERSION")/$(version_train "$TRAIN_VERSION")
 [ -x "$bin" ] || die "$bin not found: run build.sbatch first"
 case $TRAIN_VERSION in
     serial|cuda|cuda_causal) NP=1 ;;
-    *) NP=$(job_ntasks) ;;
+    mpi) NP=$(job_ntasks) ;;
+    *) NP=${NP:-$(( $(gpu_count) * $(job_nodes) ))}
+       [ "$NP" -ge 1 ] || die "TRAIN_VERSION=$TRAIN_VERSION needs a GPU and none is visible" ;;
+esac
+# CUDA ranks are spread evenly over the job's nodes (one rank per GPU, D-M13).
+NODES_ARG=()
+case $TRAIN_VERSION in
+    mpi_cuda|mpi_cuda_causal)
+        if [ "$(job_nodes)" -gt 1 ] && [ $((NP % $(job_nodes))) -eq 0 ]; then NODES_ARG=("$(job_nodes)"); fi ;;
 esac
 cfg_name=$(basename "$TRAIN_CONFIG" .cfg)
 RUN_NAME=${RUN_NAME:-$cfg_name-$TRAIN_VERSION-np$NP}
@@ -98,7 +111,7 @@ if [ "$NP" = 1 ] && { [ "$TRAIN_VERSION" = serial ] || [ "$TRAIN_VERSION" = cuda
     t=$(launch_timeout) || die "no launch timeout"
     run timeout -k 30 "$t" "${cmd[@]}"
 else
-    launch "$NP" "${cmd[@]}"
+    launch "$NP" "${NODES_ARG[@]+"${NODES_ARG[@]}"}" "${cmd[@]}"
 fi
 
 after=$(last_step)

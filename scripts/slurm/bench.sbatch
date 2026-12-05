@@ -11,6 +11,8 @@
 #   sbatch -p <PARTITION_CPU> -N 1 -n 8 scripts/slurm/bench.sbatch
 #   sbatch -p <PARTITION_CPU> -N 2 -n 16 --ntasks-per-node=8 scripts/slurm/bench.sbatch
 #   sbatch -p <PARTITION_GPU> -N 1 -n <GPUs> --gres=<GPU_GRES> --export=ALL,BENCH_VERSIONS="cuda mpi_cuda" scripts/slurm/bench.sbatch
+# Without Slurm (HOSTFILE in cluster.env), run it with bash on a listed node:
+#   NODES=2 NP=8 bash scripts/slurm/bench.sbatch
 # For each version, workload and (MPI) world size and scaling mode,
 # scripts/bench.sh with BIN, VERSION, NP, SCALING, TAG, MACHINE_ID, DATA,
 # OUT_DIR and LAUNCH set here; rows go to
@@ -25,18 +27,20 @@
 #   BENCH_RUNS       runs per CSV (default 3, ROADMAP §12)
 #   BENCH_SCALING    default "strong weak" (§7 items 4, 5)
 #   BENCH_NPS        MPI world sizes (default 1, 2, 4, ... up to the job's
-#                    tasks; mpi_cuda: up to the GPUs on the node). Strong
+#                    tasks; mpi_cuda: up to the GPUs on the job's nodes). Strong
 #                    scaling skips sizes that do not divide the global batch
 #                    32 (T-M3).
 #   BENCH_PLACEMENT  packed (default): fill each node with the job's tasks
-#                    per node before using the next one; spread: one rank
-#                    per node (needs nodes >= np; §7 item 6's comparison)
+#                    per node (CUDA versions: with one rank per GPU, D-M13)
+#                    before using the next one; spread: one rank per node
+#                    (needs nodes >= np; §7 item 6's comparison)
 #   BENCH_ALLREDUCE  1 (default): also bench_allreduce for mpi and mpi_cuda
 #                    (not mpi_cuda_causal: the allreduce does not depend on
 #                    the attention mode) at each world size >= 2, to
 #                    <OUT_DIR>/allreduce_<version>_<TAG>.csv
-#   BENCH_OUT_DIR    default bench/ inside a Slurm job; runs/bench_dryrun
-#                    outside one (container dry runs are never recorded)
+#   BENCH_OUT_DIR    default bench/ inside a Slurm job or in hostfile mode;
+#                    runs/bench_dryrun otherwise (container dry runs are
+#                    never recorded)
 #   TAG              default CLUSTER_NAME
 # MACHINE_ID, ROADMAP_MPI.md §7 item 1:
 #   <cluster>:<nodes>n x <ranks per node>r:<CPU model>[:<GPU model>:<driver>]
@@ -63,7 +67,7 @@ BENCH_SCALING=${BENCH_SCALING:-strong weak}
 BENCH_PLACEMENT=${BENCH_PLACEMENT:-packed}
 BENCH_ALLREDUCE=${BENCH_ALLREDUCE:-1}
 TAG=${TAG:-$CLUSTER_NAME}
-if [ -n "${SLURM_JOB_ID:-}" ]; then OUT_DIR=${BENCH_OUT_DIR:-bench}; else OUT_DIR=${BENCH_OUT_DIR:-runs/bench_dryrun}; fi
+if cluster_job; then OUT_DIR=${BENCH_OUT_DIR:-bench}; else OUT_DIR=${BENCH_OUT_DIR:-runs/bench_dryrun}; fi
 case $BENCH_PLACEMENT in packed|spread) ;; *) die "BENCH_PLACEMENT must be packed or spread (got '$BENCH_PLACEMENT')" ;; esac
 
 CPU_MODEL=$(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //; s/,//g')
@@ -74,14 +78,18 @@ fi
 
 # Powers of two from 1 up to $1.
 pow2_upto() { local n=1 out=""; while [ "$n" -le "$1" ]; do out="${out:+$out }$n"; n=$((n * 2)); done; echo "$out"; }
-# Nodes used by $1 ranks under BENCH_PLACEMENT.
+# Nodes used by $1 ranks of version $2 under BENCH_PLACEMENT; packed CUDA
+# ranks fill each node's GPUs, one rank per GPU (D-M13), and share them only
+# when the job has too few nodes (a local V3 dry run).
 nodes_for() {
-    local np=$1
+    local np=$1 tpn=$TPN n
+    case $2 in *cuda|*cuda_causal) if [ "$GPUS" -gt 0 ]; then tpn=$GPUS; fi ;; esac
     if [ "$BENCH_PLACEMENT" = spread ]; then
         [ "$np" -le "$NODES" ] || die "BENCH_PLACEMENT=spread: $np ranks need $np nodes, the job has $NODES"
         echo "$np"
     else
-        echo $(( (np + TPN - 1) / TPN ))
+        n=$(( (np + tpn - 1) / tpn ))
+        echo $(( n < NODES ? n : NODES ))
     fi
 }
 machine_id() {  # <nodes> <ranks per node> <version>
@@ -114,7 +122,7 @@ for v in $BENCH_VERSIONS; do
     if [ "$v" = mpi ]; then cap=$NTASKS; else cap=$(( GPUS * NODES < NTASKS ? GPUS * NODES : NTASKS )); fi
     for np in ${BENCH_NPS:-$(pow2_upto "$cap")}; do
         [ "$np" -le "$NTASKS" ] || { echo "== $v np $np: skipped (the job has $NTASKS tasks)"; continue; }
-        nodes=$(nodes_for "$np")
+        nodes=$(nodes_for "$np" "$v")
         [ $((np % nodes)) -eq 0 ] || { echo "== $v np $np: skipped ($np ranks do not split evenly over $nodes nodes)"; continue; }
         launch_setup "$np" "$nodes"
         mid=$(machine_id "$nodes" $((np / nodes)) "$v")

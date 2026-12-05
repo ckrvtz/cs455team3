@@ -10,11 +10,19 @@
 #   MPIRUN_FLAGS  extra launcher flags (word-split; default empty)
 #   MPI_TIMEOUT   seconds before the whole job is killed (default 300), so a
 #                 deadlock fails instead of hanging (CLAUDE.md §3, §10)
+#   MPI_LOCAL_CLUSTER  1 when the ranks run on real cluster nodes outside
+#                 Slurm (an mpirun hostfile; scripts/slurm/common.sh sets it
+#                 when cluster.env names a HOSTFILE): no --oversubscribe, and
+#                 every TSLM_* variable that is set (e.g. TSLM_TEST_TMPDIR
+#                 from make test-mpi) plus NVIDIA_TF32_OVERRIDE is forwarded
+#                 to the remote ranks with -x, since ssh-launched ranks do not
+#                 inherit this shell's environment. Default 0.
 # Local flags, only for OpenMPI's mpirun (its --version says "Open MPI"):
 #   --tag-output     every output line names its rank (D-M9)
 #   --oversubscribe  more ranks than cores is allowed (container testing only;
 #                    such runs are never timed, CLAUDE.md §2); never added
-#                    inside a Slurm job (SLURM_JOB_ID set)
+#                    inside a Slurm job (SLURM_JOB_ID set) or with
+#                    MPI_LOCAL_CLUSTER=1
 # When run as root (the container), the OpenMPI root-allow variables are set
 # for this launch only. They never appear in code or in cluster scripts.
 #
@@ -24,6 +32,7 @@ set -u
 MPIRUN=${MPIRUN:-mpirun}
 MPIRUN_FLAGS=${MPIRUN_FLAGS:-}
 MPI_TIMEOUT=${MPI_TIMEOUT:-300}
+MPI_LOCAL_CLUSTER=${MPI_LOCAL_CLUSTER:-0}
 
 if [ $# -eq 0 ]; then
     echo "usage: scripts/mpi_local.sh -np N program [args...]" >&2
@@ -36,11 +45,18 @@ fi
 case $MPI_TIMEOUT in
     ''|*[!0-9]*) echo "mpi_local.sh: MPI_TIMEOUT must be a whole number of seconds (got '$MPI_TIMEOUT')" >&2; exit 2 ;;
 esac
+case $MPI_LOCAL_CLUSTER in
+    0|1) ;;
+    *) echo "mpi_local.sh: MPI_LOCAL_CLUSTER must be 0 or 1 (got '$MPI_LOCAL_CLUSTER')" >&2; exit 2 ;;
+esac
 
 local_flags=()
 if "$MPIRUN" --version 2>/dev/null | grep -q "Open MPI"; then
     local_flags=(--tag-output)
-    [ -z "${SLURM_JOB_ID:-}" ] && local_flags+=(--oversubscribe)
+    if [ -z "${SLURM_JOB_ID:-}" ] && [ "$MPI_LOCAL_CLUSTER" = 0 ]; then local_flags+=(--oversubscribe); fi
+    if [ "$MPI_LOCAL_CLUSTER" = 1 ]; then
+        while IFS= read -r v; do local_flags+=(-x "$v"); done < <(compgen -e | grep -E '^(TSLM_|NVIDIA_TF32_OVERRIDE$)' || true)
+    fi
 fi
 if [ "$(id -u)" -eq 0 ]; then
     export OMPI_ALLOW_RUN_AS_ROOT=1 OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1

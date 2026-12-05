@@ -3,6 +3,19 @@
 #
 #   bash scripts/slurm/survey.sh               # public report: paste into docs/DECISIONS.md
 #   bash scripts/slurm/survey.sh --private     # + accounts and node names, for cluster.env only
+#   bash scripts/slurm/survey.sh --hostfile scripts/slurm/hostfile [--private]
+#                                              # a cluster without Slurm (docs/CLUSTER_INFO.md)
+#
+# --hostfile FILE: an OpenMPI hostfile listing the nodes (gitignored; see
+# cluster.env.example). Run the survey on one of the listed nodes. It then
+# also probes every other listed node over ssh (OS, CPU, GPU, driver, nvcc,
+# g++, OpenMPI and whether mpirun's daemon is on the non-interactive ssh
+# PATH, firewall, the repository at the same path and commit, clock offset),
+# and launch-tests mpirun across the nodes: `hostname` on every node, the
+# project's test_mpi_comm at np 2 with one rank per node, and a probe file
+# read on every node (is the working directory shared?). SURVEY_MPIRUN_FLAGS
+# adds launcher flags to those runs (e.g. --prefix or --mca
+# btl_tcp_if_include, while cluster.env does not exist yet).
 #
 # Run it from the repository root, on a login node and again on a compute
 # node (the compute node is what counts for CPU, GPU and -march=native),
@@ -20,21 +33,29 @@
 # goes on; each command has a timeout (SURVEY_TIMEOUT, default 60 s).
 #
 # Privacy (CLAUDE.md §1.7, §10): the public report replaces the user name,
-# $HOME, this host's names and network-filesystem servers with <user>,
-# <home>, <host> and <network-fs>, and never prints node lists, user lists or
-# accounts. Review it before pasting anyway. --private appends a section
+# $HOME, this host's names, the hostfile's node names, IPv4 addresses and
+# network-filesystem servers with <user>, <home>, <host>, <nodeN>, <ip> and
+# <network-fs>, and never prints node lists, user lists or accounts. Review
+# it before pasting anyway. --private appends a section
 # marked "PRIVATE" with the account associations and node names, for filling
 # scripts/slurm/cluster.env (gitignored); never paste that section.
 set -u -o pipefail
 
 T=${SURVEY_TIMEOUT:-60}
 PRIVATE=0
-case ${1:-} in
-    "") ;;
-    --private) PRIVATE=1 ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
-    *) echo "usage: bash scripts/slurm/survey.sh [--private]" >&2; exit 2 ;;
-esac
+HOSTFILE=""
+usage() { echo "usage: bash scripts/slurm/survey.sh [--private] [--hostfile FILE]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+    case $1 in
+        --private) PRIVATE=1 ;;
+        --hostfile) [ $# -ge 2 ] || usage; HOSTFILE=$2; shift ;;
+        -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
+        *) usage ;;
+    esac
+    shift
+done
+if [ -n "$HOSTFILE" ] && [ ! -r "$HOSTFILE" ]; then echo "survey.sh: hostfile $HOSTFILE is not readable" >&2; exit 2; fi
+read -r -a MPIRUN_EXTRA <<< "${SURVEY_MPIRUN_FLAGS:-}"
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TMP=$(mktemp -d)
@@ -46,6 +67,10 @@ HOST_FULL=$(hostname -f 2>/dev/null || echo "$HOST_SHORT")
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# The hostfile's node names (first word of each line, comments removed).
+NODES=()
+if [ -n "$HOSTFILE" ]; then mapfile -t NODES < <(sed -e 's/#.*//' "$HOSTFILE" | awk 'NF { print $1 }'); fi
+
 # Escape a literal for a sed regular expression.
 sed_lit() { printf '%s' "$1" | sed 's/[][\.*^$/]/\\&/g'; }
 
@@ -56,6 +81,9 @@ redact() {
     [ -n "$HOST_FULL" ] && args+=(-e "s/\\b$(sed_lit "$HOST_FULL")\\b/<host>/g")
     [ -n "$HOST_SHORT" ] && args+=(-e "s/\\b$(sed_lit "$HOST_SHORT")\\b/<host>/g")
     [ -n "$USER_NAME" ] && [ ${#USER_NAME} -ge 3 ] && args+=(-e "s/\\b$(sed_lit "$USER_NAME")\\b/<user>/g")
+    local i
+    for i in "${!NODES[@]}"; do args+=(-e "s/\\b$(sed_lit "${NODES[i]}")\\b/<node$((i + 1))>/g"); done
+    args+=(-e 's/\b\([0-9]\{1,3\}\.\)\{3\}[0-9]\{1,3\}\b/<ip>/g')
     if [ ${#args[@]} -gt 0 ]; then sed "${args[@]}"; else cat; fi
 }
 
@@ -109,6 +137,10 @@ if [ -n "${SLURM_JOB_ID:-}" ]; then
 else
     echo "- inside a Slurm job: no (login node or local machine)"
 fi
+if [ -n "$HOSTFILE" ]; then echo "- hostfile: ${#NODES[@]} node(s) (names withheld)"; fi
+
+section "Operating system"
+run_sh uname 'sed -n "s/^PRETTY_NAME=//p" /etc/os-release | tr -d "\""; uname -r'
 
 section "Scheduler and version"
 run sinfo --version
@@ -165,9 +197,35 @@ COMM_TEST="build/release-cpu-mpi-float/tests/mpi/test_mpi_comm"
 if [ -n "${SLURM_JOB_ID:-}" ] && [ "${SLURM_NTASKS:-1}" -ge 2 ] && [ -x "$ROOT/$COMM_TEST" ]; then
     (cd "$ROOT" && run srun -n 2 "$COMM_TEST")
     (cd "$ROOT" && run mpirun -np 2 "$COMM_TEST")
+elif [ ${#NODES[@]} -ge 2 ] && [ -x "$ROOT/$COMM_TEST" ]; then
+    # Hostfile cluster: one rank per node; the test reads files rank 0
+    # writes in TSLM_TEST_TMPDIR, so it also needs the shared directory.
+    mkdir -p "$ROOT/build/release-cpu-mpi-float/tests/tmp"
+    (cd "$ROOT" && export TSLM_TEST_TMPDIR=build/release-cpu-mpi-float/tests/tmp &&
+        run mpirun --hostfile "$HOSTFILE" --map-by node -np 2 -x TSLM_TEST_TMPDIR "${MPIRUN_EXTRA[@]+"${MPIRUN_EXTRA[@]}"}" "$COMM_TEST")
 else
-    echo "(skipped: needs a Slurm allocation of >= 2 tasks and a built $COMM_TEST)"
+    echo "(skipped: needs a Slurm allocation of >= 2 tasks, or --hostfile with >= 2 nodes, and a built $COMM_TEST)"
 fi
+if [ ${#NODES[@]} -ge 2 ]; then
+    # mpirun starts its daemon on the other nodes over ssh: this shows the
+    # launch works at all, and on which nodes the ranks land.
+    run mpirun --hostfile "$HOSTFILE" --map-by node -np "${#NODES[@]}" "${MPIRUN_EXTRA[@]+"${MPIRUN_EXTRA[@]}"}" hostname
+fi
+
+section "Network interfaces (name, state, speed in Mb/s; no addresses)"
+# OpenMPI's TCP transport uses every interface that is up unless told
+# otherwise (btl_tcp_if_include); virtual bridges or a second link can stall
+# or slow a cross-node run, so the LAN interface is recorded here.
+for d in /sys/class/net/*; do
+    [ -e "$d" ] || continue
+    n=$(basename "$d")
+    printf '%s %s %s\n' "$n" "$(cat "$d/operstate" 2>/dev/null || echo ?)" "$(cat "$d/speed" 2>/dev/null || echo ?)"
+done | redact
+
+section "Firewall and SELinux (cross-node MPI needs open TCP ports between the nodes)"
+run_sh systemctl 'systemctl is-active firewalld'
+run_sh firewall-cmd 'firewall-cmd --state; firewall-cmd --get-active-zones'
+run getenforce
 
 section "Interconnect"
 run ibv_devinfo -l
@@ -185,8 +243,15 @@ if [ -n "${SLURM_JOB_ID:-}" ] && [ "${SLURM_JOB_NUM_NODES:-1}" -ge 2 ]; then
     timeout "$T" srun -N "$SLURM_JOB_NUM_NODES" --ntasks-per-node=1 bash -c "test -r '$probe' && echo shared || echo NOT-SHARED" 2>&1 \
         | sort | uniq -c | redact
     rm -f "$probe"
+elif [ ${#NODES[@]} -ge 2 ]; then
+    probe=".survey_probe_$$"
+    echo "probe $$" > "$probe"
+    printf '$ mpirun --hostfile <hostfile> --map-by ppr:1:node -np %s test -r <probe in working directory>\n' "${#NODES[@]}"
+    timeout "$T" mpirun --hostfile "$HOSTFILE" --map-by ppr:1:node -np "${#NODES[@]}" "${MPIRUN_EXTRA[@]+"${MPIRUN_EXTRA[@]}"}" \
+        bash -c "test -r '$PWD/$probe' && echo shared || echo NOT-SHARED" 2>&1 | sort | uniq -c | redact
+    rm -f "$probe"
 else
-    echo "(shared-filesystem check skipped: needs a Slurm allocation of >= 2 nodes)"
+    echo "(shared-filesystem check skipped: needs a Slurm allocation of >= 2 nodes, or --hostfile with >= 2 nodes)"
 fi
 
 section "Outbound network (dataset host)"
@@ -209,8 +274,54 @@ section "Time zone and clock"
 run date
 run_sh timedatectl "timedatectl show -p Timezone -p NTPSynchronized 2>/dev/null || timedatectl status"
 
+# The other nodes of the hostfile, over ssh (non-interactive, like mpirun's
+# own daemon launch). One remote script per node; its output is redacted.
+probe_node() {
+    cat <<'PROBE'
+root=$1
+echo "os: $(sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '"'), kernel $(uname -r)"
+echo "cpu: $(lscpu | sed -n 's/^Model name: *//p'); $(lscpu | awk -F: '/^Socket\(s\)/{s=$2} /^Core\(s\) per socket/{c=$2} END{print s*c}') cores, $(nproc) threads"
+echo "memory: $(free -g | awk '/^Mem:/{print $2}') GiB"
+if command -v nvidia-smi >/dev/null 2>&1; then
+    echo "gpu: $(nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader 2>&1 | paste -sd ';')"
+else echo "gpu: nvidia-smi not on the non-interactive PATH"; fi
+for t in nvcc g++ mpirun mpicxx prted orted ompi_info; do
+    if command -v $t >/dev/null 2>&1; then echo "$t: $(command -v $t)"; else echo "$t: not on the non-interactive PATH"; fi
+done
+command -v nvcc >/dev/null 2>&1 && echo "nvcc version: $(nvcc --version | tail -n 1)"
+echo "g++ version: $(g++ --version 2>/dev/null | head -n 1)"
+command -v ompi_info >/dev/null 2>&1 && echo "openmpi: $(ompi_info --version 2>/dev/null | head -n 1)"
+echo "firewalld: $(systemctl is-active firewalld 2>/dev/null)"
+echo "selinux: $(getenforce 2>/dev/null || echo n/a)"
+if [ -d "$root" ]; then echo "repository at the same path: yes, commit $(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo '?')"
+else echo "repository at the same path: NO"; fi
+echo "ntp synchronized: $(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo '?')"
+echo "clock: $(date +%s.%N)"
+PROBE
+}
+if [ ${#NODES[@]} -ge 1 ]; then
+    section "Nodes of the hostfile (over ssh, non-interactive)"
+    echo "this node: repository commit $(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo '?')"
+    for i in "${!NODES[@]}"; do
+        h=${NODES[i]}
+        case $h in localhost|127.*) continue ;; esac
+        if [ "$h" = "$HOST_SHORT" ] || [ "$h" = "$HOST_FULL" ] || [ "$h" = "$(hostname 2>/dev/null)" ]; then continue; fi
+        printf '\n$ ssh <node%s> (probe script)\n' $((i + 1))
+        t0=$(date +%s.%N)
+        out=$(timeout "$T" ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" bash -s -- "$ROOT" < <(probe_node) 2>&1); rc=$?
+        t1=$(date +%s.%N)
+        printf '%s\n' "$out" | redact
+        if [ $rc -ne 0 ]; then echo "(exit status $rc: password-less ssh to this node failed)"; continue; fi
+        remote=$(printf '%s\n' "$out" | sed -n 's/^clock: //p')
+        if [ -n "$remote" ]; then
+            awk -v a="$t0" -v b="$t1" -v r="$remote" 'BEGIN { printf "clock offset vs this node: %+.3f s (ssh round trip %.3f s)\n", r - (a + b) / 2, b - a }'
+        fi
+    done
+fi
+
 if [ $PRIVATE -eq 1 ]; then
     printf '\n### PRIVATE: for scripts/slurm/cluster.env only. Do not paste or commit.\n\n'
+    if [ ${#NODES[@]} -ge 1 ]; then echo "- hostfile nodes: ${NODES[*]}"; fi
     echo "- user: $USER_NAME"
     echo "- host: $HOST_FULL"
     echo "- job nodes: ${SLURM_JOB_NODELIST:-none}"

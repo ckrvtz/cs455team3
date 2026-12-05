@@ -6,14 +6,18 @@ file, not the jobs.
 
 **Status:** written and dry-run outside Slurm through `LAUNCHER=mpirun`, in
 the development container (CPU sets) and on the M2000M machine (CPU and
-CUDA sets, two ranks sharing the GPU; see "Local dry run" below). NOT RUN ON
-THE CLUSTER.
+CUDA sets, two ranks sharing the GPU; see "Local dry run" below). Hostfile
+mode (a cluster without Slurm, section 6) is dry-run on one node in the
+container only. NOT RUN ON THE CLUSTER.
+
+The team's cluster is two laptops on a LAN with no scheduler
+(`docs/CLUSTER_INFO.md`): it uses hostfile mode (section 6).
 
 | File | What it does |
 |---|---|
 | `cluster.env.example` | Template of every cluster parameter. Copy it to `cluster.env` (gitignored) and fill it in. |
 | `survey.sh` | Read-only survey of the cluster (M0.5, M5.1); it fills `cluster.env`. |
-| `common.sh` | Sourced by every job. It loads `cluster.env` (refusing `__FILL_ME__`), runs `module load`, prints the job header (date, commit, host, Slurm geometry, CPU, compilers, OpenMPI, nvcc, GPUs), and launches ranks with a timeout (`launch`). |
+| `common.sh` | Sourced by every job. It loads `cluster.env` (refusing `__FILL_ME__`), runs `module load`, prints the job header (date, commit, host, Slurm or hostfile geometry, CPU, compilers, OpenMPI, nvcc, GPUs), and launches ranks with a timeout (`launch`). |
 | `build.sbatch` | Clean release builds (`BUILD_SET=cpu`, `cuda`, `all` or `auto`): serial, `COMM=mpi`, `COMM=mpi REAL=double`, `BACKEND=cuda`, `BACKEND=cuda COMM=mpi`, `BACKEND=cuda COMM=mpi REAL=double`, and the causal-tile attention builds `BACKEND=cuda ATTENTION=causal`, `BACKEND=cuda COMM=mpi ATTENTION=causal` (D-M17). Any compiler warning fails the build. |
 | `test.sbatch` | `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test`, and `make COMM=mpi test-mpi` (ranks packed on one node, then spread across nodes when the job has two or more). The CUDA variants (`TEST_SET`): `make BACKEND=cuda test`, `make BACKEND=cuda COMM=mpi test`, `make BACKEND=cuda COMM=mpi REAL=double test` (double kernels and the gradient check on the GPU) and `test-mpi` at one rank per GPU; `TEST_ATTENTION="cublas causal"` runs them in both attention modes (D-M17). |
 | `equiv.sbatch` | `make equiv EQUIV_B=mpi` at np 2, 4, 8 and `EQUIV_B=mpi_cuda` at np = GPUs (`EQUIV_SET`). `EQUIV_ATTENTION="cublas causal"` checks `mpi_cuda` in both attention modes. Each report is kept as `runs/equiv-<B>[-causal]/report_np<np>_<nodes>n.txt`. |
@@ -30,6 +34,8 @@ before `sbatch` (it exports the environment by default) or with
 bash scripts/slurm/survey.sh            # on a login node; read-only
 cp scripts/slurm/cluster.env.example scripts/slurm/cluster.env
 ```
+
+Without Slurm, run the survey with `--hostfile` instead (section 6).
 
 Fill every value from the survey. Use `""` for a value that is genuinely
 empty. `common.sh` refuses to run while any value still holds `__FILL_ME__`
@@ -239,6 +245,64 @@ names; the job header prints host names, so do not paste it whole.
   - the equivalence tables from `report_np*.txt`.
 - **Bench CSVs:** commit `bench/*_<CLUSTER_NAME>_*.csv` as written (ROADMAP §12: never edit rows). `docs/PROFILE_MPI.md` and `scripts/speedup.sh` read them (M5.4).
 - **Training runs:** `log.csv` and `manifest.txt` of each run for `docs/RUNS.md` (M4.2, M5.5, M5.6). Copy checkpoints back only to generate samples; never commit them.
+
+## 6. Cluster without Slurm (hostfile mode)
+
+A cluster with no scheduler, where `mpirun` starts the ranks over ssh
+(`docs/CLUSTER_INFO.md` describes the team's two-node one), uses the same
+jobs. In `cluster.env`:
+- `LAUNCHER="mpirun"`;
+- `HOSTFILE="scripts/slurm/hostfile"`: an OpenMPI hostfile, one line
+  `<host> slots=<CORES_PER_NODE>` per node, gitignored;
+- `""` for `PARTITION_CPU`, `PARTITION_GPU`, `ACCOUNT`, `QOS` and
+  `GPU_GRES`.
+
+The survey also probes the other nodes over ssh and launch-tests `mpirun`
+across them (`SURVEY_MPIRUN_FLAGS` adds launcher flags before
+`cluster.env` exists):
+
+```bash
+bash scripts/slurm/survey.sh --hostfile scripts/slurm/hostfile > runs/survey.txt
+```
+
+Run each job with `bash` on a node the hostfile lists, from the repository
+root:
+- **Geometry.** `NODES` (default 1) and `NP` choose the geometry. NP
+  defaults to `CORES_PER_NODE` × `NODES`; `mpi_cuda` training defaults to
+  one rank per GPU.
+- **Placement.** `common.sh` writes a per-job hostfile with this node first
+  (rank 0 and the run files stay here), then the next `NODES - 1` listed
+  nodes. Every `mpirun` gets `--hostfile` with it.
+- **Launch flags.** Launches never add `--oversubscribe`, and they forward
+  the `TSLM_*` variables (`-x`) to the remote ranks.
+- **Time budget.** There is no job time limit: `train.sbatch` needs
+  `JOB_MINUTES` (or `TRAIN_MINUTES`). `TRAIN_AUTO_REQUEUE` does nothing.
+- **Bench output.** `bench.sbatch` writes to `bench/` as on a Slurm
+  cluster.
+
+```bash
+BUILD_SET=all bash scripts/slurm/build.sbatch                     # once, in the shared checkout
+NODES=1 NP=4 bash scripts/slurm/test.sbatch                       # suites, this node
+NODES=2 NP=4 bash scripts/slurm/test.sbatch                       # + multi-rank suites across both nodes
+NODES=2 NP=8 bash scripts/slurm/equiv.sbatch                      # mpi at np 2, 4, 8 across both nodes
+NODES=2 NP=2 EQUIV_SET=mpi_cuda bash scripts/slurm/equiv.sbatch   # one rank per node's GPU
+NODES=2 NP=8 bash scripts/slurm/bench.sbatch                      # the §7 grid
+NODES=2 NP=8 JOB_MINUTES=120 TRAIN_CONFIG=configs/small.cfg bash scripts/slurm/train.sbatch
+```
+
+These have not been run on the cluster. Only `test.sbatch` (`NODES=1`) and
+the survey were dry-run in the container, with a one-node hostfile.
+
+Cross-node runs need the requirements in `docs/CLUSTER_INFO.md` §2:
+- the checkout, binaries, data and `RUNS_DIR` at the same path on every
+  node, on a shared filesystem;
+- matching driver, CUDA, GCC and OpenMPI versions;
+- OpenMPI's daemon on the non-interactive ssh PATH (or `--prefix` in
+  `LAUNCHER_FLAGS`);
+- a firewall that lets the nodes connect;
+- MPI kept on the LAN interface.
+
+The job header prints the node names: never paste it whole (section 5).
 
 ## Local dry run (container, M4.1)
 

@@ -4,6 +4,15 @@
 # bodies stay the same whatever the survey (M5.1) finds, and a cluster
 # without Slurm changes only launch and the job header.
 #
+# Two kinds of cluster:
+#   Slurm     submit the jobs with sbatch; the geometry comes from SLURM_*.
+#   hostfile  no scheduler: run the jobs with bash on the first node, and
+#             mpirun starts the ranks over ssh on the nodes listed in
+#             HOSTFILE (cluster.env; an OpenMPI hostfile, gitignored). The
+#             job's geometry comes from NODES (default 1: this node only)
+#             and NP (default CORES_PER_NODE x NODES). docs/CLUSTER_INFO.md
+#             describes the two-node cluster this mode was added for.
+#
 # Sourcing it:
 #   - set -euo pipefail; cd to the repository root: TSLM_ROOT, else
 #     SLURM_SUBMIT_DIR (submit from the root), else the current directory;
@@ -12,7 +21,12 @@
 #     cluster.env.example is missing;
 #   - `module load $MODULES` when MODULES is not empty;
 #   - sets MAKE_VARS, the make variables from cluster.env (CUDA_ARCH, NVCC,
-#     NVCC_CCBIN, MPICXX, each when not empty).
+#     NVCC_CCBIN, MPICXX, each when not empty);
+#   - hostfile mode (HOSTFILE not empty): checks LAUNCHER=mpirun and that
+#     this node is listed, writes JOB_HOSTFILE (this node first, then the
+#     next NODES-1 listed nodes; removed when the job exits) and exports
+#     MPI_LOCAL_CLUSTER=1 (scripts/mpi_local.sh: no --oversubscribe, the
+#     TSLM_* environment forwarded to the remote ranks).
 # Functions:
 #   run <cmd...>           echo "$ cmd", then run it
 #   mk <make args...>      run make "${MAKE_VARS[@]}" <args>
@@ -20,8 +34,13 @@
 #                          compilers, OpenMPI, nvcc and GPUs. Job output may
 #                          name hosts: it is never committed; README.md says
 #                          what to copy back.
-#   job_ntasks             SLURM_NTASKS, else NP, else 2 (a local dry run)
-#   job_nodes              SLURM_JOB_NUM_NODES, else 1
+#   job_ntasks             SLURM_NTASKS, else NP, else CORES_PER_NODE x
+#                          job_nodes in hostfile mode, else 2 (a local dry run)
+#   job_nodes              SLURM_JOB_NUM_NODES, else NODES in hostfile mode,
+#                          else 1
+#   cluster_job            true inside a Slurm job or in hostfile mode (real
+#                          cluster nodes: no oversubscription, real output
+#                          directories)
 #   gpu_count              GPUs visible on this node (0 without nvidia-smi)
 #   minutes_left           whole minutes until the Slurm job ends (squeue
 #                          %L); outside Slurm JOB_MINUTES, which is required
@@ -32,7 +51,8 @@
 #   mpirun_flags <placement> [<np> <nodes>]
 #                          MPIRUN_FLAGS for mpirun (scripts/mpi_local.sh,
 #                          make test-mpi, make equiv): LAUNCHER_FLAGS when
-#                          LAUNCHER=mpirun, plus, on more than one node,
+#                          LAUNCHER=mpirun, --hostfile JOB_HOSTFILE in
+#                          hostfile mode, plus, on more than one node,
 #                            packed: nothing (mpirun fills the first node)
 #                            spread: --map-by node (consecutive ranks on
 #                                    different nodes)
@@ -58,11 +78,14 @@
 #   version_train <v>      its training app (train_serial, train_cuda, ...)
 #   stage_data             sets TRAIN_BIN and VAL_BIN: DATA_DIR/{train,val}.bin,
 #                          or copies in SCRATCH_LOCAL on every node of the job
+#                          (srun under Slurm, one mpirun rank per node in
+#                          hostfile mode)
 #   require_repo_data      make equiv (small) and scripts/bench.sh read
 #                          data/{train,val}.bin: checks they exist (data/ may
 #                          be a symlink to DATA_DIR)
 # make test-mpi and make equiv always launch with OpenMPI's mpirun (through
-# scripts/mpi_local.sh), which places the ranks inside the Slurm allocation.
+# scripts/mpi_local.sh), which places the ranks inside the Slurm allocation,
+# or on the JOB_HOSTFILE nodes in hostfile mode.
 set -euo pipefail
 
 TSLM_ROOT=${TSLM_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}
@@ -83,12 +106,14 @@ fi
 # shellcheck source=/dev/null
 . "$CLUSTER_ENV"
 for v in CLUSTER_NAME MODULES PARTITION_CPU PARTITION_GPU ACCOUNT QOS CORES_PER_NODE GPUS_PER_NODE GPU_GRES \
-         CUDA_ARCH NVCC NVCC_CCBIN MPICXX LAUNCHER LAUNCHER_FLAGS DATA_DIR RUNS_DIR SCRATCH_LOCAL; do
+         CUDA_ARCH NVCC NVCC_CCBIN MPICXX LAUNCHER LAUNCHER_FLAGS HOSTFILE DATA_DIR RUNS_DIR SCRATCH_LOCAL; do
     [ -n "${!v+x}" ] || die "$CLUSTER_ENV does not set $v (see cluster.env.example)"
 done
 case $LAUNCHER in srun|mpirun) ;; *) die "LAUNCHER must be srun or mpirun (got '$LAUNCHER')" ;; esac
 [[ $CLUSTER_NAME =~ ^[A-Za-z0-9._-]+$ ]] || die "CLUSTER_NAME may hold only letters, digits, '.', '_' and '-' (got '$CLUSTER_NAME'); it is the bench TAG"
 [ -n "$RUNS_DIR" ] || die "RUNS_DIR must not be empty"
+[[ $CORES_PER_NODE =~ ^[1-9][0-9]*$ ]] || die "CORES_PER_NODE must be a positive whole number (got '$CORES_PER_NODE')"
+[[ $GPUS_PER_NODE =~ ^[0-9]+$ ]] || die "GPUS_PER_NODE must be a whole number (got '$GPUS_PER_NODE')"
 
 if [ -n "$MODULES" ]; then
     type module >/dev/null 2>&1 || die "MODULES is set but there is no 'module' command"
@@ -102,10 +127,57 @@ for v in CUDA_ARCH NVCC NVCC_CCBIN MPICXX; do
 done
 mk() { run make "${MAKE_VARS[@]+"${MAKE_VARS[@]}"}" "$@"; }
 
+# ---- hostfile mode (a cluster without a scheduler) ---------------------------
+# The host names of a hostfile: the first word of each line, without comments.
+hostfile_hosts() { sed -e 's/#.*//' "$1" | awk 'NF { print $1 }'; }
+# True if host $1 names this machine.
+is_this_host() {
+    case $1 in localhost|127.*|::1) return 0 ;; esac
+    local n
+    for n in "$(hostname 2>/dev/null)" "$(hostname -s 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
+        [ -n "$n" ] && [ "$1" = "$n" ] && return 0
+    done
+    return 1
+}
+JOB_HOSTFILE=""
+if [ -n "$HOSTFILE" ]; then
+    [ -n "${SLURM_JOB_ID:-}" ] && die "HOSTFILE is for a cluster without Slurm; leave it empty inside a Slurm job"
+    [ "$LAUNCHER" = mpirun ] || die "HOSTFILE needs LAUNCHER=mpirun (got '$LAUNCHER')"
+    [ -r "$HOSTFILE" ] || die "HOSTFILE=$HOSTFILE is not readable (cluster.env)"
+    mapfile -t _hosts < <(hostfile_hosts "$HOSTFILE")
+    [ ${#_hosts[@]} -ge 1 ] || die "HOSTFILE=$HOSTFILE lists no hosts"
+    NODES=${NODES:-1}
+    [[ $NODES =~ ^[1-9][0-9]*$ ]] || die "NODES must be a positive whole number (got '$NODES')"
+    [ "$NODES" -le ${#_hosts[@]} ] || die "NODES=$NODES but HOSTFILE lists ${#_hosts[@]} host(s)"
+    _self=-1
+    for i in "${!_hosts[@]}"; do if is_this_host "${_hosts[i]}"; then _self=$i; break; fi; done
+    [ "$_self" -ge 0 ] || die "this machine ($(hostname 2>/dev/null)) is not listed in HOSTFILE=$HOSTFILE: run the jobs on a listed node (rank 0 runs here and writes the run files)"
+    # This node first (rank 0 and the run files stay here), then the others
+    # in the listed order, NODES lines in all.
+    JOB_HOSTFILE=$(mktemp "${TMPDIR:-/tmp}/tslm-hostfile.XXXXXX")
+    trap 'rm -f "$JOB_HOSTFILE"' EXIT
+    {
+        sed -e 's/#.*//' "$HOSTFILE" | awk -v h="${_hosts[_self]}" 'NF && $1 == h { print; exit }'
+        sed -e 's/#.*//' "$HOSTFILE" | awk -v h="${_hosts[_self]}" 'NF && $1 != h' | head -n $((NODES - 1))
+    } > "$JOB_HOSTFILE"
+    export MPI_LOCAL_CLUSTER=1
+    unset _hosts _self i
+fi
+
 have_gpu() { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; }
 gpu_count() { if have_gpu; then nvidia-smi -L | grep -c '^GPU'; else echo 0; fi; }
-job_ntasks() { echo "${SLURM_NTASKS:-${NP:-2}}"; }
-job_nodes() { echo "${SLURM_JOB_NUM_NODES:-1}"; }
+job_nodes() {
+    if [ -n "${SLURM_JOB_NUM_NODES:-}" ]; then echo "$SLURM_JOB_NUM_NODES"
+    elif [ -n "$JOB_HOSTFILE" ]; then echo "$NODES"
+    else echo 1; fi
+}
+job_ntasks() {
+    if [ -n "${SLURM_NTASKS:-}" ]; then echo "$SLURM_NTASKS"
+    elif [ -n "${NP:-}" ]; then echo "$NP"
+    elif [ -n "$JOB_HOSTFILE" ]; then echo $((CORES_PER_NODE * NODES))
+    else echo 2; fi
+}
+cluster_job() { [ -n "${SLURM_JOB_ID:-}" ] || [ -n "$JOB_HOSTFILE" ]; }
 
 minutes_left() {
     if [ -n "${SLURM_JOB_ID:-}" ]; then
@@ -137,6 +209,7 @@ launch_timeout() {
 mpirun_flags() {
     local placement=$1 np=${2:-} nodes=${3:-} f=""
     [ "$LAUNCHER" = mpirun ] && f=$LAUNCHER_FLAGS
+    if [ -n "$JOB_HOSTFILE" ]; then f="${f:+$f }--hostfile $JOB_HOSTFILE"; fi
     case $placement in
         packed) ;;
         spread) if [ "$(job_nodes)" -gt 1 ]; then f="${f:+$f }--map-by node"; fi ;;
@@ -205,8 +278,16 @@ stage_data() {
     local dst=$SCRATCH_LOCAL/tslm-data-${SLURM_JOB_ID:-local}
     local nodes; nodes=$(job_nodes)
     if [ "$nodes" -gt 1 ]; then
-        [ -n "${SLURM_JOB_ID:-}" ] || die "SCRATCH_LOCAL staging on $nodes nodes needs a Slurm job"
-        run srun -N "$nodes" --ntasks-per-node=1 bash -c "mkdir -p '$dst' && cp '$DATA_DIR/train.bin' '$DATA_DIR/val.bin' '$dst/'"
+        local copy="mkdir -p '$dst' && cp '$DATA_DIR/train.bin' '$DATA_DIR/val.bin' '$dst/'"
+        if [ -n "${SLURM_JOB_ID:-}" ]; then
+            run srun -N "$nodes" --ntasks-per-node=1 bash -c "$copy"
+        elif [ -n "$JOB_HOSTFILE" ]; then
+            # One rank per node; DATA_DIR must be readable on every node.
+            run env MPIRUN_FLAGS="$(mpirun_flags packed) --map-by ppr:1:node" MPI_TIMEOUT=3600 \
+                scripts/mpi_local.sh -np "$nodes" bash -c "$copy"
+        else
+            die "SCRATCH_LOCAL staging on $nodes nodes needs a Slurm job or a HOSTFILE"
+        fi
     else
         run mkdir -p "$dst"
         run cp "$DATA_DIR/train.bin" "$DATA_DIR/val.bin" "$dst/"
@@ -228,7 +309,11 @@ job_header() {
     echo "commit:   $(git rev-parse HEAD 2>/dev/null || echo unknown)$dirty"
     echo "cluster:  $CLUSTER_NAME ($CLUSTER_ENV)"
     echo "host:     $(hostname 2>/dev/null || echo '?')${SLURM_JOB_NODELIST:+, nodes $SLURM_JOB_NODELIST}"
-    echo "slurm:    job ${SLURM_JOB_ID:-none}, nodes $(job_nodes), tasks ${SLURM_NTASKS:-unset}, tasks/node ${SLURM_NTASKS_PER_NODE:-unset}, cpus/task ${SLURM_CPUS_PER_TASK:-unset}, partition ${SLURM_JOB_PARTITION:-none}"
+    if [ -n "$JOB_HOSTFILE" ]; then
+        echo "hostfile: $HOSTFILE; nodes $(job_nodes) of $(hostfile_hosts "$HOSTFILE" | wc -l), tasks $(job_ntasks) (no scheduler)"
+    else
+        echo "slurm:    job ${SLURM_JOB_ID:-none}, nodes $(job_nodes), tasks ${SLURM_NTASKS:-unset}, tasks/node ${SLURM_NTASKS_PER_NODE:-unset}, cpus/task ${SLURM_CPUS_PER_TASK:-unset}, partition ${SLURM_JOB_PARTITION:-none}"
+    fi
     echo "cpu:      $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //'), $(nproc 2>/dev/null || echo '?') cores visible"
     echo "g++:      $(g++ --version 2>/dev/null | head -n 1 || echo 'not available')"
     echo "mpicxx:   $(${MPICXX:-mpicxx} --version 2>/dev/null | head -n 1 || echo 'not available')"
