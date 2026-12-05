@@ -6616,7 +6616,7 @@ as the MPI account in the shared checkout.
 1. **`890a31d`, `common.sh`:** every one-node hostfile job died at start-up
    with exit 141. `head -n 0` broke the pipe under `set -o pipefail`.
    Checked on node a: 300/300 clean at each of NODES=1 and 2; the old code
-   failed 300/300 at NODES=1. **Not yet re-verified in the container.**
+   failed 300/300 at NODES=1. Re-verified in the container (below).
 2. **`ce9311d`, `test.sbatch`:** on a one-GPU node, a one-node job ran the
    CUDA multi-rank suite at np 1, which every program refuses (9/11
    "failed").
@@ -6681,7 +6681,48 @@ At np 8, four programs abort (exit 134): `test_mpi_train`,
 recorded, failures fixed.
 - **V4** for all four builds and both suites, within one node and across
   two; CUDA MPI at one rank per GPU.
-- **Open:** the container re-verification of `890a31d` and `ce9311d` (V2).
+- **Closed 2026-12-05:** the container re-verification of `890a31d` and
+  `ce9311d` (V2), below.
+
+**Container re-check of `890a31d` and `ce9311d`** (2026-12-05, at
+`1713d78`; container Xeon, 4 cores, OpenMPI 4.1.6; no GPU):
+- **Lint:** `bash -n` and `shellcheck -x` are clean on `common.sh`, every
+  `*.sbatch`, `survey.sh` and `mpi_local.sh`.
+- **`890a31d`, stress test.** `common.sh` was sourced 300 times per case,
+  with a hostfile listing another host first, a comment line, this
+  container, a blank line and a third host:
+
+  | Code | NODES=1 | NODES=2 | NODES=3 |
+  |---|---|---|---|
+  | old (`890a31d^`) | **161/300 failed, all exit 141** | 0/300 | 0/300 |
+  | new | 0/300 | 0/300 | 0/300 |
+
+  - The container reproduces the bug as a race. That is why the
+    2026-12-05 one-node dry run passed by chance. The cluster nodes failed
+    every time.
+  - The new job hostfile is this node first, then the other hosts in the
+    listed order, without the comment or blank lines, `NODES` lines in all.
+- **`ce9311d`, stub test.** A stub `nvidia-smi` reports one GPU and a stub
+  `make` echoes each call. `TEST_SET=cuda TEST_ATTENTION="cublas causal"`:
+  - hostfile `NODES=1`: both multi-rank steps SKIPPED with the reason;
+    "6 steps passed, 0 failed, 2 skipped"; exit 0;
+  - hostfile `NODES=2 NP=2`: both run `test-mpi MPI_TEST_NP=2` with
+    `--hostfile <job hostfile> --map-by node`; 8 passed, 0 skipped;
+  - `NODES=1 CUDA_MPI_TEST_NP=1` (set by hand): run at np 1, not skipped;
+  - plain mode (no hostfile): skipped, as at `NODES=1`;
+  - a failing step together with a skip: "2 passed, 1 failed, 1 skipped",
+    FAILED and SKIPPED both listed, exit 1.
+- **Real runs** (`TEST_SET=cpu`):
+  - hostfile mode, `NODES=1 NP=4` (the configuration the bug killed):
+    4 steps passed, 0 failed, 0 skipped. `make test` 36/36,
+    `COMM=mpi test` 36/36, `COMM=mpi REAL=double test` 36/36, and
+    `test-mpi` np 2 and 4 with `--hostfile` 18/18.
+  - plain `cluster.env.local`, `NP=2`: 4 steps passed, 0 failed, 0 skipped
+    (36/36, 36/36, 36/36, `test-mpi` np 2 9/9).
+- **Not covered:** the real CUDA steps, which need a GPU. They ran on the
+  cluster (the table above).
+
+Level reached for the two fixes: V2 in the container and V4 on the cluster.
 
 ## 2026-12-05: M5.3 equivalence, determinism and the sync check on the cluster (V4)
 
