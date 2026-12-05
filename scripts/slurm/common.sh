@@ -10,7 +10,7 @@
 #             mpirun starts the ranks over ssh on the nodes listed in
 #             HOSTFILE (cluster.env; an OpenMPI hostfile, gitignored). The
 #             job's geometry comes from NODES (default 1: this node only)
-#             and NP (default CORES_PER_NODE x NODES). docs/CLUSTER_INFO.md
+#             and NP (default CORES_PER_NODE x NODES). scripts/slurm/CLUSTER_INFO.md
 #             describes the two-node cluster this mode was added for.
 #
 # Sourcing it:

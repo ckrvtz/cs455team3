@@ -357,7 +357,7 @@ make clean               # remove build/, bin/, dist/
     A cluster without Slurm sets `HOSTFILE` in `cluster.env` and runs the
     jobs with `bash`, with `NODES` and `NP` choosing the geometry
     (hostfile mode, `scripts/slurm/README.md` section 6). The team's cluster
-    is two laptops on a LAN, so it runs this way (`docs/CLUSTER_INFO.md`).
+    is two laptops on a LAN, so it runs this way (`scripts/slurm/CLUSTER_INFO.md`).
     Not yet run on a cluster.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 

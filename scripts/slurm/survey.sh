@@ -4,7 +4,7 @@
 #   bash scripts/slurm/survey.sh               # public report: paste into docs/DECISIONS.md
 #   bash scripts/slurm/survey.sh --private     # + accounts and node names, for cluster.env only
 #   bash scripts/slurm/survey.sh --hostfile scripts/slurm/hostfile [--private]
-#                                              # a cluster without Slurm (docs/CLUSTER_INFO.md)
+#                                              # a cluster without Slurm (scripts/slurm/CLUSTER_INFO.md)
 #
 # --hostfile FILE: an OpenMPI hostfile listing the nodes (gitignored; see
 # cluster.env.example). Run the survey on one of the listed nodes. It then

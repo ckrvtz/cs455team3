@@ -1,7 +1,8 @@
 # Cluster information (Phase M, M5)
 
 Facts about the team's cluster that matter for operating it, and what each
-one means for the jobs in `scripts/slurm/`. This file holds public facts
+one means for the jobs in `scripts/slurm/`. It lives here, with the other
+cluster specifics (CLAUDE.md §1.7). This file holds public facts
 only. The private ones live in gitignored files (CLAUDE.md §1.7, §10):
 - host names, addresses and the account name: `scripts/slurm/hostfile` and
   `scripts/slurm/cluster.env`;

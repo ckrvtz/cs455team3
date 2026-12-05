@@ -5997,7 +5997,9 @@ pointed at the wrong `DATA_DIR` stops at start-up instead of training on it.
 - identical `/etc/hosts` files.
 
 The facts, and what each one means for operation, are in
-`docs/CLUSTER_INFO.md`. Host names and the account name stay out of the
+`scripts/slurm/CLUSTER_INFO.md` (first written as `docs/CLUSTER_INFO.md`, then
+moved at the user's request so that cluster specifics live only in
+`scripts/slurm/`, CLAUDE.md §1.7). Host names and the account name stay out of the
 repository (CLAUDE.md §1.7): they go in `scripts/slurm/hostfile` and
 `cluster.env`, both gitignored.
 

@@ -11,7 +11,7 @@ mode (a cluster without Slurm, section 6) is dry-run on one node in the
 container only. NOT RUN ON THE CLUSTER.
 
 The team's cluster is two laptops on a LAN with no scheduler
-(`docs/CLUSTER_INFO.md`): it uses hostfile mode (section 6).
+(`scripts/slurm/CLUSTER_INFO.md`): it uses hostfile mode (section 6).
 
 | File | What it does |
 |---|---|
@@ -249,7 +249,7 @@ names; the job header prints host names, so do not paste it whole.
 ## 6. Cluster without Slurm (hostfile mode)
 
 A cluster with no scheduler, where `mpirun` starts the ranks over ssh
-(`docs/CLUSTER_INFO.md` describes the team's two-node one), uses the same
+(`scripts/slurm/CLUSTER_INFO.md` describes the team's two-node one), uses the same
 jobs. In `cluster.env`:
 - `LAUNCHER="mpirun"`;
 - `HOSTFILE="scripts/slurm/hostfile"`: an OpenMPI hostfile, one line
@@ -293,7 +293,7 @@ NODES=2 NP=8 JOB_MINUTES=120 TRAIN_CONFIG=configs/small.cfg bash scripts/slurm/t
 These have not been run on the cluster. Only `test.sbatch` (`NODES=1`) and
 the survey were dry-run in the container, with a one-node hostfile.
 
-Cross-node runs need the requirements in `docs/CLUSTER_INFO.md` §2:
+Cross-node runs need the requirements in `scripts/slurm/CLUSTER_INFO.md` §2:
 - the checkout, binaries, data and `RUNS_DIR` at the same path on every
   node, on a shared filesystem;
 - matching driver, CUDA, GCC and OpenMPI versions;
