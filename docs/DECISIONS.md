@@ -6682,3 +6682,86 @@ recorded, failures fixed.
 - **V4** for all four builds and both suites, within one node and across
   two; CUDA MPI at one rank per GPU.
 - **Open:** the container re-verification of `890a31d` and `ce9311d` (V2).
+
+## 2026-12-05: M5.3 equivalence, determinism and the sync check on the cluster (V4)
+
+**What:** M5.3 on the two-laptop cluster (M5.1 entry), at commit `8e31c39`.
+- **Run as:** the MPI account in the shared checkout, launched from node a
+  in hostfile mode, one job at a time, from 2026-12-04 22:43 to
+  2026-12-05 00:43 (local).
+- **Machine:** each node an i7-6820HQ (4 cores) with a Quadro M2000M,
+  driver 580.178.04.
+- **Toolchain:** Open MPI 5.0.9 (`mpirun`), nvcc 12.9.86.
+- **Interconnect:** 100 Mb/s Ethernet, Cat6 crossover.
+- **Logs:** `runs/jobs/m53-*.log` and `runs/equiv-mpi{,_cuda}/` in the
+  shared checkout; the runs are in `RUNS_DIR` (not committed).
+
+**Geometry.** Each node has 4 cores (`slots=4`) and the cluster jobs never
+oversubscribe, so np 8 exists only across both nodes. The roadmap's "np 2,
+4, 8 across 1 and 2 nodes" therefore ran as:
+- np 2 and 4 on one node, ranks packed;
+- np 2, 4 and 8 across both nodes, `--map-by node` (the ranks alternate
+  between the nodes).
+
+### Equivalence (ROADMAP §10, `equiv.sbatch`)
+
+Serial at global batch 32 against each MPI build at the same global batch,
+presets `smoke` and `small`, 100 steps. The step-0 loss and gradient
+errors come from `compare_tensors` (bounds: loss rel < 1e-4, every
+gradient rel-L2 < 1e-3). The final val loss of each build (`val a`,
+`val b`) must agree within 1%.
+
+| B | np | nodes | ranks × B | smoke loss rel | smoke worst grad rel-L2 | smoke val rel | small loss rel | small worst grad rel-L2 | small val rel | result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mpi | 2 | 1 | 2 × 16 | 0 | 6.075e-07 | 2.824e-07 | 0 | 1.632e-06 | 1.692e-09 | PASS |
+| mpi | 4 | 1 | 4 × 8 | 0 | 7.134e-07 | 1.923e-07 | 0 | 1.650e-06 | 0 | PASS |
+| mpi | 2 | 2 | 2 × 16 | 0 | 6.075e-07 | 2.824e-07 | 0 | 1.632e-06 | 1.692e-09 | PASS |
+| mpi | 4 | 2 | 4 × 8 | 0 | 7.048e-07 | 8.847e-08 | 0 | 1.640e-06 | 0 | PASS |
+| mpi | 8 | 2 | 8 × 4 | 0 | 6.882e-07 | 4.271e-07 | 0 | 1.858e-06 | 1.692e-09 | PASS |
+| mpi_cuda | 2 | 2 | 2 × 16 (one rank per GPU) | 4.043e-10 | 2.628e-06 | 1.006e-06 | 1.184e-09 | 1.778e-06 | 0 | PASS |
+
+- **Worst values:** loss rel 1.184e-09; per-tensor gradient rel-L2
+  2.628e-06; val rel 1.006e-06.
+- **Validation losses:** serial `small` 5.91067939 and `smoke` 5.87743698
+  in every row.
+- **Cross-build resume:** in every report, serial → MPI and MPI → serial
+  from step 90 gave 10/10 finite steps and a val loss within the 1% bound
+  of both uninterrupted runs.
+- **Sample report:** the summary of the np 8, two-node report:
+
+```text
+== ROADMAP §10 protocol: serial (gB 32) vs mpi (8 ranks x B 4)
+smoke  step-0  loss rel 0.000e+00  (< 1e-4)  worst grad rel-L2 6.882e-07  (< 1e-3)  ok
+smoke  100 steps  val a 5.87743698  b 5.87743949  rel 4.271e-07  (< 0.01)  ok
+smoke  resume a->b at 90  10/10 finite  val 5.87743698  rel vs a 0.000e+00  vs b 4.271e-07  (< 0.01)  ok
+smoke  resume b->a at 90  10/10 finite  val 5.87743949  rel vs a 4.271e-07  vs b 0.000e+00  (< 0.01)  ok
+small  step-0  loss rel 0.000e+00  (< 1e-4)  worst grad rel-L2 1.858e-06  (< 1e-3)  ok
+small  100 steps  val a 5.91067939  b 5.9106794  rel 1.692e-09  (< 0.01)  ok
+small  resume a->b at 90  10/10 finite  val 5.91067939  rel vs a 0.000e+00  vs b 1.692e-09  (< 0.01)  ok
+small  resume b->a at 90  10/10 finite  val 5.9106794  rel vs a 1.692e-09  vs b 0.000e+00  (< 0.01)  ok
+RESULT: PASS
+```
+
+### Determinism (D-M10) and the sync check (D-M11), `train.sbatch`
+
+Each check is a `small` run of 200 steps at global batch 32, seed 1337,
+following `docs/RUNS.md` §3. The two-node runs carry `_2n` in their names.
+
+| Run(s) | Build | Geometry | Check | Result |
+|---|---|---|---|---|
+| `cl_deta_small_mpi_np8_2n`, `cl_detb_small_mpi_np8_2n` | mpi, `--batch_size 4` | 2 nodes × 4 ranks | `log.csv` columns 1–7 and `ckpt_latest.bin` (20,514,944 bytes) compared with `cmp` | **bit-identical** (both reached step 200) |
+| `cl_sync_small_mpi_np8_2n` | mpi, `--batch_size 4 --sync_check_every 1` | 2 nodes × 4 ranks | every rank's params hashed after every step | **no mismatch**; reached step 200 |
+| `cl_deta_small_mpi_cuda_np2_2n`, `cl_detb_small_mpi_cuda_np2_2n` (not required by M5.3) | mpi_cuda, `--batch_size 16 --sync_check_every 1` | 2 nodes × 1 rank (one per GPU) | the same `cmp` pair, plus the sync check | **bit-identical**; no mismatch |
+
+- The manifests record `world_size` 8 and 2.
+- No "mismatch", "CHECK failed" or "abort" appears in any of the five
+  logs.
+- OpenMPI's allreduce algorithm did not need pinning (RUNS.md §3, step 1
+  of "if the cluster pair differs").
+
+**Not recorded:** the runs' step times. They come from a 100 Mb/s link,
+in runs that were not benchmarks; M5.4 measures timings.
+
+**Status:** M5.3's DoD is met. The §10 protocol passed in every
+configuration the cluster can run, and the numbers are above. Verification
+level V4.
