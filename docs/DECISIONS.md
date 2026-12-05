@@ -6916,3 +6916,27 @@ two-laptop cluster, as the M5.1-era hostfile entry asked:
 
 **Still open:** T-M4 (M5.6) and T-M5 (decided from M5.4's measurements;
 the causal-mode `make equiv` on the cluster is still to run for it).
+
+## 2026-12-05: The np 8 fixture fix on the cluster (V4)
+
+The two-node check left open by the fixture-fix entry above: `NODES=2 NP=8
+MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch`.
+- **Run:** as the MPI account in the shared checkout at `6984e6f`, from
+  node a, 01:02 to 01:27 local.
+- **Toolchain:** Open MPI 5.0.9, nvcc 12.9.86, Quadro M2000M with driver
+  580.178.04 on each node.
+
+| Step | Result |
+|---|---|
+| `make test`, `make COMM=mpi test`, `make COMM=mpi REAL=double test` | 36/36 each |
+| `make COMM=mpi test-mpi`, np 2 4 8, ranks packed | **27 passed, 0 failed** (M5.2: 23 passed, 4 failed) |
+| `make COMM=mpi test-mpi`, np 2 4 8, across both nodes (`--map-by node`) | **27 passed, 0 failed** (M5.2: 23 passed, 4 failed) |
+| `make BACKEND=cuda test`, `make BACKEND=cuda COMM=mpi test`, `make BACKEND=cuda COMM=mpi REAL=double test` | 39/39 each |
+| `make BACKEND=cuda COMM=mpi test-mpi`, np 2 (one rank per GPU) | 11/11 |
+
+`== test.sbatch: 9 steps passed, 0 failed, 0 skipped`.
+- **Packed at np 8:** with 4 slots per node, the 8 ranks fill node a and
+  then node b.
+- **Levels reached:** all three M5.2 fixes are now verified at V2 (the
+  container re-checks above) and at V4. The multi-rank suite runs at every
+  world size of the T-M3 grid.
