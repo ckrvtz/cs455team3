@@ -1,0 +1,7 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+mpi_cuda,base,32,256,20,2,2316.917,2323.627,3535.7,0.100,80.502,145.552,2093.570,3.896,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda,base,32,256,20,2,2297.663,2318.950,3565.4,0.098,80.630,145.739,2088.579,3.899,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda,base,32,256,20,2,2331.439,2351.686,3513.7,0.098,80.525,145.526,2121.626,3.904,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda,base,32,256,20,2,2268.906,2384.154,3610.5,0.094,80.597,145.678,2153.882,3.898,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda,base,32,256,20,2,3244.928,3244.805,2524.6,0.098,80.656,145.718,3014.430,3.897,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda,base,32,256,20,2,3244.631,3244.819,2524.8,0.098,80.657,145.849,3014.313,3.895,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066

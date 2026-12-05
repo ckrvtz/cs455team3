@@ -913,10 +913,11 @@ lines from them; never commit them.
 | `RUNS_DIR/<RUN_NAME>/{log.csv,manifest.txt}` and the curve plot | `docs/runs/<RUN_NAME>/`; the tables above | M5.5, M5.6 |
 | `samples_<step>.txt` from `eval` | `docs/runs/<RUN_NAME>/`; scores in `eval/scores.csv` | M5.6 |
 
-- **speedup.sh.** `scripts/speedup.sh` currently expects the B6.4
-  `machine_id` form (the CUDA id is the serial id plus `" | <GPU>"`).
-  Extending it to the cluster `machine_id` form is part of M5.4 (§7
-  item 7).
+- **speedup.sh, scaling.sh.** Since M5.4, `scripts/speedup.sh` also reads
+  the cluster `machine_id` form and MPI versions (`VERSION`, `SUFFIX`;
+  same cluster and CPU model required), and `scripts/scaling.sh` prints
+  the strong and weak scaling tables (§7 items 4, 5). The commands are in
+  `docs/PROFILE_MPI.md`.
 - **Never copy back:** checkpoints (except temporarily, for `eval`),
   `cluster.env`, whole `slurm-*.out` files, or container or oversubscribed
   timings.

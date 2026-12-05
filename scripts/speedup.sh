@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# speedup.sh: serial vs CUDA speedup table from committed bench CSVs
-# (ROADMAP_CUDA.md B6.4 and §7; ROADMAP §12). Prints a Markdown table.
+# speedup.sh: serial vs CUDA (or MPI, MPI+CUDA) speedup table from committed
+# bench CSVs (ROADMAP_CUDA.md B6.4 and §7; ROADMAP_MPI.md §7 item 7; ROADMAP
+# §12). Prints a Markdown table.
 #
-#   scripts/speedup.sh <serial_prefix> <cuda_prefix> [workload ...]
+#   scripts/speedup.sh <serial_prefix> <other_prefix> [workload ...]
 #   scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C
 #   ATTENTION=causal scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda_causal W-A W-B
+#   VERSION=mpi scripts/speedup.sh bench/serial_m2000m-2n bench/mpi_m2000m-2n W-A W-B   (reads <prefix>_<W>.csv;
+#       for an MPI side pass the prefix up to the workload and SUFFIX=_np8_strong)
 #
-# ATTENTION (M3.6, ROADMAP_MPI.md D-M17): cublas (default) expects CUDA rows of
-# version "cuda" (full-tile cuBLAS attention products); causal expects version
-# "cuda_causal" (the ATTENTION=causal build, causal-tile products). The table
-# states the mode either way.
+# VERSION (M5.4) names the other side's version: cuda, cuda_causal, mpi,
+# mpi_cuda or mpi_cuda_causal. Default: from ATTENTION (M3.6, ROADMAP_MPI.md
+# D-M17), cublas (the default) -> "cuda" (full-tile cuBLAS attention
+# products), causal -> "cuda_causal" (the ATTENTION=causal build, causal-tile
+# products). The table states the attention mode either way: *_causal
+# versions are causal-tile, cuda and mpi_cuda full-tile, mpi the CPU causal
+# triangle. SUFFIX (default empty) is appended to the other side's file name
+# before .csv, for the MPI files (<prefix>_<W>_np<N>_<strong|weak>.csv).
 #
 # Reads <prefix>_<W>.csv for each workload (default W-A W-B W-C) and uses the
 # last RUNS rows (default 3) of each file: the most recent scripts/bench.sh
@@ -18,11 +25,18 @@
 #
 # Per file, the selected rows must share version, workload (preset,
 # global_batch, T, steps, ranks), machine_id and git_hash. Across the pair:
-#   - the serial rows have version "serial", the CUDA rows version "cuda"
-#     (ATTENTION=causal: "cuda_causal");
-#   - the workloads are identical (ROADMAP §12: same global batch and steps);
-#   - same machine: the CUDA machine_id is the serial one plus " | <GPU>",
-#     as bench writes them (B6.4: speedups compare one machine's CPU and GPU).
+#   - the serial rows have version "serial" and ranks 1, the other rows
+#     VERSION;
+#   - the workloads are identical (ROADMAP §12: same preset, global batch, T
+#     and steps); only the rank count may differ (MPI sides);
+#   - same machine, in either machine_id form:
+#       B6.4 form: the other machine_id is the serial one plus " | <GPU>", as
+#       bench writes them on one machine;
+#       cluster form (bench.sbatch, ROADMAP_MPI.md §7 item 1):
+#       <cluster>:<n>n x <r>r:<CPU>[:<GPU>:<driver>]; the serial side is
+#       <cluster>:1n x 1r:<CPU>, and the other side names the same cluster
+#       and CPU model (any geometry; ROADMAP_MPI.md §7 item 7: speedups
+#       relative to the serial row of the same cluster).
 # Any violation stops the script with a message.
 #
 # Per version and workload:
@@ -45,12 +59,21 @@ WORKLOADS=("$@")
 [[ ${#WORKLOADS[@]} -gt 0 ]] || WORKLOADS=(W-A W-B W-C)
 RUNS=${RUNS:-3}
 ATTENTION=${ATTENTION:-cublas}
+SUFFIX=${SUFFIX:-}
 case "$ATTENTION" in
-  cublas) CUDA_VERSION=cuda
-          ATT_LINE="Attention: CUDA full-tile (cuBLAS strided-batched GEMMs, masked; ATTENTION=cublas); serial computes the causal triangle only." ;;
-  causal) CUDA_VERSION=cuda_causal
-          ATT_LINE="Attention: CUDA causal-tile (bespoke batched GEMM skipping the tiles above the diagonal; ATTENTION=causal, D-M17); serial computes the causal triangle only." ;;
+  cublas) CUDA_VERSION=cuda ;;
+  causal) CUDA_VERSION=cuda_causal ;;
   *) echo "ATTENTION must be cublas or causal (got '$ATTENTION')" >&2; exit 1 ;;
+esac
+CUDA_VERSION=${VERSION:-$CUDA_VERSION}
+case "$CUDA_VERSION" in
+  cuda|mpi_cuda)
+    ATT_LINE="Attention: $CUDA_VERSION full-tile (cuBLAS strided-batched GEMMs, masked; ATTENTION=cublas); serial computes the causal triangle only." ;;
+  cuda_causal|mpi_cuda_causal)
+    ATT_LINE="Attention: $CUDA_VERSION causal-tile (bespoke batched GEMM skipping the tiles above the diagonal; ATTENTION=causal, D-M17); serial computes the causal triangle only." ;;
+  mpi)
+    ATT_LINE="Attention: both sides on the CPU, causal triangle only (serial attention kernels in every rank)." ;;
+  *) echo "VERSION must be cuda, cuda_causal, mpi, mpi_cuda or mpi_cuda_causal (got '$CUDA_VERSION')" >&2; exit 1 ;;
 esac
 [[ "$RUNS" =~ ^[1-9][0-9]*$ ]] || { echo "RUNS must be a positive integer (got '$RUNS')" >&2; exit 1; }
 HEADER="version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash"
@@ -89,6 +112,17 @@ summarize() {
     }' "$f"
 }
 
+# same_machine <serial machine_id> <other machine_id>: the two forms above.
+same_machine() {
+  local s=$1 o=$2
+  [[ "$o" == "$s | "* ]] && return 0
+  local s_cl s_geo s_cpu s_rest o_cl o_geo o_cpu
+  IFS=: read -r s_cl s_geo s_cpu s_rest <<< "$s"
+  IFS=: read -r o_cl o_geo o_cpu _ <<< "$o"
+  [[ -n "$s_cl" && -z "$s_rest" && "$s_geo" == "1n x 1r" && -n "$s_cpu" ]] || return 1
+  [[ "$o_cl" == "$s_cl" && "$o_cpu" == "$s_cpu" && "$o_geo" =~ ^[0-9]+n\ x\ [0-9]+r$ ]]
+}
+
 serial_cpu=""
 cuda_mid=""
 rows=()
@@ -96,13 +130,14 @@ spread_fail=0
 dirty=0
 for W in "${WORKLOADS[@]}"; do
   sf="${SERIAL}_${W}.csv"
-  cf="${CUDA}_${W}.csv"
+  cf="${CUDA}_${W}${SUFFIX}.csv"
   s_out=$(summarize "$sf" serial)
   c_out=$(summarize "$cf" "$CUDA_VERSION")
   IFS=$'\t' read -r s_lines s_wl s_mid s_gh s_med s_sp s_tok s_mem <<< "$s_out"
   IFS=$'\t' read -r c_lines c_wl c_mid c_gh c_med c_sp c_tok c_mem <<< "$c_out"
-  [[ "$s_wl" == "$c_wl" ]] || { echo "$W: workloads differ: serial $s_wl, cuda $c_wl (preset,global_batch,T,steps,ranks)" >&2; exit 1; }
-  [[ "$c_mid" == "$s_mid | "* ]] || { echo "$W: not the same machine: serial \"$s_mid\", cuda \"$c_mid\"" >&2; exit 1; }
+  [[ "${s_wl##*,}" == 1 ]] || { echo "$W: the serial rows have ranks ${s_wl##*,}, expected 1" >&2; exit 1; }
+  [[ "${s_wl%,*}" == "${c_wl%,*}" ]] || { echo "$W: workloads differ: serial $s_wl, $CUDA_VERSION $c_wl (preset,global_batch,T,steps,ranks)" >&2; exit 1; }
+  same_machine "$s_mid" "$c_mid" || { echo "$W: not the same machine: serial \"$s_mid\", $CUDA_VERSION \"$c_mid\"" >&2; exit 1; }
   if [[ -n "$serial_cpu" && ( "$s_mid" != "$serial_cpu" || "$c_mid" != "$cuda_mid" ) ]]; then
     echo "$W: machine differs from the first workload's" >&2; exit 1
   fi
@@ -113,22 +148,23 @@ for W in "${WORKLOADS[@]}"; do
   done
   [[ "$s_gh" == *-dirty || "$c_gh" == *-dirty ]] && dirty=1
   IFS=, read -r preset gb T steps ranks <<< "$s_wl"
-  rows+=("$(awk -v W="$W" -v p="$preset" -v gb="$gb" -v T="$T" -v st="$steps" \
+  c_ranks=${c_wl##*,}
+  rows+=("$(awk -v W="$W" -v p="$preset" -v gb="$gb" -v T="$T" -v st="$steps" -v cr="$c_ranks" \
     -v sm="$s_med" -v ssp="$s_sp" -v stok="$s_tok" -v cm="$c_med" -v csp="$c_sp" -v ctok="$c_tok" \
     -v smem="$s_mem" -v cmem="$c_mem" -v sf="$sf" -v sl="$s_lines" -v cf="$cf" -v cl="$c_lines" -v sg="$s_gh" -v cg="$c_gh" '
     BEGIN {
-      printf "| %s (%s, B=%s, T=%s, %s steps) | %.1f (±%.1f%%) | %.1f (±%.1f%%) | **%.1f×** | %.0f | %.0f | %.1f× | %s / %s | `%s` lines %s (%s); `%s` lines %s (%s) |",
-        W, p, gb, T, st, sm, 100 * ssp, cm, 100 * csp, sm / cm, stok, ctok, ctok / stok, smem, cmem, sf, sl, sg, cf, cl, cg
+      printf "| %s (%s, B=%s, T=%s, %s steps) | %s | %.1f (±%.1f%%) | %.1f (±%.1f%%) | **%.1f×** | %.0f | %.0f | %.1f× | %s / %s | `%s` lines %s (%s); `%s` lines %s (%s) |",
+        W, p, gb, T, st, cr, sm, 100 * ssp, cm, 100 * csp, sm / cm, stok, ctok, ctok / stok, smem, cmem, sf, sl, sg, cf, cl, cg
     }')")
 done
 
 echo "Serial: ${serial_cpu}"
-echo "CUDA:   ${cuda_mid}"
+echo "${CUDA_VERSION}: ${cuda_mid}"
 echo "$ATT_LINE"
 echo "Median of ${RUNS} runs per side; spread = max deviation of a run's median from the mean (target ±3%)."
 echo
-echo "| Workload | Serial median ms (spread) | CUDA median ms (spread) | Speedup | Serial tok/s | CUDA tok/s | Throughput | Peak MB serial / CUDA | Rows |"
-echo "|---|---|---|---|---|---|---|---|---|"
+echo "| Workload | ${CUDA_VERSION} ranks | Serial median ms (spread) | ${CUDA_VERSION} median ms (spread) | Speedup | Serial tok/s | ${CUDA_VERSION} tok/s | Throughput | Peak MB serial / ${CUDA_VERSION} (rank 0) | Rows |"
+echo "|---|---|---|---|---|---|---|---|---|---|"
 printf '%s\n' "${rows[@]}"
 if [[ $dirty -ne 0 ]]; then
   echo >&2

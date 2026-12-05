@@ -1,0 +1,4 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+cuda,base,32,256,20,1,449.137,449.232,18239.4,0.160,160.112,285.079,0.001,3.876,2050.4,m2000m-2n:1n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+cuda,base,32,256,20,1,448.967,448.972,18246.3,0.159,160.015,284.923,0.001,3.870,2050.4,m2000m-2n:1n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+cuda,base,32,256,20,1,448.560,448.601,18262.9,0.163,159.961,284.599,0.001,3.871,2050.4,m2000m-2n:1n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066

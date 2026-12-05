@@ -120,6 +120,17 @@ until it holds.
    - If the survey shows more than one interface up, keep MPI on the LAN
      link: add `--mca btl_tcp_if_include <interface or CIDR>` to
      `LAUNCHER_FLAGS` (and `SURVEY_MPIRUN_FLAGS` for the survey).
+   - **That flag alone is not enough when OpenMPI is built with libfabric
+     or UCX** (Fedora's Open MPI 5.0.9 is). Its default PML there is `cm`,
+     which hands the traffic to libfabric (`ofi`). libfabric picks its own
+     interface and ignores `btl_tcp_if_include`; on this cluster it used
+     Wi-Fi (M5.4, DECISIONS). Pin the TCP path as well:
+     `--mca pml ob1 --mca btl self,sm,tcp --mca btl_tcp_if_include <CIDR>`.
+   - **Check it:** read the interfaces' byte counters
+     (`/sys/class/net/<if>/statistics/{tx,rx}_bytes`) before and after a
+     cross-node `bench_allreduce`. The bytes must appear on the LAN
+     interface. `--mca pml_base_verbose 10` prints which PML was
+     selected.
 7. **The interconnect.**
    - Every collective crosses the LAN at the measured link speed.
    - The allreduce cost at 2 nodes is part of M5.4's communication analysis

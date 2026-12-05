@@ -1,0 +1,7 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+mpi,small,64,256,50,2,4122.832,4132.610,3974.0,0.219,1849.788,2269.216,4.196,9.191,1614.9,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066
+mpi,small,64,256,50,2,4121.635,4131.057,3975.1,0.229,1863.737,2253.693,4.176,9.222,1615.0,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066
+mpi,small,64,256,50,2,4131.749,4138.118,3965.4,0.215,1833.985,2261.033,33.474,9.410,1615.2,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066
+mpi,small,64,256,50,2,4116.533,4121.557,3980.0,0.201,1849.313,2258.736,4.016,9.290,1407.3,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066
+mpi,small,64,256,50,2,4129.060,4133.877,3968.0,0.218,1828.656,2248.581,47.174,9.247,1407.1,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066
+mpi,small,64,256,50,2,4120.911,4129.285,3975.8,0.218,1850.845,2264.967,4.003,9.251,1407.2,m2000m-2n:1n x 2r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz,dd3fec1cf066

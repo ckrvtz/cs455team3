@@ -1,0 +1,10 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+mpi_cuda_causal,base,32,256,20,2,2304.225,2304.867,3555.2,0.095,73.947,128.987,2097.931,3.901,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,2278.602,2282.594,3595.2,0.098,74.012,129.262,2075.319,3.897,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,2481.187,2689.949,3301.6,0.096,73.999,129.276,2482.673,3.898,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,11484.590,11718.570,713.3,0.097,74.249,129.791,11510.523,3.904,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,10720.886,11099.028,764.1,0.102,74.247,129.540,10891.230,3.904,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,10372.856,11342.496,789.8,0.098,74.252,129.691,11134.547,3.901,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,3221.593,3221.538,2542.8,0.097,74.095,129.413,3014.032,3.894,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,3221.695,3221.704,2542.8,0.095,74.133,129.499,3014.080,3.892,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066
+mpi_cuda_causal,base,32,256,20,2,3220.116,2992.384,2544.0,0.094,74.037,129.324,2785.025,3.897,1069.4,m2000m-2n:2n x 1r:Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz:Quadro M2000M:580.178.04,dd3fec1cf066

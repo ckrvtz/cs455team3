@@ -6940,3 +6940,94 @@ MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch`.
 - **Levels reached:** all three M5.2 fixes are now verified at V2 (the
   container re-checks above) and at V4. The multi-rank suite runs at every
   world size of the T-M3 grid.
+
+## 2026-12-05: M5.4 scaling, allreduce and ablation benchmarks on the cluster (V4)
+
+ROADMAP_MPI.md M5.4: strong and weak scaling of both MPI builds,
+`bench_allreduce`, and the four-version ablation on the cluster's own CPU
+and GPU, the CUDA rows in both attention modes. Tables and analysis:
+`docs/PROFILE_MPI.md` §4.
+
+- **Machine:** cluster `m2000m-2n`, two laptops with an i7-6820HQ and a
+  Quadro M2000M (driver 580.178.04, nvcc 12.9.86) each; one 100 Mb/s wired
+  link; Open MPI 5.0.9, `mpirun` over ssh, `--bind-to core`; ranks fill
+  node a first (np 8 = 2n × 4r).
+- **Build:** clean release builds at `dd3fec1`; every row has `git_hash`
+  `dd3fec1cf066`. Bench env `CLUSTER_ENV` adds `--bind-to core` and
+  `DATA_DIR=data` to `cluster.env`.
+- **Runs:**
+  - first run 02:51–07:47 (`bench.sbatch` grid 42/0, build 8/0, placement
+    3/0): its serial and `cuda[_causal]` rows are used; its MPI rows are
+    superseded (transport, below);
+  - wired re-run 11:20–15:40: `NODES=2 NP=8 BENCH_VERSIONS="mpi mpi_cuda
+    mpi_cuda_causal" bash scripts/slurm/bench.sbatch`
+    (`== bench.sbatch: 36 passed, 0 failed`), then the placement job
+    `NP=2 BENCH_PLACEMENT=spread TAG=m2000m-2n-spread` (3 passed, 0 failed).
+- **Rows used:** `bench/serial_m2000m-2n_W-*.csv` and
+  `bench/cuda[_causal]_m2000m-2n_W-*.csv` lines 2-4; every
+  `*_m2000m-2n[-spread]_W-*_np<N>_<strong|weak>.csv` lines 5-7, except
+  `mpi_cuda_causal_m2000m-2n_W-B_np2_strong.csv` lines 8-10;
+  `bench/allreduce_mpi_m2000m-2n.csv` lines 20-37, the `mpi_cuda` and
+  `-spread` allreduce files lines 8-13.
+
+**Results** (strong scaling at global batch 32 unless stated):
+
+| | W-A | W-B |
+|---|---|---|
+| serial (1 core) | 3786.6 ms | 11088.1 ms |
+| `cuda`, full-tile cuBLAS | 22.2× | 24.7× |
+| `cuda_causal`, causal-tile | 24.3× | 27.5× |
+| `mpi` np 2 / 4 (one node) | 1.8× / 3.1× | 1.9× / 3.2× |
+| `mpi` np 8 (2n × 4r) | 2.4×, comm 61% of the step | 2.2×, comm 65% |
+| `mpi` weak efficiency np 2 / 4 / 8 | 91% / 78% / 65% | 94% / 81% / 66% |
+| `mpi_cuda` np 2 (2n × 1r) vs np 1 | 0.25× | 0.14× (bimodal) |
+| `mpi_cuda_causal` np 2 vs np 1 | 0.23× | 0.13× |
+| bare allreduce `base` np 2 / 4 / 8 | 17.4 / 46.9 / 3233.8 ms | |
+
+- **Communication:** inside a node `comm_ms` is 0–1% of the step; the
+  scaling loss at np 4 is compute (memory bandwidth, turbo). Across the
+  100 Mb/s link the allreduce runs at the link rate (11.4 MB/s for two
+  ranks); np 8 costs 1.59× the np 2 time for the same bytes (a flat, not
+  node-aware, algorithm). Imbalance (`comm_ms` − bare collective) is within
+  ±3 ms. Host staging of device buffers is below the measurement
+  resolution: M3.4 is not proposed.
+- **Placement:** packed 1n × 2r beats spread 2n × 1r by 1.2–1.3× at np 2.
+
+**Transport finding (correction to M5.2 and M5.3).** Fedora's Open MPI
+5.0.9 selects PML `cm` by default, which hands traffic to libfabric
+(`ofi`). libfabric ignored `--mca btl_tcp_if_include <LAN>` and routed
+cross-node traffic over **Wi-Fi** (byte counters during one `small` sweep:
+Wi-Fi 170 MB each way, cable 0). From about 07:00 the Wi-Fi slowed about 5×,
+which exposed it. Fixes:
+- `cluster.env` on the nodes now sets `--mca pml ob1 --mca btl
+  self,sm,tcp --mca btl_tcp_if_include <LAN CIDR>`; the probe after the
+  fix sent 168 MB each way over the cable and 0 over Wi-Fi;
+- Wi-Fi is off on node b; automatic updates and Energy-Efficient Ethernet
+  are off on both nodes (user, 2026-12-05);
+- `CLUSTER_INFO.md` §2 item 6 and `cluster.env.example` document the
+  pitfall and the byte-counter check.
+
+The cross-node runs of M5.2 and M5.3 therefore also went over Wi-Fi. Their
+**correctness results stand** (the transport carries the same bytes; the
+bit-identity, equivalence and sync checks do not depend on it); only their
+wall times are not representative of the wired link. The superseded M5.4
+rows stay in the CSVs (ROADMAP §12) and are listed in PROFILE_MPI.md §4.8.
+
+**Deviation from ROADMAP §12 (TEAM DECISION, 2026-12-05).** With one rank
+per node, the TCP allreduce time takes one of a few discrete levels (for
+`base` about 2.04, 3.01 or 3.96 s), changing between and within launches.
+Five GPU np 2 files (`mpi_cuda` strong W-B; `mpi_cuda` and
+`mpi_cuda_causal` weak W-A and W-B, spreads ±19.9–22.9%) and the 2n × 1r
+allreduce rows miss ±3%. The team chose to record them as measured, with
+the per-run values and the levels in PROFILE_MPI.md §4.6, rather than tune
+TCP and re-run; no conclusion depends on the level.
+
+**Facts for T-M5** (still open): causal-tile is 8.6% (W-A) and 10.3% (W-B)
+faster than full-tile at one GPU; across nodes the difference vanishes in
+the link time. The causal-mode `make equiv` has not run on the cluster, and
+the M3.6 causal golden failure remains open by decision.
+
+**Tooling:** `scripts/scaling.sh` (new) prints the scaling tables;
+`scripts/speedup.sh` takes `VERSION` and `SUFFIX` and accepts the cluster
+`machine_id` form (same cluster and CPU model; serial must be 1n × 1r). The
+B6.4 and M3.6 outputs are unchanged (regression-checked).

@@ -707,6 +707,29 @@ scripts/speedup.sh bench/serial_i7-6820HQ bench/cuda W-A W-B W-C   # on the GPU 
   scripts/speedup.sh bench/serial_i7-6820HQ-performance bench/cuda_post-b62 W-A W-B W-C
   ```
 
+### Scaling and ablation tables (M5.4)
+
+```bash
+scripts/scaling.sh bench/mpi_m2000m-2n strong W-A W-B      # or weak; any <version>_<TAG> prefix
+VERSION=mpi SUFFIX=_np8_strong scripts/speedup.sh bench/serial_m2000m-2n bench/mpi_m2000m-2n W-A W-B
+ATTENTION=causal scripts/speedup.sh bench/serial_m2000m-2n bench/cuda_causal_m2000m-2n W-A W-B
+```
+
+- `scaling.sh` prints a strong or weak scaling table (median step,
+  speedup or efficiency vs np 1, `comm_ms`, comm share) from
+  `<prefix>_<W>_np<N>_<strong|weak>.csv`, last 3 rows per file. Exit 2 on
+  a spread above ±3% or a dirty build.
+- `speedup.sh` also takes MPI rows: `VERSION` (`cuda`, `cuda_causal`,
+  `mpi`, `mpi_cuda`, `mpi_cuda_causal`; default from `ATTENTION`) and
+  `SUFFIX` (appended to the second prefix's file names). Cluster rows
+  must share the cluster name and CPU model.
+- **Result** (2026-12-05, `m2000m-2n`: two i7-6820HQ + Quadro M2000M
+  laptops, 100 Mb/s link, Open MPI 5.0.9): one GPU 22.2× (W-A) / 24.7×
+  (W-B) over serial, causal-tile 24.3× / 27.5×; CPU MPI 3.1× / 3.2× at
+  np 4 on one node, 2.4× / 2.2× at np 8 across both; CUDA + MPI across
+  the two nodes is slower than one GPU. Tables and analysis:
+  [`docs/PROFILE_MPI.md`](docs/PROFILE_MPI.md) §4.
+
 ### Op benchmark: matmul (developers)
 
 ```bash
@@ -821,7 +844,7 @@ include/tslm/   public headers (ops.h, model.h, layout.h, backend.h, comm.h, ...
 src/            library: common/ backend/ comm/ ops/ model/ optim/ data/ train/
 apps/           command-line tools (thin main()s)
 tests/          unit tests (test_*.cpp), golden data, and a 208 KB real-data fixture (tests/fixtures/)
-configs/        presets       scripts/  data download, bench.sh, speedup.sh, profile.sh, profile_cuda.sh
+configs/        presets       scripts/  data download, bench.sh, speedup.sh, scaling.sh, profile.sh, profile_cuda.sh
 eval/           fixed prompts, scoring rubric and scores template       bench/  committed benchmark CSVs
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
                 HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md
