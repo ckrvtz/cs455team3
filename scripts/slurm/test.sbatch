@@ -29,7 +29,11 @@
 # MPI_TEST_NP     world sizes of the CPU multi-rank suite (default "2 4");
 #                 sizes above the job's task count are dropped
 # CUDA_MPI_TEST_NP world sizes of the CUDA multi-rank suite (default: the
-#                 GPUs visible on this node x the job's nodes)
+#                 GPUs visible on this node x the job's nodes). When that
+#                 default is 1 (one GPU, one node) the step is reported as
+#                 skipped, not run: the suite needs world >= 2 and one rank
+#                 per GPU (D-M13), so it runs in a job with 2 or more nodes
+#                 (M5.2). A value set by hand is always run.
 # TEST_ATTENTION  attention modes of the cuda set, run in turn (D-M17):
 #                 default "cublas"; "cublas causal" also runs every cuda
 #                 step with ATTENTION=causal (the causal-tile builds)
@@ -61,7 +65,7 @@ fit() {
 
 job_header "test.sbatch: TEST_SET=$TEST_SET ($SETS), $NTASKS tasks on $NODES node(s)"
 
-pass=0 fail=0 failed=""
+pass=0 fail=0 skip=0 failed="" skipped=""
 step() {
     local name=$1; shift
     echo "== $name"
@@ -81,17 +85,28 @@ for set in $SETS; do
         fi
     else
         have_gpu || die "TEST_SET=$TEST_SET asks for the CUDA suites but no GPU is visible"
-        nps=$(fit "${CUDA_MPI_TEST_NP:-$(( $(gpu_count) * NODES ))}")
+        cuda_world=$(( $(gpu_count) * NODES ))
+        if [ -z "${CUDA_MPI_TEST_NP:-}" ] && [ "$cuda_world" -lt 2 ]; then
+            nps=""
+        else
+            nps=$(fit "${CUDA_MPI_TEST_NP:-$cuda_world}")
+        fi
         for a in $TEST_ATTENTION; do
             A="ATTENTION=$a"
             step "cuda ($a): make BACKEND=cuda $A test" BACKEND=cuda "$A" test
             step "cuda+mpi singletons ($a): make BACKEND=cuda COMM=mpi $A test" BACKEND=cuda COMM=mpi "$A" test
             step "cuda+mpi double singletons ($a): make BACKEND=cuda COMM=mpi REAL=double $A test" \
                 BACKEND=cuda COMM=mpi REAL=double "$A" test
-            step "cuda+mpi multi-rank ($a): np $nps" BACKEND=cuda COMM=mpi "$A" test-mpi MPI_TEST_NP="$nps" \
-                MPIRUN_FLAGS="$(mpirun_flags spread)"
+            if [ -z "$nps" ]; then
+                echo "== cuda+mpi multi-rank ($a): SKIPPED: $cuda_world GPU rank(s) in this job; the suite needs world >= 2 at one rank per GPU (run with NODES=2)"
+                skip=$((skip + 1)) skipped="$skipped [cuda+mpi multi-rank ($a)]"
+            else
+                step "cuda+mpi multi-rank ($a): np $nps" BACKEND=cuda COMM=mpi "$A" test-mpi MPI_TEST_NP="$nps" \
+                    MPIRUN_FLAGS="$(mpirun_flags spread)"
+            fi
         done
     fi
 done
-echo "== test.sbatch: $pass steps passed, $fail failed"
+echo "== test.sbatch: $pass steps passed, $fail failed, $skip skipped"
+if [ "$skip" -ne 0 ]; then echo "SKIPPED:$skipped"; fi
 if [ "$fail" -ne 0 ]; then echo "FAILED:$failed"; exit 1; fi
