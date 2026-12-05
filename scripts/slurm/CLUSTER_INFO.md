@@ -8,29 +8,38 @@ only. The private ones live in gitignored files (CLAUDE.md §1.7, §10):
   `scripts/slurm/cluster.env`;
 - install paths: `scripts/slurm/cluster.env`.
 
-**Status (2026-12-05):** reported by the user. Nothing here has been
-verified yet. The M5.1 survey checks each fact, and every row then gets its
-evidence (the DECISIONS entry with the survey output) or a correction.
-NOT RUN ON THE CLUSTER.
+**Status (2026-12-04, M5.1):** every row below was checked by the M5.1
+survey (`docs/DECISIONS.md`, "M5.1 cluster survey"), run as the MPI account
+in the shared checkout. Cross-node MPI works (`test_mpi_comm` at np 2, one
+rank per node). The jobs themselves (M5.2 onward) have not run on the
+cluster yet.
 
 ## 1. Reported configuration
 
 | Item | Reported | M5.1 check (`survey.sh --hostfile`) | Verified |
 |---|---|---|---|
-| Nodes | 2 laptops | the hostfile lists 2 nodes; both answer over ssh | pending |
-| CPU | Intel Core i7-6820HQ on both. Intel's specification: 4 cores, 8 threads, AVX2, no AVX-512 | `lscpu`, cpu flags, per-node probe | pending |
-| GPU | NVIDIA Quadro M2000M on both (Maxwell, compute capability 5.0 → `CUDA_ARCH=sm_50`, 4 GB) | `nvidia-smi` query on each node | pending |
-| OS | Fedora 44 on both | `/etc/os-release` on each node | pending |
-| Network | the two machines on one LAN | interface names, state and link speed; cross-node `mpirun` | pending |
-| Scheduler | none: plain `mpirun` over ssh. Decided 2026-12-05: stay with hostfile mode, no Slurm (DECISIONS) | `sinfo` absent; the jobs run in hostfile mode | pending |
-| Account | a password-less MPI account, the same on both machines, with ssh in both directions | `ssh -o BatchMode=yes` to every node | pending |
-| Name resolution | identical `/etc/hosts` on both machines | the hostfile's names resolve on both nodes (the cross-node launch) | pending |
-| Software | freely available tooling may be installed where missing | per-node probe: nvcc, g++, OpenMPI, firewalld | pending |
+| Nodes | 2 laptops | the hostfile lists 2 nodes; both answer over ssh | yes: both probed; `mpirun ... hostname` answers on both |
+| CPU | Intel Core i7-6820HQ on both. Intel's specification: 4 cores, 8 threads, AVX2, no AVX-512 | `lscpu`, cpu flags, per-node probe | yes: 4 cores, 8 threads, avx2 yes, avx512f no, on both. Memory 15 GiB (node a) and 31 GiB (node b) |
+| GPU | NVIDIA Quadro M2000M on both (Maxwell, compute capability 5.0 → `CUDA_ARCH=sm_50`, 4 GB) | `nvidia-smi` query on each node | yes: 4096 MiB, driver 580.178.04, compute capability 5.0 on both; no display attached to either GPU |
+| OS | Fedora 44 on both | `/etc/os-release` on each node | yes: Fedora 44 Workstation; kernels 7.2.7 (a) and 7.2.5 (b) |
+| Network | the two machines on one LAN | interface names, state and link speed; cross-node `mpirun` | yes: one wired link, **100 Mb/s** full duplex on both ends, an accepted limitation. A Cat6 crossover, a straight Cat6 and a Cat5e cable all gave 100 Mb/s. Both NICs advertise 1000baseT, but each sees its partner offer only 10/100: the gigabit pairs fail, most likely at a jack or dock on one laptop. The Cat6 crossover cable connects the nodes for the rest of cluster operation (user, 2026-12-04). Wi-Fi is also up on both, so MPI is pinned to the wired subnet (`btl_tcp_if_include`) |
+| Scheduler | none: plain `mpirun` over ssh. Decided 2026-12-05: stay with hostfile mode, no Slurm (DECISIONS) | `sinfo` absent; the jobs run in hostfile mode | yes: no `sinfo`, `squeue` or `srun` |
+| Account | a password-less MPI account, the same on both machines, with ssh in both directions | `ssh -o BatchMode=yes` to every node | yes: the same uid and gid on both; password-less ssh in all four directions (host keys added by name in M5.1) |
+| Name resolution | identical `/etc/hosts` on both machines | the hostfile's names resolve on both nodes (the cross-node launch) | yes. The machines' own hostnames differ from the `/etc/hosts` names (hostnames cannot contain `_`); the jobs recognise their node by address |
+| Software | freely available tooling may be installed where missing | per-node probe: nvcc, g++, OpenMPI, firewalld | yes, after alignment in M5.1: nvcc 12.9.86 and cuBLAS 12.9.2.10 (`cuda-toolkit-12-9` 12.9.2 RPMs) on both; GCC 14 at `/opt/gcc-14/bin/g++-14` on both (14.3.0 on a, 14.3.1 on b); Open MPI 5.0.9 (`openmpi-5.0.9-4.fc44`) on both; firewalld inactive and SELinux enforcing on both |
 
-The Phase B "M2000M machine" has the same CPU and GPU. It recorded driver
-580.178.04, nvcc 12.9.86, Open MPI 5.0.9, and a separate GCC 14 for nvcc's
-host compiler (CLAUDE.md §3, `NVCC_CCBIN`). Whether it is one of the two
-nodes is not known yet. The survey shows each node's versions.
+The Phase B "M2000M machine" is node a, the NFS server.
+
+**Set up in M5.1** (`docs/DECISIONS.md` has the details):
+- **Shared directory.** Node a exports one directory over NFS (v4.2), and
+  node b mounts it at the same path. It holds the checkout, the data and
+  `RUNS_DIR`.
+- **Toolkits.** Node b's runfile CUDA 12.9.0 was replaced with node a's
+  RPM packages, and `/opt/gcc-14/bin/g++-14` was linked to the GCC 14 RPM
+  on node b.
+- **PATH.** OpenMPI and nvcc are not on the MPI account's non-interactive
+  ssh PATH on node a. `cluster.env` therefore exports the PATH, and
+  `LAUNCHER_FLAGS` carries `--prefix` for the remote daemon.
 
 ## 2. What this means for running the jobs
 

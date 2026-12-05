@@ -6236,3 +6236,367 @@ assumes an allocation:
   how long the team is willing to occupy both laptops.
 
 The team should restate both in these terms when it decides them.
+
+## 2026-12-04: M5.1 cluster survey: two laptops in hostfile mode (V4 for the survey only)
+
+**What:** M5.1 on the team cluster.
+- **Run:** `scripts/slurm/survey.sh --hostfile` from a checkout that both
+  nodes share, as the MPI account, on node a. Node a is the Phase B M2000M
+  machine.
+- **Flags:** `SURVEY_MPIRUN_FLAGS="--prefix /usr/lib64/openmpi --mca
+  btl_tcp_if_include <ip>/24"`.
+- **Commit:** `f19c89d`.
+- **Private part:** the `--private` report filled `scripts/slurm/cluster.env`
+  (gitignored) and stays on the cluster. Host names, addresses, the account
+  and the shared path are not recorded here.
+
+**Setup done in this session.** Without it the first survey pass (as a
+personal account, with no shared directory) could not launch across the
+nodes.
+- **By the user, with sudo** (choices made 2026-12-04):
+  - an NFS v4.2 export of one directory from node a, mounted at the same
+    path on node b, holding the checkout, the data and `RUNS_DIR`;
+  - on node b, the runfile CUDA 12.9.0 (nvcc 12.9.41, cuBLAS 12.9.0.13)
+    replaced with node a's RPMs (`cuda-toolkit-12-9` 12.9.2: nvcc 12.9.86,
+    cuBLAS 12.9.2.10, cudart 12.9.79);
+  - `/opt/gcc-14/bin/g++-14` on node b, linked to the GCC 14 RPM;
+  - hostnames set on both. Underscores are not allowed, so they differ
+    from the `/etc/hosts` names; the jobs find their node by address.
+- **By the assistant, as the MPI account (no sudo):**
+  - host keys added by name to the account's `known_hosts` on both nodes,
+    each scanned key checked against the host's own public key. ssh then
+    works in all four directions; the keys were already authorized;
+  - the checkout cloned into the shared directory;
+  - the data copied in by M4.3 route B: six `sha256sum -c` OK. Node b reads
+    the reference hashes through NFS;
+  - `cluster.env` and `hostfile` written.
+
+**Checks on the cluster, as the MPI account in the shared checkout:**
+
+| Check | Result |
+|---|---|
+| `make COMM=mpi` and `make COMM=mpi test-mpi` (node a, both world sizes on one node) | 18 passed, 0 failed (np 2 and 4) |
+| `make COMM=mpi test` (node a) | 36 passed, 0 failed |
+| `test_mpi_comm` across the nodes (survey, `--map-by node`, np 2) | 18 cases, 0 failed, world 2 |
+| `mpirun ... hostname` across the nodes | both nodes answer |
+| shared working directory (survey probe file) | shared on both nodes |
+| repository on node b | same path, same commit |
+
+**Decisions:**
+- **`CUDA_ARCH`** = `sm_50` (compute capability 5.0 on both GPUs, D-M14).
+- **Toolkit.** CUDA 12.9 (nvcc 12.9.86, cuBLAS 12.9.2.10) at
+  `/usr/local/cuda-12.9` on both nodes, the same as Phase B.
+  - `NVCC_CCBIN=/opt/gcc-14/bin/g++-14`, which is GCC 14.3.0 on node a and
+    14.3.1 on node b. Builds run on node a, in the shared checkout.
+  - TF32 does not exist on Maxwell, so the D-M14 TF32 check is met
+    trivially.
+- **Launcher.** `mpirun` in hostfile mode (no Slurm), with
+  `LAUNCHER_FLAGS="--prefix /usr/lib64/openmpi --mca btl_tcp_if_include
+  <ip>/24"`.
+  - `--prefix` is needed because OpenMPI's `prted` is not on the account's
+    non-interactive PATH on node a.
+  - `btl_tcp_if_include` is needed because Wi-Fi is up beside the wired
+    link on both nodes.
+  - `cluster.env` also exports the PATH (OpenMPI, CUDA) for the local
+    tools.
+  - `MPICXX` and `NVCC` are full paths.
+  - `CORES_PER_NODE=4` and `GPUS_PER_NODE=1`.
+  - `CLUSTER_NAME="m2000m-2n"`.
+- **Data placement (D-M3).** `DATA_DIR` is the shared NFS directory on
+  node a, read directly (`SCRATCH_LOCAL=""`). `RUNS_DIR` is in the same
+  shared directory.
+  - A training step reads only its rows of the token file.
+  - Revisit if M5.2/M5.4 show NFS reads in `data_ms` on node b.
+- **OpenMPI:** 5.0.9 (`openmpi-5.0.9-4.fc44`) on both nodes, not built with
+  CUDA support, so M3.3 (CUDA-aware MPI) does not apply. Recorded in
+  THIRD_PARTY.md.
+
+**Facts for the team's T-M3 and T-M4 discussion.** The team decides; the
+allreduce times below are estimates, not measurements.
+- **World sizes.** CPU MPI: up to 8 ranks (2 nodes × 4 cores). CUDA + MPI:
+  up to 2 ranks (one GPU per node).
+- **Interconnect: 100 Mb/s, an accepted limitation (user, 2026-12-04).**
+  One wired link, full duplex on both ends.
+  - Three cables gave the same 100 Mb/s: the Cat6 crossover the survey ran
+    on, a straight-through Cat6 and a Cat5e.
+  - `ethtool`: both NICs advertise 1000baseT/Full, but each sees its link
+    partner advertise only 10/100. That is the NIC's downshift when the two
+    pairs gigabit needs fail. With three cables failing alike, the likely
+    cause is a jack or dock on one laptop, not yet located.
+  - A one-off diagnostic, 200 MB copied over ssh, ran at about 92 Mb/s with
+    each cable tried. It is not a recorded measurement.
+  - The team moves on at 100 Mb/s. Every M5.4 communication result and
+    cross-node timing states that the interconnect is 100 Mb/s Ethernet.
+  - **Cable for the rest of cluster operation (user, 2026-12-04):** the Cat6
+    crossover cable. It is the cable the survey ran on, so every cluster
+    result from M5.2 on uses the same link.
+  - **ESTIMATE, not measured:** at 100 Mb/s (about 12.5 MB/s), one
+    cross-node allreduce of `small`'s gradients (about 6.8 MB, §7) takes
+    roughly 0.5 s. That is small beside a serial W-A step (3,763.7 ms,
+    `bench/serial_i7-6820HQ-performance_W-A.csv`) but about 3× a CUDA W-A
+    step (172.0 ms, `bench/cuda_m36_W-A.csv`).
+  - So cross-node CUDA + MPI is likely to be communication-bound. M5.4
+    measures it with `bench_allreduce`.
+- **Memory.** 4 GB GPU memory per node, the same HANDOFF limits as
+  Phase B. RAM: 15 GiB (node a) and 31 GiB (node b).
+- **Disk.** 430 GB free on node a's `/home` filesystem, which holds the
+  shared directory.
+- **Data.** The full prepared train set (463,833,312 tokens) is already in
+  `DATA_DIR`, and node a reaches huggingface.co (HTTP 200).
+
+**Found, not fixed (outside M5.1):**
+1. **The survey's public report leaks two private values.**
+   - The cross-node `hostname` test prints the remote node's real hostname.
+     The survey redacts the hostfile's names, not the machine's hostname.
+   - A CIDR in `SURVEY_MPIRUN_FLAGS` (`<ip>/24`) is echoed unredacted.
+   - Both are redacted by hand below.
+   - When the survey runs as an account named like a path component (the
+     first pass ran as `cuda`), its user-name redaction also rewrites paths
+     such as `/usr/local/cuda`.
+2. **The data link is not gitignored.** `.gitignore`'s `/data/` matches
+   only a directory, so the `data` symlink that M4.3 asks for is listed as
+   untracked in the shared checkout. `scripts/slurm/README.md` says the
+   link is gitignored.
+
+**Status:** M5.1's DoD (the DECISIONS entry with the survey output) is met.
+The survey and the cross-node `test_mpi_comm` ran on the cluster (V4 for
+these). The cluster jobs themselves (`build`/`test`/`equiv`/`bench`/`train`
+.sbatch) start with M5.2. NOT RUN ON THE CLUSTER for those.
+
+**The survey (public report, the two values above redacted by hand):**
+
+```text
+## Cluster survey (scripts/slurm/survey.sh, ROADMAP_MPI.md §5)
+
+- date: 2026-12-05 01:30:58 UTC
+- commit: f19c89d1fd4a
+- host: <host> (names withheld; see --private)
+- inside a Slurm job: no (login node or local machine)
+- hostfile: 2 node(s) (names withheld)
+
+### Operating system
+
+$ sed -n "s/^PRETTY_NAME=//p" /etc/os-release | tr -d "\""; uname -r
+Fedora Linux 44 (Workstation Edition)
+7.2.7-200.fc44.x86_64
+
+### Scheduler and version
+
+$ sinfo --version
+(not available: sinfo not found)
+$ squeue --version
+(not available: squeue not found)
+
+### Partitions and limits
+
+$ sinfo -s -o %P %a %l %D %c %m %G
+(not available: sinfo not found)
+$ scontrol show partition | grep -oE '(PartitionName|State|MaxTime|DefaultTime|MaxNodes|TotalNodes|TotalCPUs|DefMemPerCPU|MaxMemPerNode|TRES)=[^ ]*' | paste -sd ' ' | sed 's/ PartitionName=/\nPartitionName=/g'
+(not available: scontrol not found)
+
+### CPU node: model, cores, sockets, memory
+
+$ lscpu | grep -E '^(Architecture|Model name|Socket\(s\)|Core\(s\) per socket|Thread\(s\) per core|CPU\(s\)|NUMA node\(s\))'
+Architecture:                            x86_64
+CPU(s):                                  8
+Model name:                              Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz
+Thread(s) per core:                      2
+Core(s) per socket:                      4
+Socket(s):                               1
+CPU(s) scaling MHz:                      82%
+NUMA node(s):                            1
+cpu flag avx2: yes
+cpu flag avx512f: no
+$ nproc
+8
+$ free -g
+               total        used        free      shared  buff/cache   available
+Mem:              15           5           1           2          11          10
+Swap:              7           0           7
+
+### GPUs (compute capability -> CUDA_ARCH, D-M14)
+
+$ nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv
+name, memory.total [MiB], driver_version, compute_cap
+Quadro M2000M, 4096 MiB, 580.178.04, 5.0
+$ nvidia-smi -L | sed -E 's/\(UUID: [^)]*\)//'
+GPU 0: Quadro M2000M 
+
+### Environment modules (CUDA, MPI, compilers)
+
+$ module avail cuda
+$ module avail nvhpc
+$ module avail openmpi
+$ module avail mpi
+---------------------------- /usr/share/modulefiles ----------------------------
+mpi/openmpi-x86_64  
+$ module avail gcc
+$ module list
+No Modulefiles Currently Loaded.
+
+### CUDA toolkit
+
+$ nvcc --version
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2025 NVIDIA Corporation
+Built on Tue_May_27_02:21:03_PDT_2025
+Cuda compilation tools, release 12.9, V12.9.86
+Build cuda_12.9.r12.9/compiler.36037853_0
+
+### Host compilers
+
+$ g++ --version
+g++ (GCC) 16.2.1 20260819 (Red Hat 16.2.1-2)
+Copyright (C) 2026 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+$ mpicxx --showme
+g++ -I/usr/include/openmpi-x86_64 -L/usr/lib64/openmpi/lib -Wl,-rpath -Wl,/usr/lib64/openmpi/lib -Wl,--enable-new-dtags -lmpi
+$ mpicxx --showme:version 2>/dev/null || mpicxx -show
+mpicxx: Open MPI 5.0.9 (Language: C++)
+
+### OpenMPI: version, CUDA support (D-M12, M3.3)
+
+$ ompi_info --version
+Open MPI v5.0.9
+
+https://www.open-mpi.org/community/help/
+$ ompi_info --parsable --all | grep -E 'mpi_built_with_cuda_support:value|^ompi:version:full'
+ompi:version:full:5.0.9
+mca:mpi:base:param:mpi_built_with_cuda_support:value:false
+$ mpirun --version
+mpirun (Open MPI) 5.0.9
+
+Report bugs to https://www.open-mpi.org/community/help/
+
+### PMI / launcher integration (LAUNCHER)
+
+$ srun --mpi=list
+(not available: srun not found)
+$ mpirun --hostfile scripts/slurm/hostfile --map-by node -np 2 -x TSLM_TEST_TMPDIR --prefix /usr/lib64/openmpi --mca btl_tcp_if_include <ip>/24 build/release-cpu-mpi-float/tests/mpi/test_mpi_comm
+  [ ok ] rank_in_range
+  [ ok ] size_agrees_on_every_rank
+  [ ok ] ranks_are_distinct_and_cover_the_world
+  [ ok ] local_rank_in_range
+  [ ok ] local_ranks_number_each_node_in_world_order
+  [ ok ] single_node_local_rank_equals_rank
+  [ ok ] barrier_waits_for_the_last_rank
+  [ ok ] barrier_repeated
+  [ ok ] sum_double_n1
+  [ ok ] sum_double_n3_rank_dependent
+  [ ok ] sum_double_n0_is_a_noop
+  [ ok ] base_sized_buffers_round_trip
+  [ ok ] broadcast_from_root_0
+  [ ok ] broadcast_from_last_rank
+  [ ok ] broadcast_n0_is_a_noop
+  [ ok ] allreduce_avg_exact
+  [ ok ] allreduce_avg_n0_is_a_noop
+  [ ok ] allreduce_avg_inexact_is_identical_on_every_rank
+18 cases, 0 failed (world 2)
+$ mpirun --hostfile scripts/slurm/hostfile --map-by node -np 2 --prefix /usr/lib64/openmpi --mca btl_tcp_if_include <ip>/24 hostname
+<host>
+<node2>
+
+### Network interfaces (name, state, speed in Mb/s; no addresses)
+
+enp0s31f6 up 100
+lo unknown ?
+wlp2s0 up ?
+
+### Firewall and SELinux (cross-node MPI needs open TCP ports between the nodes)
+
+$ systemctl is-active firewalld
+inactive
+(exit status 3)
+$ firewall-cmd --state; firewall-cmd --get-active-zones
+Waiting on dbus connection...
+not running
+Waiting on dbus connection...
+FirewallD is not running
+(exit status 252)
+$ getenforce
+Enforcing
+
+### Interconnect
+
+$ ibv_devinfo -l
+(not available: ibv_devinfo not found)
+$ ibv_devinfo | grep -E 'hca_id|transport|link_layer|state|active_width|active_speed'
+(not available: ibv_devinfo not found)
+$ ucx_info -v
+# Library version: 1.19.0
+# Library path: /lib64/libucs.so.0
+# API headers version: 1.19.0
+# Git branch '', revision 
+# Configured with: --build=x86_64-redhat-linux-gnu --host=x86_64-redhat-linux-gnu --program-prefix= --disable-dependency-tracking --prefix=/usr --exec-prefix=/usr --bindir=/usr/bin --sbindir=/usr/bin --sysconfdir=/etc --datadir=/usr/share --includedir=/usr/include --libdir=/usr/lib64 --libexecdir=/usr/libexec --localstatedir=/var --runstatedir=/run --sharedstatedir=/var/lib --mandir=/usr/share/man --infodir=/usr/share/info --disable-optimizations --disable-logging --disable-debug --disable-assertions --disable-params-check --without-java --with-rocm=/usr --enable-cma --without-cuda --without-gdrcopy --with-verbs --with-mlx5 --without-efa --without-knem --with-rdmacm --without-xpmem --without-fuse3 --without-ugni --without-mad
+$ ompi_info | grep -i -E ' (btl|pml|mtl):'
+                 MCA btl: self (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA btl: ofi (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA btl: sm (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA btl: tcp (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA btl: uct (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA btl: usnic (MCA v2.1.0, API v3.3.0, Component v5.0.9)
+                 MCA mtl: ofi (MCA v2.1.0, API v2.0.0, Component v5.0.9)
+                 MCA mtl: psm2 (MCA v2.1.0, API v2.0.0, Component v5.0.9)
+                 MCA pml: cm (MCA v2.1.0, API v2.1.0, Component v5.0.9)
+                 MCA pml: monitoring (MCA v2.1.0, API v2.1.0, Component v5.0.9)
+                 MCA pml: ob1 (MCA v2.1.0, API v2.1.0, Component v5.0.9)
+                 MCA pml: ucx (MCA v2.1.0, API v2.1.0, Component v5.0.9)
+                 MCA pml: v (MCA v2.1.0, API v2.1.0, Component v5.0.9)
+
+### Filesystems and node-local scratch (D-M3)
+
+$ df -hPT "$PWD" "$HOME" /tmp "${TMPDIR:-/tmp}" ${SLURM_TMPDIR:+"$SLURM_TMPDIR"} 2>/dev/null | awk 'NR == 1 || !seen[$0]++' | awk '{ if ($1 ~ /:/) $1 = "<network-fs>"; print }'
+Filesystem     Type   Size  Used Avail Use% Mounted on
+/dev/sda3      btrfs  475G   44G  430G  10% /
+/dev/sda3      btrfs  475G   44G  430G  10% /home
+tmpfs          tmpfs  7.8G   19M  7.8G   1% /tmp
+$ mpirun --hostfile <hostfile> --map-by ppr:1:node -np 2 test -r <probe in working directory>
+      2 shared
+
+### Outbound network (dataset host)
+
+$ curl -sS -o /dev/null -w 'huggingface.co: HTTP %{http_code}\n' --max-time 10 https://huggingface.co/
+huggingface.co: HTTP 200
+
+### Singleton MPI_Init (make COMM=mpi test runs every test this way)
+
+$ build/release-cpu-mpi-float/tests/test_runtime
+9 tests, 0 failed
+(exit status 0, 13 s wall)
+
+### Time zone and clock
+
+$ date
+Fri Dec  4 20:31:42 EST 2026
+$ timedatectl show -p Timezone -p NTPSynchronized 2>/dev/null || timedatectl status
+Timezone=America/New_York
+NTPSynchronized=yes
+
+### Nodes of the hostfile (over ssh, non-interactive)
+
+this node: repository commit f19c89d1fd4a
+(<node1> is this node: not probed)
+
+$ ssh <node2> (probe script)
+os: Fedora Linux 44 (Workstation Edition), kernel 7.2.5-200.fc44.x86_64
+cpu: Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz; 4 cores, 8 threads
+memory: 31 GiB
+gpu: Quadro M2000M, 4096 MiB, 580.178.04, 5.0
+nvcc: /usr/local/cuda/bin/nvcc
+g++: /usr/bin/g++
+mpirun: /usr/lib64/openmpi/bin/mpirun
+mpicxx: /usr/lib64/openmpi/bin/mpicxx
+prted: /usr/lib64/openmpi/bin/prted
+orted: not on the non-interactive PATH
+ompi_info: /usr/lib64/openmpi/bin/ompi_info
+nvcc version: Build cuda_12.9.r12.9/compiler.36037853_0
+g++ version: g++ (GCC) 16.2.1 20260819 (Red Hat 16.2.1-2)
+openmpi: Open MPI v5.0.9
+firewalld: inactive
+selinux: Enforcing
+repository at the same path: yes, commit f19c89d1fd4a
+ntp synchronized: yes
+clock: 1796434303.442553361
+clock offset vs this node: +0.440 s (ssh round trip 0.884 s)
+```
