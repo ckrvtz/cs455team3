@@ -29,10 +29,13 @@ MPI_TEST_REQUIRE(comm_size() >= 2);
 
 namespace {
 
-// 1 + 8*30 periodic tokens, vocab 32; `mod` changes the content, not the size.
+// Periodic tokens, vocab 32; `mod` changes the content, not the size. 30
+// chunks of T = 8, or as many as validation needs (val_batches 2 x batch_size
+// 2 x world) when that is more, so the run also starts at world 8 (M5.2).
 std::string write_tokens(const std::string& path, int mod) {
     if (comm_rank() == 0) {
-        const uint64_t n = 1 + 8 * 30;
+        const uint64_t need = uint64_t(2) * 2 * uint64_t(comm_size());
+        const uint64_t n = 1 + 8 * (need > 30 ? need : 30);
         std::FILE* f = std::fopen(path.c_str(), "wb");
         CHECK(f, "cannot write %s", path.c_str());
         TokenFileHeader h;
