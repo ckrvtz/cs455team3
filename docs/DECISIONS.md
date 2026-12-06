@@ -7199,6 +7199,8 @@ steps discarded, median of the runs).
 | huge | 30,471,168 | 16 | 877.941 | 2790.3 | 4,666 | 113,240 | 27.6 h | `bench/cuda_causal_m2000m-2n_huge_B16.csv` 2-4 |
 | full | 55,800,320 | 32 | does not fit: `cudaMalloc` of 6,940,360,704 bytes failed | | | | | none |
 | full | 55,800,320 | 8 | 780.956 | 2506.2 | 2,623 | 226,481 | 49.1 h | `bench/cuda_causal_m2000m-2n_full_B8.csv` 2-4 |
+| huge | 30,471,168 | 24 | 1308.005 | 3952.9 | 4,697 | 75,493 | 27.4 h | `bench/cuda_causal_m2000m-2n_huge_B24.csv` 2-4 |
+| full | 55,800,320 | 12 | 1147.108 | 3333.5 | 2,678 | 150,987 | 48.1 h | `bench/cuda_causal_m2000m-2n_full_B12.csv` 2-4 |
 
 - **Spreads:** every file within ±0.03%.
 - **Epoch:** steps per epoch = floor(floor((463,833,312 − 1) / 256) / B),
@@ -7208,8 +7210,22 @@ steps discarded, median of the runs).
 - **`huge` and `full`** fit only at a smaller global batch on one GPU. The
   code has no gradient accumulation, so they would train at gB 16 or 8,
   which changes the lr question (§7 item 9); their presets' lr was set for
-  gB 32. `huge` at B 16 was not tried at B 24, and `full` at B 8 not at
-  B 12 (larger batches that might fit).
+  gB 32. The B 24 / B 12 rows were added the same evening, about
+  17:31–17:34, with the same protocol and binaries (rows' `git_hash`
+  `b4e0908aaa90`; the checkout was at `5451e51`, which changed no source);
+  spreads within ±0.03%. Both fit, `huge` at B 24 with 3952.9 MB of the
+  4096 MB card. Tokens per second barely change with
+  the batch (`huge` 4,666 → 4,697; `full` 2,623 → 2,678), so the epoch
+  time is set by the preset, not the batch.
+- **Node b** (its own Quadro M2000M, driver 580.178.04, idle, 5 MiB in use
+  before the runs), same protocol and binaries (`b4e0908aaa90`), about
+  17:38–17:50, rows in
+  `bench/cuda_causal_m2000m-2n-nodeb_<W-B|large|huge_B24|full_B12>.csv`
+  lines 2-4: `base` B 32 400.893 ms (node a 402.805), `large` B 32
+  901.877 ms (910.796), `huge` B 24 1304.352 ms (1308.005), `full` B 12
+  1144.343 ms (1147.108); peak memory identical on both nodes. Node b is
+  0.2–1.0% faster, so the two GPUs can run two independent single-GPU
+  runs at the same time, with the epoch estimates above.
 - **Two GPUs across the link do not help:** the M5.4 allreduce rows put a
   `large`-sized allreduce (58.3 MB) at 5.1–7.6 s per step across the
   100 Mb/s link (`bench/allreduce_mpi_cuda_m2000m-2n.csv` lines 8-13),
