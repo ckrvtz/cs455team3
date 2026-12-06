@@ -7031,3 +7031,73 @@ the M3.6 causal golden failure remains open by decision.
 `scripts/speedup.sh` takes `VERSION` and `SUFFIX` and accepts the cluster
 `machine_id` form (same cluster and CPU model; serial must be 1n × 1r). The
 B6.4 and M3.6 outputs are unchanged (regression-checked).
+
+## 2026-12-05: T-M5 decided: the cluster's GPU runs use causal-tile attention (TEAM DECISION)
+
+**Question** (ROADMAP_MPI.md §3, T-M5): which attention mode (D-M17) the
+cluster CUDA runs use by default (M5.5, M5.6, the main ablation table). The
+roadmap's rule: `causal` if it is faster on the cluster GPU and `make equiv`
+passes in that mode; otherwise `cublas`.
+
+**Evidence.**
+- **Speed** (M5.4 entry above, cluster M2000M): causal-tile is 8.6% faster
+  on W-A (155.9 vs 170.5 ms per step) and 10.3% on W-B (402.8 vs 449.0 ms)
+  at one GPU. Across the two nodes the difference disappears in the link
+  time (684.2 vs 691.9 ms at W-A np 2).
+- **Correctness on the cluster** (`runs/jobs/tm5-*.log` in the shared
+  checkout, at `a36c4b1`, 2026-12-05 17:22–18:02, node a; Open MPI 5.0.9,
+  nvcc 12.9.86, Quadro M2000M with driver 580.178.04 on each node):
+
+| Check | Result |
+|---|---|
+| `NODES=2 NP=2 TEST_SET=cuda TEST_ATTENTION=causal bash scripts/slurm/test.sbatch`: `make BACKEND=cuda ATTENTION=causal test` | 38 passed, 1 failed (`test_golden`, below) |
+| … `make BACKEND=cuda COMM=mpi ATTENTION=causal test` | 38 passed, 1 failed (the same) |
+| … `make BACKEND=cuda COMM=mpi ATTENTION=causal REAL=double test` | 39/39 |
+| … `make BACKEND=cuda COMM=mpi ATTENTION=causal test-mpi`, np 2 (one rank per node's GPU) | 11/11 |
+| `make equiv ATTENTION=causal` (serial vs one GPU) | PASS: step-0 loss rel 8.081e-10 / 1.184e-09 (smoke / small); worst grad rel-L2 2.421e-06 / 1.795e-06; 100-step val rel 3.360e-03 / 1.692e-09; both resume directions |
+| `NODES=2 NP=2 EQUIV_SET=mpi_cuda EQUIV_ATTENTION=causal bash scripts/slurm/equiv.sbatch` | PASS: step-0 loss rel 4.043e-10 / 1.184e-09; worst grad rel-L2 2.628e-06 / 1.778e-06; val rel 1.006e-06 / 0; both resume directions |
+
+- **The one failure** is the M3.6 case, with identical values: `test_golden`
+  `tiny_untied_x10`, gradient rel-L2 1.08e-4 (h1.ln1_g), 1.04e-4
+  (h1.ln1_b), 1.08e-4 (h1.qkv_w), 1.03e-4 (h1.qkv_b) against 1e-4, and the
+  AdamW ×5 grad norm at 1.7e-4. The double causal build matches the case to
+  7.31e-14; cuBLAS float reads 3.98e-5.
+
+**Decision (user, for the team, 2026-12-05): `causal`.**
+- The cluster's GPU runs use `cuda_causal` / `mpi_cuda_causal`
+  (`TRAIN_VERSION`, bench versions); the cuBLAS rows of M5.4 become the
+  supplementary rows of the ablation. The build default stays
+  `ATTENTION=cublas` (D-B2), so every other build and command is unchanged.
+- **Tolerance change (approved with the decision; M3.6 option 3).** In the
+  float causal builds only (`TSLM_ATTENTION_CAUSAL` and not
+  `TSLM_REAL_DOUBLE`), `test_golden` holds `tiny_untied_x10` to **2e-4**
+  instead of 1e-4, for its per-tensor gradient rel-L2 and its AdamW
+  pre-clip grad-norm check (`grad_tol` in `tests/test_golden.cpp`). Every
+  other check of that case (loss, logits, per-position loss, the AdamW step
+  losses and final params at 1e-4), every other case and every other build
+  keep their tolerances. No golden file changes.
+- **Why it is justified:** the case is a ×10-scaled stress case, chosen to
+  be ill-conditioned; the excess is float summation order in the causal
+  GEMM (M3.6: valid orders move it between 0.68× and 1.08× of 1e-4); the
+  double build passes at 7.3e-14; at the model shapes the causal gradients
+  are byte-identical to cuBLAS, and both `make equiv` protocols pass on the
+  cluster. The margin at 2e-4 is 1.85× (gradients) and 1.18× (grad norm).
+- **Mutation check:** a planted 3e-4 relative error in every gradient
+  (`grads *= 1.0003` in `check_case`, causal float build) fails
+  `tiny_untied_x10` at the new tolerance (worst 3.00e-4, tol 2e-4) and
+  `tiny` at 1e-4: 5 tests, 2 failed. The file was restored and touched, and
+  every suite re-run.
+- **Local re-check** (development M2000M, driver 580.178.04, nvcc 12.9.86,
+  after the restore): `make test` 36/36 (tiny_untied_x10 worst 5.68e-06,
+  tol 1e-4); `make BACKEND=cuda test` 39/39 (3.98e-05, tol 1e-4);
+  `make BACKEND=cuda ATTENTION=causal test` **39/39** (1.08e-04, tol 2e-4;
+  grad norm 1.7e-04, tol 2e-4); `make BACKEND=cuda ATTENTION=causal
+  REAL=double test` 39/39 (7.31e-14, tol 1e-4). 0 compiler warnings.
+- **Impact on other builds:** none. Serial, cuBLAS (float and double),
+  causal double and every MPI build compile the same tolerance as before;
+  the change is test-only (no contract, kernel or golden file).
+
+**What this closes.** M3.6's known failure (2026-12-04 entry, option 1) is
+resolved by this decision. The MPI Complete gate item "M3.5 and M3.6
+verified on a GPU ... T-M5 decided" has all its parts recorded; M5.7 ticks
+the gate.

@@ -248,18 +248,17 @@ make clean               # remove build/, bin/, dist/
     make BACKEND=cuda COMM=mpi ATTENTION=causal     # bin/mpi-cuda-causal-float/ (trainer: train_mpi_cuda)
     ```
 
-    - The default stays `ATTENTION=cublas` (the team picks the cluster's
-      mode, T-M5). `ATTENTION=causal` with `BACKEND=cpu` stops make with
+    - The build default stays `ATTENTION=cublas`. The cluster's GPU runs
+      use `causal` (team decision T-M5, 2026-12-05). `ATTENTION=causal` with `BACKEND=cpu` stops make with
       one message: serial attention is already triangular.
     - The `test`, `sanitize`, `test-mpi` and `equiv` targets accept the
       same variable. The equiv output of the causal build goes to
       `runs/equiv-causal/`.
-    - **Known failure (float builds only).** In `make BACKEND=cuda
-      ATTENTION=causal test`, `test_golden` fails its ×10 stress case
-      `tiny_untied_x10`: gradient rel-L2 1.08e-4 against 1e-4. Float rounding
-      in the causal GEMM causes it, not a bug (`docs/DECISIONS.md`, M3.6). The
-      double build and every other test pass. The team decides with T-M5
-      (`docs/DECISIONS.md`).
+    - **Golden tolerance (float causal builds only).** `test_golden` holds
+      its ×10 stress case `tiny_untied_x10` to 2e-4 there (gradient rel-L2
+      1.08e-4; 1e-4 everywhere else). Float rounding in the causal GEMM
+      causes it, not a bug: the double build matches to 7.3e-14
+      (`docs/DECISIONS.md`, M3.6 and T-M5).
     - On the M2000M it is 1.09× faster than cuBLAS on W-A and 1.11× on W-B
       (`docs/PROFILE_CUDA.md`, M3.6).
     - Manifests and eval/samples headers record the mode in their build

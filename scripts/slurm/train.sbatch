@@ -18,7 +18,7 @@
 # Variables:
 #   TRAIN_VERSION   serial, cuda, mpi (default) or mpi_cuda, or the
 #                   causal-tile CUDA builds cuda_causal / mpi_cuda_causal
-#                   (D-M17; T-M5 picks the mode); serial, cuda and
+#                   (D-M17; T-M5: GPU runs use these); serial, cuda and
 #                   cuda_causal run one process, mpi one rank per task of
 #                   the job, mpi_cuda one rank per GPU of the job's nodes,
 #                   spread evenly over them (NP overrides either)

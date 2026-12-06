@@ -248,7 +248,9 @@ VERSION=mpi SUFFIX=_np2_strong scripts/speedup.sh bench/serial_m2000m-2n bench/m
 ```
 
 Every command exits 0 except `mpi_cuda` np 2 (exit 2: its W-B file is
-bimodal, ±22.3%).
+bimodal, ±22.3%). With T-M5 (decided after M5.4: causal) the `cuda_causal`
+and `mpi_cuda_causal` rows are the main GPU rows; the cuBLAS rows are
+supplementary.
 
 | Version | Attention | Ranks (geometry) | W-A median ms | W-A speedup | W-B median ms | W-B speedup |
 |---|---|---|---|---|---|---|
@@ -362,9 +364,12 @@ rendezvous limits) is a possible follow-up.
   27.5× vs 22.2× / 24.7×.
 - **Across nodes** the difference disappears in the link time (684.2 vs
   691.9 ms at W-A np 2).
-- **Correctness on the cluster:** the causal-mode `make equiv` has not run
-  on the cluster yet; the M3.6 causal golden failure is still open by
-  decision. The team decides T-M5 with these facts.
+- **Correctness on the cluster** (run after M5.4, at `a36c4b1`): both
+  `make equiv ATTENTION=causal` and `make equiv EQUIV_B=mpi_cuda EQUIV_NP=2
+  ATTENTION=causal` pass; the causal suites pass except the M3.6 golden
+  case `tiny_untied_x10` (1.08e-4 against 1e-4, float only).
+- **T-M5 decided (2026-12-05): causal**, with that one case held to 2e-4
+  in the float causal builds (DECISIONS).
 
 ### 4.8 Transport pinning and superseded rows
 
