@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="540" font-family="sans-serif" font-size="12">
+<rect width="900" height="540" fill="white"/>
+<line x1="70" x2="680" y1="410.8" y2="410.8" stroke="#e5e7eb"/>
+<text x="62" y="414.8" text-anchor="end">4</text>
+<line x1="70" x2="680" y1="272.3" y2="272.3" stroke="#e5e7eb"/>
+<text x="62" y="276.3" text-anchor="end">6</text>
+<line x1="70" x2="680" y1="133.8" y2="133.8" stroke="#e5e7eb"/>
+<text x="62" y="137.8" text-anchor="end">8</text>
+<line x1="70.0" x2="70.0" y1="30" y2="480" stroke="#f3f4f6"/>
+<text x="70.0" y="498" text-anchor="middle">0</text>
+<line x1="218.6" x2="218.6" y1="30" y2="480" stroke="#f3f4f6"/>
+<text x="218.6" y="498" text-anchor="middle">1</text>
+<line x1="367.3" x2="367.3" y1="30" y2="480" stroke="#f3f4f6"/>
+<text x="367.3" y="498" text-anchor="middle">2</text>
+<line x1="515.9" x2="515.9" y1="30" y2="480" stroke="#f3f4f6"/>
+<text x="515.9" y="498" text-anchor="middle">3</text>
+<line x1="664.5" x2="664.5" y1="30" y2="480" stroke="#f3f4f6"/>
+<text x="664.5" y="498" text-anchor="middle">4</text>
+<rect x="70" y="30" width="610" height="450" fill="none" stroke="#9ca3af"/>
+<text x="375.0" y="522" text-anchor="middle">tokens seen (millions)</text>
+<text x="18" y="255.0" text-anchor="middle" transform="rotate(-90 18 255.0)">cross-entropy loss (nats)</text>
+<polyline points="71.2,46.5 82.2,72.8 94.4,97.8 106.5,116.9 118.7,144.9 130.9,180.5 143.1,211.1 155.2,246.0 167.4,272.9 179.6,301.7 191.8,320.2 203.9,338.8 216.1,355.4 228.3,365.9 240.5,375.6 252.6,381.4 264.8,392.0 277.0,393.4 289.2,396.9 301.3,399.2 313.5,406.5 325.7,395.2 337.9,406.3 350.0,408.6 362.2,420.8 374.4,421.0 386.6,414.9 398.7,421.5 410.9,423.8 423.1,429.1 435.3,428.9 447.4,439.8 459.6,425.9 471.8,435.5 484.0,440.4 496.1,441.4 508.3,442.8 520.5,440.4 532.7,445.3 544.9,445.7 557.0,452.5 569.2,449.9 581.4,452.2 593.6,447.3 605.7,458.8 617.9,445.9 630.1,453.7 642.3,451.5 654.4,453.6 666.6,454.6 678.8,448.8 680.0,448.1" fill="none" stroke="#2563eb" stroke-width="1.5" opacity="0.7"/>
+<polyline points="680.0,457.6" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4"/>
+<circle cx="680.0" cy="457.6" r="2.5" fill="#2563eb"/>
+<line x1="695" x2="725" y1="40" y2="40" stroke="#2563eb" stroke-width="1.5"/>
+<text x="732" y="44">m55_budget30_mpi_np4_base train</text>
+<line x1="695" x2="725" y1="58" y2="58" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="732" y="62">m55_budget30_mpi_np4_base val</text>
+</svg>

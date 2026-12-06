@@ -7108,3 +7108,109 @@ passes in that mode; otherwise `cublas`.
 resolved by this decision. The MPI Complete gate item "M3.5 and M3.6
 verified on a GPU ... T-M5 decided" has all its parts recorded; M5.7 ticks
 the gate.
+
+## 2026-12-06: M5.5 fixed-budget runs of the four versions on the cluster (V4)
+
+ROADMAP_MPI.md M5.5 (§7 item 8): every version trains for the same 30
+minutes; the table with tokens seen and val loss is in `docs/RUNS.md`
+("Cluster runs", §5), the run files in `docs/runs/m55_budget30_*/`.
+
+- **Choices (user, 2026-12-06):** 30 minutes per run, `small` and `base`
+  both; `mpi` at np 4 (1n × 4r) and np 8 (2n × 4r); `cuda_causal` on one
+  GPU and `mpi_cuda_causal` at np 2 (one GPU per node), per T-M5.
+- **Machine and build:** `m2000m-2n` (i7-6820HQ and Quadro M2000M, driver
+  580.178.04, per node; 100 Mb/s link), Open MPI 5.0.9 with the pinned TCP
+  path and `--bind-to core` (`CLUSTER_ENV` as in M5.4), nvcc 12.9.86.
+  `build.sbatch` (`BUILD_SET=all`) at `b4e0908`: 8 built, 0 failed; every
+  manifest records `git: b4e0908aaa90`.
+- **Run:** one chain on node a, 2026-12-06 10:06–15:05: the build, a
+  20-step `smoke` dry run of each of the five versions (all exit 0), then
+  the ten runs one after another through `scripts/slurm/train.sbatch`
+  (`TRAIN_MINUTES=30`, `TRAIN_ARGS="--batch_size <32/N> --max_steps <S>
+  --eval_every <S> --ckpt_every 0"`). All ten exited 0.
+- **Global batch 32 everywhere** (strong-scaling geometry), so lr and
+  warmup are the presets' (§7 item 9). `max_steps` = floor(0.97 ×
+  1,800,000 / median), with the medians of the M5.4 rows of the same
+  version and geometry:
+
+| Version | W-A rows (median ms) → small | W-B rows (median ms) → base |
+|---|---|---|
+| serial | `serial_m2000m-2n_W-A.csv` 2-4 (3786.643) → 461 | `serial_m2000m-2n_W-B.csv` 2-4 (11088.101) → 157 |
+| cuda_causal | `cuda_causal_m2000m-2n_W-A.csv` 2-4 (155.915) → 11,198 | `..._W-B.csv` 2-4 (402.805) → 4,334 |
+| mpi np 4 | `mpi_m2000m-2n_W-A_np4_strong.csv` 5-7 (1222.841) → 1,427 | `..._W-B_np4_strong.csv` 5-7 (3481.187) → 501 |
+| mpi np 8 | `mpi_m2000m-2n_W-A_np8_strong.csv` 5-7 (1565.861) → 1,115 | `..._W-B_np8_strong.csv` 5-7 (4985.094) → 350 |
+| mpi_cuda_causal np 2 | `mpi_cuda_causal_m2000m-2n_W-A_np2_strong.csv` 5-7 (684.229) → 2,551 | `..._W-B_np2_strong.csv` 8-10 (3221.593) → 541 |
+
+**Results** (final val loss; tokens seen ÷ serial):
+
+| Version | small | base |
+|---|---|---|
+| serial | 3.6567 (1.00×) | 4.2880 (1.00×) |
+| mpi np 4 | 2.9058 (3.10×) | 3.3237 (3.19×) |
+| mpi np 8 | 3.0492 (2.42×) | 3.6006 (2.23×) |
+| mpi_cuda_causal np 2 | 2.6249 (5.53×) | 3.2625 (3.45×) |
+| cuda_causal | **2.2286** (24.29×) | **2.0556** (27.61×) |
+
+Every run reached `max_steps` inside the budget. Parallel step times
+match the M5.4 medians within 0.5%.
+
+**Caught by the dry runs (no effect on the results).** The first chain
+passed the presets' `batch_size=32` to every version. `batch_size` is per
+rank, so the MPI runs would have trained at gB 128, 256 and 64, against
+`max_steps` computed for gB 32. The dry runs' token counts showed it; the
+chain was stopped 17 s into the first (serial) run, the trainer killed,
+its run directory deleted, and the chain restarted with `--batch_size
+32/N`. A check of the first MPI run (np 4, step 60: 491,520 tokens = 60 ×
+32 × 256) confirmed gB 32.
+
+**Deviations and notes.**
+- **Serial `base` ends inside warmup** (157 < 200 steps): lr never
+  reached its peak or decayed. The presets' warmup was kept for every
+  version (one recipe, as B6.5), so serial `base` is limited by its
+  schedule as well as its tokens. Stated in RUNS.md.
+- **Run names** are `m55_budget30_<version>[_np<N>]_<preset>`, not RUNS.md
+  §2's `cl_budget<M>_<preset>_<version>_np<N>`. They were kept, because
+  renaming would contradict each manifest's `run_name`.
+- **Redaction:** the committed manifests read `out_dir=<RUNS_DIR>` in
+  place of the cluster's private run directory (CLAUDE.md §1.7); no other
+  line was changed. `log.csv` files are as written.
+- **`cuda_causal` through `mpirun`:** `train.sbatch` runs only `serial`
+  and `cuda` directly; `cuda_causal` (one process) went through
+  `scripts/mpi_local.sh -np 1`. It trains the same (the step time matches
+  the bench), but the job script is inconsistent; reported as an open
+  issue, not changed in this task.
+
+## 2026-12-06: Facts for T-M4: the cluster presets on one cluster GPU
+
+For the team's T-M4 decision (preset and token budget of the M5.6
+large-dataset run; ROADMAP_MPI.md §3). Measured on node a's Quadro M2000M
+(4 GB, driver 580.178.04), causal-tile attention (T-M5), at `b4e0908`,
+2026-12-06 17:21–17:30, with `bin/cuda-causal-float/bench --config
+configs/<preset>.cfg --max_steps 20 --batch_size <B> --version cuda_causal
+--machine_id "<cluster form>"`, 3 runs each (the W-B protocol: 3 warmup
+steps discarded, median of the runs).
+
+| Preset | Params (tied) | Batch | Median step ms (3 runs) | Peak MB | tok/s | Steps per epoch | One epoch | Rows |
+|---|---|---|---|---|---|---|---|---|
+| small | 1,709,568 | 32 | 155.915 | 1268.0 | 52,542 | 56,620 | 2.5 h | `bench/cuda_causal_m2000m-2n_W-A.csv` 2-4 |
+| base | 5,785,088 | 32 | 402.805 | 2050.4 | 20,337 | 56,620 | 6.3 h | `bench/cuda_causal_m2000m-2n_W-B.csv` 2-4 |
+| large | 14,585,856 | 32 | 910.796 | 3321.0 | 8,990 | 56,620 | 14.3 h | `bench/cuda_causal_m2000m-2n_large.csv` 2-4 |
+| huge | 30,471,168 | 32 | does not fit: `cudaMalloc` of 4,876,500,992 bytes failed | | | | | none |
+| huge | 30,471,168 | 16 | 877.941 | 2790.3 | 4,666 | 113,240 | 27.6 h | `bench/cuda_causal_m2000m-2n_huge_B16.csv` 2-4 |
+| full | 55,800,320 | 32 | does not fit: `cudaMalloc` of 6,940,360,704 bytes failed | | | | | none |
+| full | 55,800,320 | 8 | 780.956 | 2506.2 | 2,623 | 226,481 | 49.1 h | `bench/cuda_causal_m2000m-2n_full_B8.csv` 2-4 |
+
+- **Spreads:** every file within ±0.03%.
+- **Epoch:** steps per epoch = floor(floor((463,833,312 − 1) / 256) / B),
+  the full train set at T = 256; the epoch time is steps × median step,
+  an estimate from the measured step time (validation and checkpoints add
+  to it).
+- **`huge` and `full`** fit only at a smaller global batch on one GPU. The
+  code has no gradient accumulation, so they would train at gB 16 or 8,
+  which changes the lr question (§7 item 9); their presets' lr was set for
+  gB 32. `huge` at B 16 was not tried at B 24, and `full` at B 8 not at
+  B 12 (larger batches that might fit).
+- **Two GPUs across the link do not help:** the M5.4 allreduce rows put a
+  `large`-sized allreduce (58.3 MB) at 5.1–7.6 s per step across the
+  100 Mb/s link (`bench/allreduce_mpi_cuda_m2000m-2n.csv` lines 8-13),
+  against 0.91 s of compute on one GPU.

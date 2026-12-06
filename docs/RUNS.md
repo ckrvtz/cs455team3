@@ -577,8 +577,11 @@ cp runs/cuda_base_full/samples_56620.txt docs/runs/cuda_base_full/
 ## Cluster runs (M5)
 
 The procedure for the cluster session (ROADMAP_MPI.md M5.1–M5.7), written in
-M4.2 before the cluster was available. **Nothing in this section has been
-run on a cluster.**
+M4.2 before the cluster was available. The cluster session ran it on the
+two-laptop cluster `m2000m-2n` (hostfile mode, no Slurm; DECISIONS M5.1):
+M5.2–M5.4 are recorded in DECISIONS and `docs/PROFILE_MPI.md`, M5.5 in §5
+below. The `sbatch` lines stay as written for a Slurm cluster; on
+`m2000m-2n` the same jobs ran with `bash` (`scripts/slurm/README.md`).
 
 - **How commands are marked.**
   - Commands marked **cluster only** need Slurm or cluster hardware, and
@@ -873,12 +876,55 @@ bin/mpi-cuda-float/eval --ckpt <RUNS_DIR>/cl_full_<preset>_mpi_cuda_np<G>/ckpt_<
 
 #### Fixed-budget table (M5.5)
 
-| Version | World | gB | max_steps | Last step | Stopped by budget | tokens_seen | Final val loss (ppl) | Tokens ÷ serial | Attention |
-|---|---|---|---|---|---|---|---|---|---|
-| serial | 1 | 32 | not run | | | | | | causal triangle |
-| cuda | 1 | 32 | not run | | | | | | |
-| mpi | | 32 | not run | | | | | | causal triangle |
-| mpi_cuda | | 32 | not run | | | | | | |
+**Run 2026-12-06** on `m2000m-2n` (two laptops, each an i7-6820HQ and a
+Quadro M2000M with driver 580.178.04; one 100 Mb/s wired link; Open MPI
+5.0.9 with the TCP path pinned, `--bind-to core`), clean builds at
+`b4e0908`, 10:08–15:05, one run after another on idle nodes. Budget **30
+minutes** per run (`TRAIN_MINUTES=30`), `small` and `base`; global batch 32
+in every run (MPI: `--batch_size 32/N`), so the presets' lr and warmup
+(200 steps) are unchanged. `max_steps` = floor(0.97 × 1,800,000 / W-A or
+W-B median ms) from the M5.4 strong-scaling rows of the same version and
+geometry (DECISIONS). GPU runs use causal-tile attention (T-M5); serial
+and `mpi` compute the causal triangle.
+
+| Preset | Version | World (geometry) | B per rank | max_steps | Last step | Stopped by budget | tokens_seen | Final val loss (ppl) | Median step ms | Tokens ÷ serial |
+|---|---|---|---|---|---|---|---|---|---|---|
+| small | serial | 1 | 32 | 461 | 461 | no (`done:` 1750.8 s) | 3,776,512 | 3.6567 (38.73) | 3722.9 | 1.00× |
+| small | mpi | 4 (1n × 4r) | 8 | 1,427 | 1,427 | no (1753.5 s) | 11,689,984 | 2.9058 (18.28) | 1220.5 | 3.10× |
+| small | mpi | 8 (2n × 4r) | 4 | 1,115 | 1,115 | no (1754.3 s) | 9,134,080 | 3.0492 (21.10) | 1568.5 | 2.42× |
+| small | mpi_cuda_causal | 2 (2n × 1r) | 16 | 2,551 | 2,551 | no (1748.9 s) | 20,897,792 | 2.6249 (13.80) | 684.0 | 5.53× |
+| small | cuda_causal | 1 | 32 | 11,198 | 11,198 | no (1751.0 s) | 91,734,016 | **2.2286 (9.29)** | 156.3 | 24.29× |
+| base | serial | 1 | 32 | 157 | 157 | no (1809.4 s) † | 1,286,144 | 4.2880 (72.82) | 10978.8 | 1.00× |
+| base | mpi | 4 (1n × 4r) | 8 | 501 | 501 | no (1763.2 s) | 4,104,192 | 3.3237 (27.76) | 3466.5 | 3.19× |
+| base | mpi | 8 (2n × 4r) | 4 | 350 | 350 | no (1752.9 s) | 2,867,200 | 3.6006 (36.62) | 4970.9 | 2.23× |
+| base | mpi_cuda_causal | 2 (2n × 1r) | 16 | 541 | 541 | no (1747.8 s) | 4,431,872 | 3.2625 (26.11) | 3226.9 | 3.45× |
+| base | cuda_causal | 1 | 32 | 4,334 | 4,334 | no (1748.5 s) | 35,504,128 | **2.0556 (7.81)** | 402.8 | 27.61× |
+
+- **Every run reached `max_steps` inside the budget** (no `time budget ...
+  reached` line), so every cosine schedule completed. † Serial `base`'s
+  `done:` includes the final validation after the last step (157 steps ×
+  about 11.0 s = about 1724 s of training).
+- **Serial `base` ends inside warmup:** 157 steps < 200 warmup steps, so
+  its lr never reached the peak and never decayed. The presets' warmup was
+  kept for every version (one recipe, as B6.5); serial `base` is therefore
+  limited by its schedule as well as its tokens.
+- **Reading:** at a fixed budget the val loss follows the tokens seen. One
+  GPU sees 24–28× the serial tokens and reaches the lowest loss of each
+  preset; `base` on one GPU (2.056) beats `small` on one GPU (2.229).
+  `mpi` np 8 across the link sees fewer tokens than np 4 on one node, and
+  two GPUs across the link fewer than one GPU (M5.4: the 100 Mb/s
+  allreduce dominates). The two-GPU `small` run held the link's fast level
+  (684.0 ms, M5.4 median 684.2); `base` the slower level (3226.9 ms, M5.4
+  median 3221.6).
+- **Step times** match the M5.4 bench medians within 0.5% for every
+  parallel run (largest: `mpi` np 4 `base`, 3466.5 vs 3481.2 ms). Serial
+  trained 1.7% (`small`, 3722.9 vs 3786.6 ms) and 1.0% (`base`, 10978.8
+  vs 11088.1 ms) faster than its bench rows.
+- **Files:** `docs/runs/m55_budget30_<version>[_np<N>]_<preset>/`
+  (`log.csv`, `manifest.txt`, `curves.svg`). In the committed manifests
+  the cluster's private `out_dir` line reads `out_dir=<RUNS_DIR>`; nothing
+  else was changed. The run names differ from §2's `cl_budget<M>_...`
+  pattern (DECISIONS).
 
 #### Large-dataset table (M5.6)
 
