@@ -7093,6 +7093,13 @@ passes in that mode; otherwise `cublas`.
   `make BACKEND=cuda ATTENTION=causal test` **39/39** (1.08e-04, tol 2e-4;
   grad norm 1.7e-04, tol 2e-4); `make BACKEND=cuda ATTENTION=causal
   REAL=double test` 39/39 (7.31e-14, tol 1e-4). 0 compiler warnings.
+- **Cluster re-check (V4)** at `24d3938`, 22:12–22:27, `NODES=2 NP=2
+  TEST_SET=cuda TEST_ATTENTION=causal bash scripts/slurm/test.sbatch`:
+  `make BACKEND=cuda ATTENTION=causal test` **39/39**, `make BACKEND=cuda
+  COMM=mpi ATTENTION=causal test` **39/39** (tiny_untied_x10 1.08e-04 and
+  grad norm 1.7e-04, tol 2e-4), the `REAL=double` build 39/39 (7.31e-14),
+  `test-mpi` np 2 11/11; `== test.sbatch: 4 steps passed, 0 failed, 0
+  skipped`.
 - **Impact on other builds:** none. Serial, cuBLAS (float and double),
   causal double and every MPI build compile the same tolerance as before;
   the change is test-only (no contract, kernel or golden file).
