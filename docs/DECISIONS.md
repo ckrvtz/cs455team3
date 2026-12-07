@@ -7365,3 +7365,26 @@ The M5.6 runs set `LAUNCH_TIMEOUT` by hand and are not affected.
   as run on the cluster; the time-budget bullet.
 - **`docs/HANDOFF.md`:** "Phase M final notes".
 - **ROADMAP_MPI.md §12:** the checklist with evidence.
+
+## 2026-12-07: M5.6 `large` run complete (V4); samples generated
+
+`cl_full_large_cuda_causal_np1` on node a (Quadro M2000M, driver
+580.178.04; `bin/cuda-causal-float/train_cuda` built at `b4e0908`):
+- **Completed** at 08:13 on 12-07, exit 0: 56,620 steps (one epoch of the
+  full train set), 463,831,040 tokens, `done:` 51,903.7 s (14 h 25 min),
+  inside the 1,080-minute budget; median step 901.3 ms (bench 910.8 ms,
+  `bench/cuda_causal_m2000m-2n_large.csv`).
+- **Val loss:** final 1.4787 (ppl 4.39) at step 56,620; best 1.4783 at
+  step 56,500 (114 evals, one every 500 steps).
+- **Samples:** `bin/cuda-causal-float/eval --ckpt
+  <RUNS_DIR>/cl_full_large_cuda_causal_np1/ckpt_56620.bin` on node a's GPU
+  (12 s, while `huge` trained on node b), the B6.5 prompts and settings
+  (`fnv1a64 51700c15ae06f2f6`). Scoring by two raters is pending
+  (milestone `cuda_causal@m2000m_2n-large-step56620`).
+- **Committed:** `docs/runs/cl_full_large_cuda_causal_np1/` (`log.csv` as
+  written; `manifest.txt` and `samples_56620.txt` with the private run
+  directory replaced by `<RUNS_DIR>` in their `out_dir` / `# checkpoint:`
+  lines; `curves.svg` from `dev_only/plot_log.py`). The 58 checkpoints
+  stay on the cluster.
+- **`huge`** was at step 32,750 of 75,493 at 08:16, on pace for about
+  01:00 on 12-08.

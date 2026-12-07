@@ -928,9 +928,30 @@ and `mpi` compute the causal triangle.
 
 #### Large-dataset table (M5.6)
 
-| Run | Steps | Tokens | Jobs | Wall time (sum of `done:`) | Median step ms | Final val loss (ppl) | Best val loss (step) |
-|---|---|---|---|---|---|---|---|
-| not run | | | | | | | |
+**Runs started 2026-12-06** (T-M4, DECISIONS): two single-GPU
+`cuda_causal` runs at the same time on `m2000m-2n`, one per node (Quadro
+M2000M, driver 580.178.04; binaries built at `b4e0908`). One epoch of the
+full train set (463,833,312 tokens) each.
+
+| Run | Node | Preset, gB, lr (warmup) | Steps | Tokens | Jobs | Wall time (sum of `done:`) | Median step ms | Final val loss (ppl) | Best val loss (step) |
+|---|---|---|---|---|---|---|---|---|---|
+| `cl_full_large_cuda_causal_np1` | a | `large`, 32, 5e-4 (500) | 56,620 | 463,831,040 | 1 | 51,903.7 s (14 h 25 min) | 901.3 | **1.4787 (4.39)** | 1.4783 (56,500) |
+| `cl_full_huge_cuda_causal_np1` | b | `huge`, 24, 4e-4 (667; lr from the sweep, DECISIONS) | running (75,493) | | 1 | | | | |
+
+- **`large`:** 17:47 on 12-06 to 08:13 on 12-07, exit 0; reached
+  `max_steps` inside its 1,080-minute budget. Validation every 500 steps
+  (114 evals), a checkpoint every 988 steps (about 15.1 min apart; 1.1 s
+  each on node a's local disk). Files: `docs/runs/cl_full_large_cuda_causal_np1/`
+  (`log.csv`, `manifest.txt`, `curves.svg`, `samples_56620.txt`).
+- **Samples** (`bin/cuda-causal-float/eval --ckpt <RUNS_DIR>/cl_full_large_cuda_causal_np1/ckpt_56620.bin`,
+  on node a's GPU, 12 s): `samples_56620.txt`, `# prompts: eval/prompts.txt
+  | 10 prompts | fnv1a64 51700c15ae06f2f6`, the same prompts and settings
+  as the B6.5 samples. In the committed copies, the manifest's `out_dir`
+  and the samples' `# checkpoint:` path read `<RUNS_DIR>` in place of the
+  cluster's private run directory; nothing else was changed.
+- **Scoring:** two raters score the 10 temperature-0.8 completions with
+  `eval/RUBRIC.md`, milestone **`cuda_causal@m2000m_2n-large-step56620`**
+  (§2). Not yet scored.
 
 How to fill the columns:
 - Last step, `tokens_seen`, final val loss and ppl: the last row of
