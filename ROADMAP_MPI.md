@@ -824,30 +824,57 @@ report items, §3 Phase M commands and variables, §4.4, §4.13, §4.15, §4.16,
 
 ## 12. "MPI Complete" gate
 
-- [ ] `make COMM=mpi test` and `make BACKEND=cuda COMM=mpi test` green
+**State (M5.7, 2026-12-07): NOT SIGNED OFF.** Ten items are ticked with
+evidence; items 8 and 9 are open. The sign-off is the team's, after M5.6
+(`docs/DECISIONS.md`, "M5.7: the MPI Complete gate checklist").
+
+- [x] `make COMM=mpi test` and `make BACKEND=cuda COMM=mpi test` green
   (singleton), plus `REAL=double` for both, on the cluster (output recorded)
-- [ ] `make COMM=mpi test-mpi` green at np 2, 4 (container) and across two
+  — M5.2 (DECISIONS 2026-12-04): 36/36 and 36/36 (`REAL=double`), 39/39 and
+  39/39 (`REAL=double`), on both nodes.
+- [x] `make COMM=mpi test-mpi` green at np 2, 4 (container) and across two
   nodes (cluster); `make BACKEND=cuda COMM=mpi test-mpi` green with one
-  rank per GPU on the cluster
-- [ ] Serial and CUDA builds unchanged: `make test` green with the recorded
+  rank per GPU on the cluster — container np 2 4: 18/18 (re-run in M5.7,
+  Open MPI 4.1.6); cluster np 2 4 packed and across nodes 18/18 (M5.2),
+  np 8 after the fixture fix ("The np 8 fixture fix on the cluster (V4)");
+  CUDA np 2, one rank per node's GPU: 11/11 (M5.2), causal mode in T-M5.
+- [x] Serial and CUDA builds unchanged: `make test` green with the recorded
   values (smoke 5.7445, checksum `0d80323551e3bb51` on the serial
-  reference machine); `make BACKEND=cuda test` green on a GPU
-- [ ] `make equiv` with `EQUIV_B=mpi` and `EQUIV_B=mpi_cuda`: §10 protocol
-  met for `smoke` and `small`; cross-build and cross-world resume work
-- [ ] Determinism at fixed geometry and rank agreement
-  (`sync_check_every`) shown on the cluster
-- [ ] M3.5 and M3.6 verified on a GPU: token-grouped `embedding_backward`
+  reference machine); `make BACKEND=cuda test` green on a GPU — M5.7 fresh
+  build in the container: 36/36, smoke val 5.7445, FNV `0d80323551e3bb51`;
+  `make BACKEND=cuda test` 39/39 on both cluster M2000Ms (M5.2).
+- [x] `make equiv` with `EQUIV_B=mpi` and `EQUIV_B=mpi_cuda`: §10 protocol
+  met for `smoke` and `small`; cross-build and cross-world resume work —
+  M5.3: PASS at np 2, 4 (one node) and 2, 4, 8 (two nodes), `mpi_cuda` at
+  np 2, with serial ↔ MPI resume in every report; causal `mpi_cuda` PASS
+  (T-M5); cross-world resume: `test_mpi_resume` case (2) in `test-mpi`.
+- [x] Determinism at fixed geometry and rank agreement
+  (`sync_check_every`) shown on the cluster — M5.3.
+- [x] M3.5 and M3.6 verified on a GPU: token-grouped `embedding_backward`
   bit-exact; both attention modes pass the whole CUDA suite and `make
   equiv`; T-M5 (default attention mode for the cluster runs) decided from
-  M5.4 and recorded in DECISIONS
-- [ ] Scaling CSVs (strong and weak, both MPI builds) and the four-version
-  ablation committed; `docs/PROFILE_MPI.md` written from them
+  M5.4 and recorded in DECISIONS — "M3.5 verified on the M2000M (V3)";
+  M3.6 (V3) with its one failure resolved by the approved tolerance change
+  in T-M5 (causal 39/39 after it); T-M5 decided 2026-12-05.
+- [x] Scaling CSVs (strong and weak, both MPI builds) and the four-version
+  ablation committed; `docs/PROFILE_MPI.md` written from them — M5.4,
+  `bench/*m2000m-2n*`, `docs/PROFILE_MPI.md` §4.
 - [ ] Fixed-budget comparison and a large-dataset run with a cluster preset
-  recorded in `docs/RUNS.md`; prompt samples scored
+  recorded in `docs/RUNS.md`; prompt samples scored — fixed budget done
+  (M5.5, RUNS.md §5). **Open:** the M5.6 `large` and `huge` runs are in
+  progress; their RUNS.md entry and `eval/scores.csv` rows follow.
 - [ ] `scripts/slurm/` complete and documented; no cluster specifics
-  elsewhere; no private names committed
-- [ ] `THIRD_PARTY.md` (OpenMPI versions), `docs/DECISIONS.md`,
-  `docs/HANDOFF.md` (final MPI notes) current
-- [ ] README: every MPI command verified (locally or on the cluster, as
-  stated); Status line updated
-- [ ] `make dist` passes its purity check
+  elsewhere; no private names committed — the scripts ran every M5 job
+  (hostfile mode); M5.7 fixed the launch timeout of long hostfile-mode
+  `train.sbatch` runs (V2 only). No cluster host names, addresses or
+  account are committed. **Open:** seven Phase B bench manifests
+  (`bench/cuda_pre-m35*_W-{A,B}`, `bench/serial_i7-6820HQ-performance_W-*`)
+  hold paths under the M2000M machine's home directory, which name its
+  user; a team decision is needed (committed bench files are never edited,
+  ROADMAP §12).
+- [x] `THIRD_PARTY.md` (OpenMPI versions), `docs/DECISIONS.md`,
+  `docs/HANDOFF.md` (final MPI notes) current — Open MPI 4.1.6 and 5.0.9
+  recorded; HANDOFF "Phase M final notes" added in M5.7.
+- [x] README: every MPI command verified (locally or on the cluster, as
+  stated); Status line updated — M5.7.
+- [x] `make dist` passes its purity check — M5.7 (container).

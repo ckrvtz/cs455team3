@@ -41,8 +41,23 @@ on the Quadro M2000M (driver 580.178.04, nvcc 12.9).
   - device-pointer readiness of `comm.h` for Phase M (B7.1).
 - **Still open (not blocking):** the two-rater scoring of the B6.5 samples
   (`cuda-small-step56620`, `cuda-base-step56620` in `eval/scores.csv`).
-- **Next:** Phase M, data-parallel training with OpenMPI
-  (`ROADMAP_MPI.md`), under way.
+
+**Status (Phase M, MPI):** M0–M5.5 are done (M3.3 does not apply: the
+cluster's OpenMPI has no CUDA support; M3.4 was not proposed), and M5.6 is
+in progress. The
+MPI Complete gate (`ROADMAP_MPI.md` §12) is not signed off yet: its
+checklist is filled in with evidence and two items are open.
+- **Done:**
+  - the serial + MPI and CUDA + MPI builds: one parameter broadcast and one
+    gradient allreduce per step, the rank-sharded loader, the singleton and
+    multi-rank suites, and `make equiv` against serial;
+  - on the team's two-laptop cluster (two i7-6820HQ with a Quadro M2000M
+    each, 100 Mb/s link, hostfile mode): the survey, the suites, the
+    equivalence, determinism and sync checks, the scaling and ablation
+    benchmarks (`docs/PROFILE_MPI.md`) and the 30-minute runs of every
+    version (`docs/RUNS.md`).
+- **Open:** the M5.6 large-dataset runs (`large` and `huge`, one GPU each)
+  and the scoring of their samples.
 
 ## Quick start (clean clone to a trained smoke model)
 
@@ -287,7 +302,7 @@ make clean               # remove build/, bin/, dist/
     `test_matmul_tiled_cuda` (the optional tiled GEMM, B2.3) and
     `test_attention_causal_cuda` (the optional causal-tile attention, B6.3;
     not yet run on the GPU), for 38 in all.
-- **MPI build (Phase M, in progress; `ROADMAP_MPI.md`):** needs OpenMPI
+- **MPI build (Phase M; `ROADMAP_MPI.md`):** needs OpenMPI
   (`mpicxx`; 4.1.6 in the development container, 5.0.9 on the M2000M
   machine). Host files are compiled
   and linked by `$(MPICXX)`.
@@ -344,7 +359,7 @@ make clean               # remove build/, bin/, dist/
     from `cluster.env.example`, gitignored). Missing tools are reported,
     not fatal. Without Slurm, `--hostfile scripts/slurm/hostfile` also
     probes the other nodes over ssh and launch-tests `mpirun` across them.
-    Not yet run on a cluster.
+    Run on the team's cluster in M5.1.
   - **Cluster jobs** (M4.1): `scripts/slurm/{build,test,equiv,bench,train}.sbatch`
     plus `common.sh`. `scripts/slurm/README.md` covers how to fill
     `cluster.env`, get the data onto the cluster (M4.3), submit each job,
@@ -357,7 +372,8 @@ make clean               # remove build/, bin/, dist/
     jobs with `bash`, with `NODES` and `NP` choosing the geometry
     (hostfile mode, `scripts/slurm/README.md` section 6). The team's cluster
     is two laptops on a LAN, so it runs this way (`scripts/slurm/CLUSTER_INFO.md`).
-    Not yet run on a cluster.
+    Every job ran there in M5.2–M5.6; the commands used are listed in
+    `scripts/slurm/README.md` section 6.
   - A missing `nvcc` or `mpicxx` stops make with one message naming it.
 
 ### Gradient check
@@ -492,8 +508,9 @@ plus `--key value` overrides. Unknown keys are errors.
 | `huge` | 8 | 512 | 16 | 256 | 30,471,168 | 4e-4 | 5,116 MB |
 | `full` | 10 | 640 | 20 | 256 | 55,800,320 | 3e-4 | 7,470 MB |
 
-- **Cluster presets** (`large`, `huge`, `full`) are for future runs on the
-  cluster (Phases C and D) and are not trained yet.
+- **Cluster presets** (`large`, `huge`, `full`) are for the cluster.
+  `large` and `huge` are training in M5.6, one cluster GPU each (`huge` at
+  gB 24, which is what fits in 4 GB); `full` has not been trained.
   - Every preset keeps head size 32, an MLP of 4 × width, V = 10,000 and
     T = 256.
   - Their peak lr values and step counts are untuned starting points.

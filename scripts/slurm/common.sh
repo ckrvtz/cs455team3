@@ -45,7 +45,8 @@
 #   minutes_left           whole minutes until the Slurm job ends (squeue
 #                          %L); outside Slurm JOB_MINUTES, which is required
 #   launch_timeout         seconds for one launch: LAUNCH_TIMEOUT, else the
-#                          job's time left minus 2 minutes, else 3600. Call it
+#                          job's time left minus 2 minutes (Slurm), else
+#                          JOB_MINUTES x 60 (outside Slurm), else 3600. Call it
 #                          as t=$(launch_timeout) || die ...: a failure inside
 #                          $(...) does not stop the caller by itself.
 #   mpirun_flags <placement> [<np> <nodes>]
@@ -225,6 +226,9 @@ launch_timeout() {
     if [ -n "${LAUNCH_TIMEOUT:-}" ]; then echo "$LAUNCH_TIMEOUT"
     elif [ -n "${SLURM_JOB_ID:-}" ]; then
         local m; m=$(minutes_left) || exit 2; echo $(( m > 3 ? (m - 2) * 60 : 60 ))
+    elif [ -n "${JOB_MINUTES:-}" ]; then
+        [[ $JOB_MINUTES =~ ^[1-9][0-9]*$ ]] || { echo "JOB_MINUTES must be a positive whole number (got '$JOB_MINUTES')" >&2; exit 2; }
+        echo $((JOB_MINUTES * 60))
     else echo 3600; fi
 }
 

@@ -6,9 +6,10 @@ file, not the jobs.
 
 **Status:** written and dry-run outside Slurm through `LAUNCHER=mpirun`, in
 the development container (CPU sets) and on the M2000M machine (CPU and
-CUDA sets, two ranks sharing the GPU; see "Local dry run" below). Hostfile
-mode (a cluster without Slurm, section 6) is dry-run on one node in the
-container only. NOT RUN ON THE CLUSTER.
+CUDA sets, two ranks sharing the GPU; see "Local dry run" below), then run
+on the team's two-node cluster in hostfile mode (section 6) for M5.1–M5.6
+(V4, `docs/DECISIONS.md`). The M5.7 change to the launch timeout of
+`train.sbatch` outside Slurm is checked in the container only (V2).
 
 The team's cluster is two laptops on a LAN with no scheduler
 (`scripts/slurm/CLUSTER_INFO.md`): it uses hostfile mode (section 6).
@@ -278,8 +279,9 @@ root:
   the `TSLM_*` variables (`-x`) to the remote ranks.
 - **Time budget.** There is no job time limit: `train.sbatch` needs
   `JOB_MINUTES` (or `TRAIN_MINUTES`), and every launch still gets a
-  timeout (`LAUNCH_TIMEOUT`, default 3600 s). `TRAIN_AUTO_REQUEUE` does
-  nothing.
+  timeout. `train.sbatch` sets it from its own budget (max_minutes plus
+  `TRAIN_MARGIN_MIN`); other jobs use `JOB_MINUTES` × 60, else 3600 s.
+  `LAUNCH_TIMEOUT` overrides either. `TRAIN_AUTO_REQUEUE` does nothing.
 - **Bench output.** `bench.sbatch` writes to `bench/` as on a Slurm
   cluster.
 - **Job log.** Nothing writes a `slurm-*.out` file. Run every job through
@@ -302,18 +304,23 @@ NODES=2 NP=4 bash scripts/slurm/test.sbatch 2>&1 | tee "runs/jobs/test-$(date +%
 
 The jobs below are written without the `tee`, for brevity.
 
+The jobs as run on the team's cluster in M5.2–M5.6 (`docs/DECISIONS.md`
+has each one's output and the `CLUSTER_ENV` used):
+
 ```bash
 BUILD_SET=all bash scripts/slurm/build.sbatch                     # once, in the shared checkout
-NODES=1 NP=4 bash scripts/slurm/test.sbatch                       # suites, this node
-NODES=2 NP=4 bash scripts/slurm/test.sbatch                       # + multi-rank suites across both nodes
-NODES=2 NP=8 bash scripts/slurm/equiv.sbatch                      # mpi at np 2, 4, 8 across both nodes
-NODES=2 NP=2 EQUIV_SET=mpi_cuda bash scripts/slurm/equiv.sbatch   # one rank per node's GPU
-NODES=2 NP=8 bash scripts/slurm/bench.sbatch                      # the §7 grid
-NODES=2 NP=8 JOB_MINUTES=120 TRAIN_CONFIG=configs/small.cfg bash scripts/slurm/train.sbatch
+NODES=1 NP=4 bash scripts/slurm/test.sbatch                       # suites, this node (M5.2)
+NODES=2 NP=8 MPI_TEST_NP="2 4 8" bash scripts/slurm/test.sbatch   # + multi-rank suites across both nodes (M5.2)
+NODES=2 NP=2 TEST_SET=cuda TEST_ATTENTION=causal bash scripts/slurm/test.sbatch      # CUDA suites, causal-tile (T-M5)
+NODES=2 NP=2 EQUIV_SET=mpi_cuda EQUIV_ATTENTION=causal bash scripts/slurm/equiv.sbatch   # one rank per node's GPU (T-M5)
+NODES=2 NP=8 BENCH_VERSIONS="mpi mpi_cuda mpi_cuda_causal" bash scripts/slurm/bench.sbatch   # the §7 grid (M5.4)
+NODES=1 TRAIN_VERSION=cuda_causal TRAIN_CONFIG=configs/small.cfg TRAIN_MINUTES=30 bash scripts/slurm/train.sbatch   # M5.5
 ```
 
-These have not been run on the cluster. Only `test.sbatch` (`NODES=1`) and
-the survey were dry-run in the container, with a one-node hostfile.
+`equiv.sbatch` ran in M5.3 on one node (np 2, 4) and across both (np 2, 4, 8).
+`train.sbatch` runs in M5.5/M5.6 added `TRAIN_ARGS` and, before the launch
+timeout followed the run's budget, `LAUNCH_TIMEOUT`; the exact commands are
+in the M5.5, T-M4 and M5.6 entries.
 
 Cross-node runs have prerequisites: a shared filesystem at the same path,
 matching software, OpenMPI reachable over ssh, the firewall and the network

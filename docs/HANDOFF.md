@@ -341,3 +341,41 @@ fake 1-rank comm:
     single-rank result under the §10 tolerances;
   - keep `test_comm_device` passing: it defines the `comm.h` symbols itself,
     so it never links `comm_mpi.o` and needs no MPI.
+
+## Phase M final notes (M5.7)
+
+The B7.1 plan above was built as written in `src/comm/comm_mpi.cpp` (its
+header comment is the reference). What a later change must preserve, and
+what Phase M found:
+- **Built as planned:** one `comm_broadcast` of the flat params after init
+  or resume, one `comm_allreduce_avg` of the flat grads per step (in-place
+  `MPI_SUM`, then the division by the world size on the host in index
+  order), host staging of device buffers through one buffer sized by the
+  first device collective, and the size-1 short-circuit, so a singleton
+  run is bit-identical to the serial build. "Phase C" and "Phase D" above
+  are now `COMM=mpi` and `BACKEND=cuda COMM=mpi` of Phase M.
+- **Not adopted:** CUDA-aware MPI (M3.3) does not apply, because the
+  cluster's Open MPI 5.0.9 was built without CUDA support (M5.1 survey).
+  Pinned staging (M3.4) was not proposed: on the cluster the 100 Mb/s
+  link, not the staging copies, sets the cost (`docs/PROFILE_MPI.md`
+  §4.5). `backend.h` is unchanged.
+- **Kernels changed in Phase M:** `embedding_backward` is token-grouped and
+  bit-exact (M3.5), and `ATTENTION=causal` builds use the causal-tile
+  products (M3.6, D-M17). The cluster's GPU runs use the causal mode
+  (T-M5). Only in float causal builds, the `tiny_untied_x10` golden
+  tolerance is 2e-4 (approved, `docs/DECISIONS.md`).
+- **Transport:** on a cluster without a fast fabric, pin Open MPI to TCP
+  over the intended interface (`--mca pml ob1 --mca btl self,sm,tcp --mca
+  btl_tcp_if_include <CIDR>`). The default PML `cm` sent the team cluster's
+  traffic over Wi-Fi (`docs/PROFILE_MPI.md` §4.8). This lives in
+  `scripts/slurm/cluster.env`, not in code.
+- **Memory on the M2000M (4 GB), measured** (`docs/DECISIONS.md`, facts
+  for T-M4): `large` fits at B 32 (3321.0 MB peak); `huge` fits at B 24
+  (3952.9 MB), not at 32; `full` fits at B 12 (3333.5 MB). There is no
+  gradient accumulation, so a smaller per-GPU batch is also a smaller
+  global batch on one GPU.
+- **Scaling across the 100 Mb/s link:** the allreduce moves at the link's
+  rate, so data parallelism across the two nodes is slower than one node
+  for these model sizes (`docs/PROFILE_MPI.md` §4.5). A faster
+  interconnect, a node-aware allreduce or gradient compression would each
+  change that; all three need approval (CLAUDE.md §1.7).

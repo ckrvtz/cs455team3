@@ -31,7 +31,10 @@
 #   TRAIN_MARGIN_MIN minutes kept free at the end of the job for the final
 #                   validation and checkpoint (default 10)
 #   TRAIN_MINUTES   max_minutes itself, overriding the computation below
-#                   (local dry runs; fractions allowed)
+#                   (local dry runs, hostfile-mode runs; fractions allowed)
+#   LAUNCH_TIMEOUT  seconds before the launch is killed; default under
+#                   Slurm the job's time left minus 2 minutes, outside Slurm
+#                   (max_minutes + TRAIN_MARGIN_MIN) x 60, rounded up
 #   TRAIN_AUTO_REQUEUE 1: when the run stopped on its time budget, short of
 #                   max_steps, and made progress, requeue this job (scontrol
 #                   requeue) so it resumes; default 0 (resubmit by hand)
@@ -80,6 +83,14 @@ else
     max_minutes=$((left - TRAIN_MARGIN_MIN))
     [ "$max_minutes" -ge 1 ] || die "$left minutes left and a margin of $TRAIN_MARGIN_MIN leave no time to train"
 fi
+# Outside Slurm nothing ends the job, so the launch timeout follows the
+# run's own budget: max_minutes plus the margin for the final validation and
+# checkpoint (M5.6 found the 3600 s default killing longer runs). Under Slurm,
+# or with LAUNCH_TIMEOUT set, launch_timeout decides as before.
+if [ -z "${SLURM_JOB_ID:-}" ] && [ -z "${LAUNCH_TIMEOUT:-}" ]; then
+    LAUNCH_TIMEOUT=$(awk -v m="$max_minutes" -v g="$TRAIN_MARGIN_MIN" 'BEGIN { t = (m + g) * 60; printf "%d", (t == int(t)) ? t : int(t) + 1 }')
+    export LAUNCH_TIMEOUT
+fi
 
 job_header "train.sbatch: $TRAIN_VERSION, $NP rank(s), $TRAIN_CONFIG -> $dir, max_minutes $max_minutes${SLURM_RESTART_COUNT:+, restart $SLURM_RESTART_COUNT}"
 
@@ -107,7 +118,8 @@ before=$(last_step)
 cmd=("$bin" --config "$TRAIN_CONFIG" --out_dir "$RUNS_DIR" --run_name "$RUN_NAME"
      --train_data "$TRAIN_BIN" --val_data "$VAL_BIN" --max_minutes "$max_minutes"
      "${resume[@]+"${resume[@]}"}" "${extra[@]+"${extra[@]}"}")
-if [ "$NP" = 1 ] && { [ "$TRAIN_VERSION" = serial ] || [ "$TRAIN_VERSION" = cuda ]; }; then
+case $TRAIN_VERSION in serial|cuda|cuda_causal) direct=1 ;; *) direct=0 ;; esac
+if [ "$NP" = 1 ] && [ "$direct" = 1 ]; then
     t=$(launch_timeout) || die "no launch timeout"
     run timeout -k 30 "$t" "${cmd[@]}"
 else

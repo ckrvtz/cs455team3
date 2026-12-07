@@ -7305,3 +7305,63 @@ on the running process: `timeout -k 10 127800`, 4003 MiB on node b's GPU.
 **`large` at that time:** step 6,300 of 56,620, 902–909 ms per 20-row
 block of `log.csv` (bench 910.8 ms; node a not slowed by node b's runs or
 the shared disk), no GPU throttling on either node.
+
+## 2026-12-07: M5.7: the MPI Complete gate checklist; launch timeout of hostfile-mode training; NOT SIGNED OFF
+
+**Gate (ROADMAP_MPI.md §12): not signed off.** The checklist is ticked
+with evidence for 10 of 12 items. Open:
+- **Item 8:** the M5.6 `large` and `huge` runs are still training on the
+  cluster, and their samples are not scored yet.
+- **Item 9:** seven Phase B bench manifests
+  (`bench/cuda_pre-m35{,-repeat}_W-{A,B}.manifest.txt`,
+  `bench/serial_i7-6820HQ-performance_W-{A,B,C}.manifest.txt`) hold paths
+  under the M2000M machine's home directory, which name its user. Committed
+  bench files are never edited (ROADMAP §12), so redacting them needs a team
+  decision. They are left as they are.
+- **Sign-off:** the team's decision, after M5.6. The B6.5 sample scores
+  from Phase B are also still pending.
+
+**Local checks (container, Intel Xeon @ 2.30 GHz, Open MPI 4.1.6),** from
+scratch (`rm -rf build/release-cpu-serial-float
+build/release-cpu-mpi-float`):
+
+| Check | Result |
+|---|---|
+| `make test` | 36 passed, 0 failed; smoke val 5.7445; `test_signoff` final params FNV-1a `0d80323551e3bb51` |
+| `make COMM=mpi test` | 36 passed, 0 failed |
+| `make COMM=mpi test-mpi` (np 2 4) | 18 passed, 0 failed |
+| `make dist` | exit 0 (purity check passed; the tarball was deleted afterwards) |
+
+**Launch timeout of `train.sbatch` outside Slurm (the open issue from the
+T-M4 entry).** Before this change, `launch_timeout` returned 3600 s without
+`LAUNCH_TIMEOUT`, so a long hostfile-mode run was killed after one hour.
+The M5.6 runs set `LAUNCH_TIMEOUT` by hand and are not affected.
+- **`train.sbatch`:** outside Slurm, without `LAUNCH_TIMEOUT`, it now
+  exports `LAUNCH_TIMEOUT = (max_minutes + TRAIN_MARGIN_MIN) × 60`, rounded
+  up to whole seconds. Under Slurm, or with `LAUNCH_TIMEOUT` set, nothing
+  changes.
+- **`common.sh` `launch_timeout`:** outside Slurm it now uses `JOB_MINUTES`
+  × 60 (a positive whole number, else exit 2) before the 3600 s default.
+- **`train.sbatch` with `TRAIN_VERSION=cuda_causal`:** it now runs the
+  process directly under `timeout`, as `serial` and `cuda` do, instead of
+  through `launch` (mpirun -np 1 of a non-MPI binary).
+- **Checked in the container (V2):**
+  - shellcheck clean;
+  - `launch_timeout`: none → 3600; `JOB_MINUTES=120` → 7200; plus
+    `LAUNCH_TIMEOUT=500` → 500; `JOB_MINUTES=1.5` → error;
+  - `train.sbatch` `serial` `smoke`, `TRAIN_MINUTES=0.05`: `timeout -k 30
+    603`, stopped on its budget at step 142, exit 0;
+  - `mpi` at `NP=2`: `MPI_TIMEOUT=603`, stopped at step 124, exit 0;
+  - `cuda_causal` with a temporary stub `train_cuda` (deleted afterwards),
+    `TRAIN_MINUTES=1080`: `timeout -k 30 65400`, run directly; with
+    `LAUNCH_TIMEOUT=500`: `timeout -k 30 500`.
+  - **NOT RUN ON THE CLUSTER.** Do not pull this into the shared cluster
+    checkout while the M5.6 runs are going.
+
+**Docs:**
+- **README:** Phase M status block; the cluster survey and jobs marked as
+  run (M5.1–M5.6); the cluster presets line.
+- **`scripts/slurm/README.md`:** status line; section 6 lists the commands
+  as run on the cluster; the time-budget bullet.
+- **`docs/HANDOFF.md`:** "Phase M final notes".
+- **ROADMAP_MPI.md §12:** the checklist with evidence.
