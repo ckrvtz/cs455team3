@@ -1,5 +1,7 @@
 # Code guide
 
+**Project size:** 19,305 lines of code in 180 files: **core code** 7,569 (`include/`, `src/`, `apps/`), **tests** 9,124 (`tests/`, including `tests/mpi/`), **scripts** 2,612 (`scripts/`, `Makefile`, `dev_only/`). These count non-blank, non-comment lines in tracked source files. With comments and blank lines included the total is 26,821 (core 11,191, tests 11,603, scripts 4,027). Golden data, fixtures, configs and docs are not counted.
+
 A walk through every file and every function in the repository: what each one does, and how it fits into the project. It is written for teammates and reviewers who know the goal of the project but not the code. Contracts and full detail stay in the file header comments and the roadmaps. This guide points to them and does not repeat them.
 
 *As of 2026-12-07 (Phase M, after M5.7). Generated data files (`bench/`, `docs/runs/`, `docs/profile/`, `tests/golden/`, `tests/fixtures/`) are described per directory, not per file.*
