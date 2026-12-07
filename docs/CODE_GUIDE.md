@@ -1111,7 +1111,7 @@ Everything cluster-specific lives here, parameterised by the gitignored `cluster
 | `docs/PROFILE_CUDA.md` | CUDA profiling and the measured effect of each optimisation (the cuBLAS and tiled GEMMs, the B6.1 profile, the B6.2 kernel changes, the causal-tile attention and the M3.5 embedding sort). |
 | `docs/PROFILE_MPI.md` | Communication analysis: allreduce cost vs message size, `comm_ms` inside steps, and the effect of the 100 Mbps link. |
 | `docs/RUNS.md` | The record of every training run: config, machine, steps, losses, and where its logs and samples live. |
-| `docs/FINAL_REPORT.md` | The final report comparing the four builds, with the gigabit-link projections and sections still to be filled in. |
+| `docs/FINAL_REPORT.md` | The final report comparing the four builds: a preface on the model, the gigabit-link projections, loss curves, and sections still to be filled in. |
 | `docs/CODE_GUIDE.md` | This guide. |
 
 ### 8.1 Committed results
@@ -1120,6 +1120,7 @@ Everything cluster-specific lives here, parameterised by the gitignored `cluster
 | `bench/` | Every benchmark CSV row and its manifest sidecar (`<version>[_<machine>]_<workload>.csv`), plus the `matmul_*`, `attention_*` and `allreduce_*` op-level CSVs. Every speedup in the docs is computed only from these files. |
 | `docs/runs/<run>/` | A copy of each recorded run's `manifest.txt`, `log.csv`, loss curves (`curves.svg`) and, where taken, `samples_<step>.txt`. |
 | `docs/profile/` | The raw gprof and nvprof outputs behind `PROFILE.md` and `PROFILE_CUDA.md`, including before/after pairs for B6.2 and M3.5. |
+| `docs/report_figures/` | PNG images of the final report's three charts (MPI scaling, validation loss vs tokens, 30-minute `base` by build), rendered from the team's Claude Doc. |
 
 ## 9. Offline developer tools: `dev_only/`
 

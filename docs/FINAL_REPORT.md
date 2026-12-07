@@ -2,6 +2,27 @@
 
 As of 2026-12-07. Draft for the final presentation; the M5.6 `huge` run and the story scores are still pending. Markdown copy of the team's Claude Doc; edit the doc, then re-export here.
 
+## Preface: the model
+
+A **transformer language model** reads a sequence of tokens (pieces of words) and, at every position, predicts a probability for each possible next token. Training shows it real text and nudges its weights so that the actual next token becomes more likely. Generation runs it repeatedly: predict, sample a token, append it, predict again.
+
+**How it works.** Each token starts as a vector of numbers (an *embedding*) plus a vector for its position. The vectors then pass through a stack of identical *blocks*. Each block has two parts, and each part adds its result back onto its input (a *residual* connection):
+
+- **Attention** lets every position gather information from earlier positions. Each position forms a query, a key and a value; the match between its query and each earlier key decides how much of that position's value it takes. *Causal* masking hides later positions, so the model cannot see the token it must predict. Several *heads* do this in parallel, each looking for different relations.
+- **The MLP** (a two-layer feed-forward network) then transforms each position on its own.
+
+After the last block, a final projection gives a score for each word in the vocabulary, and a softmax turns the scores into probabilities. The training loss is the cross-entropy: the negative log-probability of the true next token, averaged over all positions.
+
+**This project's model** is a GPT-2-style decoder written from scratch in C++ and CUDA, with no machine-learning framework:
+
+- **Tokens.** A C++ reimplementation of the GPT-Neo byte-level BPE tokenizer, checked token for token against the reference. The vocabulary has 10,000 entries: `<unk>`, an end-of-story token, and the 9,998 most frequent tokens in the TinyStories training text. Sequences are 256 tokens long.
+- **Layers.** Learned token and position embeddings; then per block: LayerNorm → one fused projection to queries, keys and values → causal multi-head attention (head size 32) → output projection → residual add; LayerNorm → linear layer to 4× the width → GELU → linear layer back → residual add. A final LayerNorm and an output layer that shares its weights with the token embedding ("tied") produce the scores.
+- **Sizes.** The presets differ only in depth and width: `small` 2 blocks × 128 wide (1.7 M parameters), `base` 4 × 256 (5.8 M), `large` 6 × 384 (14.6 M), `huge` 8 × 512 (30.5 M).
+- **Learning.** Every backward pass (the gradient of the loss with respect to each weight) is written by hand, next to its forward op, and checked against finite differences and float64 PyTorch reference files. Weights are updated with AdamW, with gradient clipping and a warm-up then cosine learning-rate schedule.
+- **One model, four builds.** The math is a small set of kernels (embedding, LayerNorm, matmul, attention, GELU, residual, softmax + cross-entropy, AdamW) behind one interface. Serial C++ and CUDA each implement that interface, and MPI adds one gradient average per step. Everything above the kernels, from the model wiring to the training loop, is the same code in every build, which is what makes the comparisons below like for like.
+
+The code guide (`docs/CODE_GUIDE.md`) walks through each of these pieces file by file.
+
 ## Summary
 
 One GPU is the fastest way to train this model on our hardware. It trains the `base` model 27.5× faster than one CPU core on the same laptop. MPI across four cores of one laptop gives 3.2×. Across our two laptops, the 100 Mb/s link makes both MPI builds slower than they are inside one node.
@@ -67,6 +88,8 @@ These rows were measured on cluster node a. The earlier Phase B benchmark on the
 ## MPI scaling and the four-version ablation
 
 MPI helps inside one laptop and hurts across two: serial + MPI reaches 3.2× on 4 cores of one node, but drops to 2.2× with 8 ranks over both.
+
+![Speedup over one CPU core by build and geometry](report_figures/mpi_scaling.png)
 
 Speedup over one CPU core, strong scaling at global batch 32 (cluster node a, i7-6820HQ + Quadro M2000M); medians of 3 runs, `bench/*_m2000m-2n_*.csv` (M5.4), `docs/PROFILE_MPI.md` §4.4.
 
@@ -190,6 +213,29 @@ Every run below saw one epoch of the full training set (463.8 M tokens) on one Q
 
 - **`huge` runs at global batch 24,** because batch 32 does not fit in 4 GB and the code has no gradient accumulation. Its learning rate came from a 30-minute sweep (4e-4 led 3.46e-4 and 3e-4 at every evaluation).
 - **To fill in when `huge` finishes:** the wall time, median step, final val loss, and the best val loss with its step.
+
+## Loss curves
+
+The curves show the two findings of the tables above over the whole of each run. At a fixed number of tokens a bigger model is always lower, and the build only decides how many tokens fit into the time. The `huge` one-epoch curve is still to come.
+
+![Validation loss against tokens seen for the one-epoch runs](report_figures/val_loss_vs_tokens.png)
+
+Source: `docs/runs/{small_p52, cuda_small_full, cuda_base_full, cl_full_large_cuda_causal_np1, cl_lrsweep_huge_cuda_causal_np1_lr4e-4}/log.csv, val_loss rows`; one-epoch runs shown every 1,000 steps plus the last.
+
+- **Size helps at every point, not only at the end.** At 20.5 M tokens validation loss is 2.586 for `small`, 2.235 for `base` and 2.107 for `large`. `base` reaches `small`'s one-epoch result (2.0375) after 41.0 M tokens, and `large` after 28.7 M. `large` reaches `base`'s one-epoch result (1.6451) after 184.3 M tokens, 40% of the epoch.
+- **The curves flatten as the learning rate decays.** Over the second half of the epoch each run still gains 0.11–0.13, but over the last 10% only 0.005–0.009.
+- **`huge` starts ahead.** Its 30-minute learning-rate trial used the full run's settings (batch 24, lr 4e-4, 667 warm-up steps, 75,493 steps). It reached 2.447 after 8.26 M tokens, where `large` was at 2.620 after 8.19 M.
+- **The serial `small` curve is not like for like.** The P5.2 run trained on the 20 M-token subset with a 2,400-step schedule, so its learning rate had decayed by the end. It finishes at 2.6455 after 19.7 M tokens; CUDA `small` was at 2.586 after 20.5 M tokens of the full data, still near its peak learning rate.
+- **To fill in when `huge` finishes:** replace the 30-minute trial in the chart with the full run's validation curve (every 500 steps of its `log.csv`), and state its one-epoch loss and the token count at which it passes `large`'s one-epoch result (1.4787).
+
+![Training loss of base over 30 minutes by build](report_figures/base_30min_by_build.png)
+
+Source: `docs/runs/m55_budget30_*_base/log.csv`; train_loss averaged per minute of summed step_ms; final val_loss and tokens_seen.
+
+- **Every build computes the same curve.** At the 16 logged steps that all five runs share (steps 1–150, all in warm-up at the same learning rate), their training losses agree to within 4.2 × 10⁻⁹ relative. The curves separate only because each build fits a different number of steps into 30 minutes, and each run's schedule was set to end within the budget.
+- **One GPU passes the serial 30-minute loss in under two minutes.** Its training loss averages 4.05 over its second minute; one CPU core ends at 4.38 after 28.7 minutes.
+- **Crossing the 100 Mbps link costs more than the extra ranks add:** 8 cores on 2 nodes end at val 3.601, above 4 cores on one node (3.324), and 2 GPUs on 2 nodes end at 3.262, far above one GPU (2.056).
+- Training loss is measured on each step's batch and is noisy, so the chart shows its mean over each minute. These runs measured validation loss only at the end; it is shown beside each line.
 
 ## Story quality scores
 
