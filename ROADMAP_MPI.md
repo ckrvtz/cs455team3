@@ -40,8 +40,8 @@ commit `e20ad74`.
 - **decided 2026-12-05:** the official scaling grid (T-M3);
 - **decided 2026-12-05:** the cluster's GPU runs use causal-tile attention
   (T-M5);
-- **still open:** the large-dataset preset and token budget (T-M4), to be
-  decided by the team.
+- **decided 2026-12-06:** the large-dataset runs (T-M4): `large` and
+  `huge` on one GPU each.
 
 **The cluster is not available while this phase is written.** The phase is
 therefore split in two (§0, §8):
@@ -266,17 +266,7 @@ Phase M does not depend on their timing results, but:
 |---|---|---|
 | T-M3 | Which strong-scaling global batch and which world sizes form the official scaling table (M5.4)? | **Adopted as proposed**, stated for the two-laptop cluster (M5.1). **Strong scaling:** gB = 32 for W-A and W-B, B = 32/world, CPU (`mpi`) world ∈ {1, 2, 4, 8} and GPU (`mpi_cuda`) world ∈ {1, 2}. **Weak scaling:** B = 32 per rank up to the largest world the cluster holds, 8 CPU ranks (2 nodes × 4 cores, no oversubscription) or 2 GPU ranks (one per node, D-M13). World 8 always spans both nodes (100 Mb/s link). DECISIONS, 2026-12-05. |
 | T-M5 | Which attention mode (D-M17: `ATTENTION=cublas` or `causal`) do the cluster CUDA runs use by default (M5.5, M5.6, and the main ablation table)? | **`causal`.** It is 8.6% (W-A) and 10.3% (W-B) faster on one cluster GPU (M5.4), and on the cluster both `make equiv ATTENTION=causal` and `make equiv EQUIV_B=mpi_cuda EQUIV_NP=2 ATTENTION=causal` pass. The cluster's GPU runs use `cuda_causal` / `mpi_cuda_causal`; the cuBLAS rows are supplementary. The build default stays `ATTENTION=cublas` (D-B2). With it, the float causal builds hold the golden case `tiny_untied_x10` to 2e-4 instead of 1e-4 (gradients and AdamW grad norm; every other case and build keeps 1e-4). DECISIONS, 2026-12-05. |
-
-### Still open (TEAM DECISION pending)
-
-These remain open until the team discusses them. No task may fix them on its
-own. M5.1 collects the facts T-M3 and T-M4 need (step times, allocation
-limits), and those decisions go into DECISIONS before M5.4 / M5.6 start.
-T-M5 was decided after M5.4 (table above).
-
-| ID | Question | Default proposed for the discussion |
-|---|---|---|
-| T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | The largest preset whose run fits the allocation at the full train set for at least one epoch, from step times measured after M5.1. |
+| T-M4 | Which cluster preset and token budget for the large-dataset run (M5.6)? | **Two single-GPU `cuda_causal` runs, one per node, at the same time** (decided 2026-12-06 after the measured step times; the cluster is two laptops, so "the allocation" is the team's time). Node a: **`large`, one epoch** of the full train set at gB 32 (56,620 steps, about 14.3 h), preset lr 5e-4. Node b: **`huge` at gB 24** (it does not fit at 32 in 4 GB), one epoch (75,493 steps, about 27.4 h), with the lr chosen by a short sweep on node b first (the preset's 4e-4, the square-root rule 3.46e-4, the linear rule 3e-4; warmup 667 steps, the preset's 500 in tokens). The two runs' global batches differ; the record states each run's lr and gB (§7 item 9). DECISIONS, 2026-12-06. |
 
 ### CUDA speedups carried into Phase M (TEAM DECISION, 2026-12-04)
 

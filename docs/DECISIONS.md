@@ -7230,3 +7230,78 @@ steps discarded, median of the runs).
   `large`-sized allreduce (58.3 MB) at 5.1–7.6 s per step across the
   100 Mb/s link (`bench/allreduce_mpi_cuda_m2000m-2n.csv` lines 8-13),
   against 0.91 s of compute on one GPU.
+
+## 2026-12-06: T-M4 decided: `large` and `huge`, one GPU each (TEAM DECISION); M5.6 started
+
+**Decision (user, for the team, 2026-12-06),** from the measured step times
+in the T-M4 facts entry above:
+- The large-dataset runs are **two single-GPU `cuda_causal` runs at the
+  same time**, one per node. A `cuda_causal` run makes no MPI traffic, and
+  both GPUs measured alike (node b 0.2–1.0% faster).
+- **Node a: `large`, one epoch** of the full train set: gB 32, 56,620
+  steps (about 14.3 h estimated), the preset's lr 5e-4 and warmup 500.
+- **Node b: `huge` at gB 24,** one epoch (75,493 steps, about 27.4 h
+  estimated). `huge` does not fit at gB 32 on 4 GB, and the code has no
+  gradient accumulation. Its lr is chosen first by a sweep on node b
+  (below); its warmup is 667 steps, the preset's 500 steps kept in tokens.
+- The two runs differ in global batch; each record states its lr and gB
+  (ROADMAP_MPI.md §7 item 9).
+
+**Started 2026-12-06** at checkout `7de348d` (binaries built at `b4e0908`;
+no source change since), `CLUSTER_ENV` as in M5.4/M5.5.
+
+| Node | Run | Command (train.sbatch variables) | Started |
+|---|---|---|---|
+| a | `cl_full_large_cuda_causal_np1` | `NODES=1 TRAIN_VERSION=cuda_causal TRAIN_CONFIG=configs/large.cfg TRAIN_MINUTES=1080 LAUNCH_TIMEOUT=66000 TRAIN_ARGS="--max_steps 56620 --log_every 50 --eval_every 500 --ckpt_every 988"` | 17:47 |
+| b | `cl_lrsweep_huge_cuda_causal_np1_lr<lr>`, lr 4e-4, 3.46e-4, 3e-4 in turn | `NODES=1 TRAIN_VERSION=cuda_causal TRAIN_CONFIG=configs/huge.cfg TRAIN_MINUTES=30 LAUNCH_TIMEOUT=2700 TRAIN_ARGS="--batch_size 24 --lr <lr> --warmup_steps 667 --max_steps 75493 --log_every 50 --eval_every 250 --ckpt_every 0"` | 17:48 |
+
+- **ckpt_every** 988 = floor(15 × 60,000 / 910.796), RUNS.md §4.
+- **The sweep** uses the full run's schedule shape (warmup 667, cosine
+  over 75,493 steps), so at ~1,300 steps each run is just past its peak
+  lr. The runs are compared on val loss at the last eval step all three
+  reach. Short sweeps favour higher lr; the choice takes that into
+  account and is recorded with the val losses before the `huge` run
+  starts.
+- **Launch timeout (found while preparing the runs):** outside Slurm,
+  `launch_timeout` in `scripts/slurm/common.sh` returns 3600 s unless
+  `LAUNCH_TIMEOUT` is set, even when `JOB_MINUTES` or `TRAIN_MINUTES`
+  allows a longer run, so a long hostfile-mode `train.sbatch` run would be
+  killed after one hour. Both runs set `LAUNCH_TIMEOUT` (checked on the
+  running `timeout -k 10 66000` / `2700`). The script is not changed here;
+  reported as an open issue.
+
+## 2026-12-06: M5.6 `huge` lr chosen by the sweep (4e-4); the `huge` run started
+
+**Sweep** on node b, 17:48–19:23 (`runs/jobs/m56-lrsweep-*.log`; run files
+in `docs/runs/cl_lrsweep_huge_cuda_causal_np1_lr<lr>/`, `out_dir`
+redacted). `huge`, gB 24, warmup 667, cosine over 75,493 steps, 30 min
+each; every run stopped on its budget (`time budget of 30 min reached at
+step 1343/1345 of 75493`), median step 1304.7–1307.2 ms. Val loss:
+
+| Step | lr 4e-4 (preset) | lr 3.46e-4 (√ rule) | lr 3e-4 (linear rule) |
+|---|---|---|---|
+| 250 | **4.0825** | 4.1487 | 4.2223 |
+| 500 | **3.3561** | 3.4121 | 3.4660 |
+| 750 | **2.9415** | 2.9708 | 3.0129 |
+| 1000 | **2.6797** | 2.7135 | 2.7540 |
+| 1250 | **2.4963** | 2.5310 | 2.5648 |
+
+**Choice: lr 4e-4.** It leads at every eval step by a steady margin
+(0.035 over 3.46e-4 at step 1,250), so this is not the close call where
+the plan was to step one value lower. The best value is the highest one
+tried, and short sweeps favour higher lr; no value above the preset was
+tried, because a higher lr is untested over 75,000 steps at gB 24 and a
+late divergence would cost far more than a slightly low lr. The preset's
+value is also the only one with a prior rationale (configs/huge.cfg).
+
+**`huge` run started** on node b at 19:23 at checkout `7de348d` (binaries
+`b4e0908`): `cl_full_huge_cuda_causal_np1`, `NODES=1
+TRAIN_VERSION=cuda_causal TRAIN_CONFIG=configs/huge.cfg TRAIN_MINUTES=2100
+LAUNCH_TIMEOUT=127800 TRAIN_ARGS="--batch_size 24 --lr 4e-4
+--warmup_steps 667 --max_steps 75493 --log_every 50 --eval_every 500
+--ckpt_every 688"` (ckpt_every = floor(15 × 60,000 / 1308.005)). Checked
+on the running process: `timeout -k 10 127800`, 4003 MiB on node b's GPU.
+
+**`large` at that time:** step 6,300 of 56,620, 902–909 ms per 20-row
+block of `log.csv` (bench 910.8 ms; node a not slowed by node b's runs or
+the shared disk), no GPU throttling on either node.
