@@ -864,7 +864,7 @@ configs/        presets       scripts/  data download, bench.sh, speedup.sh, sca
 eval/           fixed prompts, scoring rubric and scores template       bench/  committed benchmark CSVs
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
                 HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md,
-                FINAL_REPORT.md (draft final report: the four builds compared; charts in report_figures/),
+                FINAL_REPORT.md (draft final report: the four builds compared; figures in report_figures/),
                 CODE_GUIDE.md (every file and function: what it does and where it fits)
 dev_only/       offline Python (golden files, fixture cutting, loss plots); never built or shipped
 ```

@@ -23,6 +23,10 @@ After the last block, a final projection gives a score for each word in the voca
 
 The code guide (`docs/CODE_GUIDE.md`) walks through each of these pieces file by file.
 
+**The pipeline at a glance.** The flow chart traces one path through the code, from the raw TinyStories text to generated and scored stories. It has five stages: tokenizing the dataset, setting up a run, the training step loop (with the layers inside `model_forward`), the run outputs, and the generation and evaluation loop. Each box names the function or file in the repository that does the work.
+
+![Flow chart of the project: dataset ingestion and tokenization, run setup, the training-step loop with the model's layer stack, run outputs, and the generation and evaluation loop](report_figures/model_pipeline.png)
+
 ## Summary
 
 One GPU is the fastest way to train this model on our hardware. It trains the `base` model 27.5× faster than one CPU core on the same laptop. MPI across four cores of one laptop gives 3.2×. Across our two laptops, the 100 Mb/s link makes both MPI builds slower than they are inside one node.
