@@ -863,6 +863,7 @@ tests/          unit tests (test_*.cpp), golden data, and a 208 KB real-data fix
 configs/        presets       scripts/  data download, bench.sh, speedup.sh, scaling.sh, profile.sh, profile_cuda.sh
 eval/           fixed prompts, scoring rubric and scores template       bench/  committed benchmark CSVs
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
-                HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md
+                HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md,
+                FINAL_REPORT.md (draft final report: the four builds compared)
 dev_only/       offline Python (golden files, fixture cutting, loss plots); never built or shipped
 ```
