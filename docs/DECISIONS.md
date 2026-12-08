@@ -7388,3 +7388,75 @@ The M5.6 runs set `LAUNCH_TIMEOUT` by hand and are not affected.
   stay on the cluster.
 - **`huge`** was at step 32,750 of 75,493 at 08:16, on pace for about
   01:00 on 12-08.
+
+## 2026-12-08: M5.6 `huge` run complete (V4), after one stow and resume
+
+`cl_full_huge_cuda_causal_np1` on node b (Quadro M2000M, driver
+580.178.04; `bin/cuda-causal-float/train_cuda` built at `b4e0908`; shared
+checkout kept at `7de348d` throughout):
+- **Interruption:** the first job (launched 19:23:44 on 12-06) was stopped
+  with SIGTERM (exit 143) at 11:20:50 on 12-07, right after the checkpoint
+  at step 40,592, to free node b for a while. The trainer has no
+  checkpoint-on-signal, so the stop was timed just after a checkpoint; no
+  steps were lost. The first job therefore has no `done:` line.
+- **Resume:** 17:34:30 on 12-07, same node, checkout, binary, data (FNV
+  hashes checked by the trainer) and command, from `ckpt_latest.bin`
+  (byte-identical to `ckpt_40592.bin`); `train.sbatch` added `--resume`.
+  The resumed job's `manifest.txt` is the committed one.
+- **Completed** at 07:19:20 on 12-08, exit 0: 75,493 steps (one epoch at
+  gB 24), 463,828,992 tokens, inside the 2,100-minute budget. **Wall time
+  106,910.9 s (29 h 42 min)** = 57,426 s for the first job (launch to stop,
+  15 h 57 min) + 49,484.9 s `done:` for the resumed job. This includes 64.3 s
+  (median) per checkpoint every 688 steps, written over node b's 100 Mb/s
+  link. Median step 1,304.0 ms (bench 1,304.4 ms,
+  `bench/cuda_causal_m2000m-2n-nodeb_huge_B24.csv`).
+- **Val loss:** final 1.3598 (ppl 3.90) at step 75,493, which is also the
+  best (151 evals, one every 500 steps). **Caveat:** at gB 24 the val set
+  is the first 480 val chunks (`val_batches` 20 × 24), not the 640 used by
+  `large` and the gB 32 runs. Its losses are not on the same set as
+  `large`'s 1.4787 and are always reported with this note.
+- **Committed:** `docs/runs/cl_full_huge_cuda_causal_np1/` (`log.csv` as
+  written; `manifest.txt` with the private run directory replaced by
+  `<RUNS_DIR>` in its `out_dir` and `resume` lines; `curves.svg` from
+  `dev_only/plot_log.py`). The 110 checkpoints stay on the cluster.
+- **Samples** (added 2026-12-08 10:59): `bin/cuda-causal-float/eval --ckpt
+  <RUNS_DIR>/cl_full_huge_cuda_causal_np1/ckpt_75493.bin` on node b's GPU
+  (52 s) after the restart sweep, the B6.5 prompts and settings
+  (`fnv1a64 51700c15ae06f2f6`); `samples_75493.txt` with the `# checkpoint:`
+  path redacted. Scoring by two raters pending (milestone
+  `cuda_causal@m2000m_2n-huge-step75493`).
+
+## 2026-12-08: second epoch of `large` (V4), and the `huge` restart sweep
+
+Procedure: `docs/EPOCH2.md` (restart with a fresh cosine: `--warmup_steps
+E1 --max_steps E1+K --lr <peak>`; no code change). All runs on the
+`7de348d` checkout with the `b4e0908` binaries, `cuda_causal`, one GPU.
+
+**`large` restart sweep** (node a, 2026-12-07 18:06–20:12; 2,000 steps from
+`ckpt_56620.bin`, val at 58,620): control (5e-5 constant) 1.4794; 7.5e-5
+1.4658; 1.5e-4 1.4739; 3e-4 1.4913. The lowest candidate won, and a short
+sweep favors low peaks (EPOCH2 §5), so **1e-4** was chosen (user,
+2026-12-07). The pre-flight (at 1.5e-4, before the sweep) passed: resume at 56,620, lr 1.5e-4 at 56,621.
+
+**`large` epoch 2:** `cl_ep2_large_cuda_causal_np1` on node a, `TRAIN_ARGS="--lr
+1e-4 --warmup_steps 56620 --max_steps 113240 --log_every 50 --eval_every 500
+--ckpt_every 988"`, `TRAIN_MINUTES=1000`, `LAUNCH_TIMEOUT=61200`. 20:15:37
+on 12-07 to 10:44:50 on 12-08, exit 0, `done:` 52,149.8 s (14 h 29 min),
+median step 905.2 ms. **Val 1.4787 → 1.4352 (ppl 4.39 → 4.20), −0.0435**;
+the restart bump peaked at 1.5036 (step 58,500), and val crossed below the
+epoch-1 value at step 80,500. Samples on node a's GPU (12 s), milestone
+`cuda_causal@m2000m_2n-large-ep2-step113240`. Files:
+`docs/runs/cl_ep2_large_cuda_causal_np1/`.
+
+**`huge` restart sweep** (node b, 2026-12-08). It ran unattended after epoch 1
+ended (`runs/jobs/ep2_huge_chain.sh`, gitignored): a gate on a clean finish,
+the pre-flight (1.2e-4, max 121,493; passed: resume at 75,493, lr 0.00012
+at 75,494, steps increasing, loader epoch 1), then the sweep. The chain
+stopped falsely after the pre-flight because its lr check read the
+`log.csv` header row. The check was fixed, and the sweep alone ran from
+07:37 to 10:43 (`EP2_ARGS="--batch_size 24"`, 2,000 steps from
+`ckpt_75493.bin`, about 46.5 min per run). Val (480 chunks) at 77,493:
+control (4e-5 constant) 1.3579; **6e-5 1.3457**; 1.2e-4 1.3537; 2.4e-4
+1.3724 (epoch 1 ended at 1.3598). The lowest candidate won again;
+EPOCH2 §5 rule → geometric middle of 6e-5 and 1.2e-4 = **8.5e-5
+recommended** for `huge`'s partial epoch 2 (awaiting the user).

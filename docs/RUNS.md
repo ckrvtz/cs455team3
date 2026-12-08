@@ -936,13 +936,35 @@ full train set (463,833,312 tokens) each.
 | Run | Node | Preset, gB, lr (warmup) | Steps | Tokens | Jobs | Wall time (sum of `done:`) | Median step ms | Final val loss (ppl) | Best val loss (step) |
 |---|---|---|---|---|---|---|---|---|---|
 | `cl_full_large_cuda_causal_np1` | a | `large`, 32, 5e-4 (500) | 56,620 | 463,831,040 | 1 | 51,903.7 s (14 h 25 min) | 901.3 | **1.4787 (4.39)** | 1.4783 (56,500) |
-| `cl_full_huge_cuda_causal_np1` | b | `huge`, 24, 4e-4 (667; lr from the sweep, DECISIONS) | running (75,493) | | 1 | | | | |
+| `cl_full_huge_cuda_causal_np1` | b | `huge`, 24, 4e-4 (667; lr from the sweep, DECISIONS) | 75,493 | 463,828,992 | 2 (stowed, resumed) | 106,910.9 s (29 h 42 min): 57,426 s first job (launch to stop, no `done:`) + 49,484.9 s `done:` | 1,304.0 | **1.3598 (3.90)**\* | 1.3598 (75,493)\* |
 
 - **`large`:** 17:47 on 12-06 to 08:13 on 12-07, exit 0; reached
   `max_steps` inside its 1,080-minute budget. Validation every 500 steps
   (114 evals), a checkpoint every 988 steps (about 15.1 min apart; 1.1 s
   each on node a's local disk). Files: `docs/runs/cl_full_large_cuda_causal_np1/`
   (`log.csv`, `manifest.txt`, `curves.svg`, `samples_56620.txt`).
+- **`huge`:** first job 19:23:44 on 12-06; **stowed** (stopped with
+  SIGTERM, exit 143) at 11:20:50 on 12-07, right after the checkpoint at
+  step 40,592, to free node b; **resumed** 17:34:30 on 12-07 from
+  `ckpt_latest.bin` (byte-identical to `ckpt_40592.bin`), same node,
+  checkout, binary and settings; `train.sbatch` dropped the `log.csv` rows
+  after the checkpoint (none: the last row was 40,550). Finished 07:19:20 on
+  12-08, exit 0, reached `max_steps` inside its 2,100-minute budget.
+  Validation every 500 steps (151 evals), a checkpoint every 688 steps
+  (about 15 min apart; 64.3 s median each, written over node b's 100 Mb/s
+  link to node a's disk; included in the wall time, not in step ms). Median
+  step 1,304.0 ms (bench 1,304.4 ms, `bench/cuda_causal_m2000m-2n-nodeb_huge_B24.csv`).
+  Files: `docs/runs/cl_full_huge_cuda_causal_np1/` (`log.csv`,
+  `manifest.txt` from the resumed job, `curves.svg`, `samples_75493.txt`).
+  Samples: `bin/cuda-causal-float/eval --ckpt <RUNS_DIR>/cl_full_huge_cuda_causal_np1/ckpt_75493.bin`
+  on node b's GPU (52 s, most of it reading the checkpoint over NFS), the
+  B6.5 prompts and settings; milestone
+  **`cuda_causal@m2000m_2n-huge-step75493`**, not yet scored.
+- \***`huge`'s val set is smaller:** validation uses the first
+  `val_batches × gB` chunks, so `huge` at gB 24 is scored on the first 480
+  val chunks (122,880 tokens), `large` and the other presets at gB 32 on the
+  first 640. The two val losses are not on the same set; state this next
+  to any comparison.
 - **Samples** (`bin/cuda-causal-float/eval --ckpt <RUNS_DIR>/cl_full_large_cuda_causal_np1/ckpt_56620.bin`,
   on node a's GPU, 12 s): `samples_56620.txt`, `# prompts: eval/prompts.txt
   | 10 prompts | fnv1a64 51700c15ae06f2f6`, the same prompts and settings
@@ -962,6 +984,27 @@ How to fill the columns:
 
 All three commands were dry-run on a container run. On the cluster, the
 wall time of a resumed run is the sum of its jobs' `done:` lines.
+
+#### Second epochs (`docs/EPOCH2.md`)
+
+A second pass over the same train set, resumed from the epoch-1 final
+checkpoint with a fresh cosine: `--warmup_steps E1 --max_steps 2·E1 --lr
+<restart peak>` (no warmup ramp; the loader continues into epoch 1 with its
+next permutation). The restart peak comes from a 2,000-step sweep
+(DECISIONS). Same node, binary (`b4e0908`) and checkout (`7de348d`) as epoch 1.
+
+| Run | Node | Restart peak (`warmup_steps`) | Steps | Tokens (both epochs) | Wall time (`done:`) | Median step ms (epoch 2) | Epoch-1 val | Epoch-2 final val (ppl) | Gain | Best val (step) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `cl_ep2_large_cuda_causal_np1` | a | 1e-4 (56,620) | 56,621–113,240 | 927,662,080 | 52,149.8 s (14 h 29 min) | 905.2 | 1.4787 | **1.4352 (4.20)** | −0.0435 | 1.4352 (113,240) |
+
+- **`large`:** 20:15:37 on 12-07 to 10:44:50 on 12-08, exit 0, inside its
+  1,000-minute budget. Val rose to 1.5036 (step 58,500) after the restart,
+  fell below epoch 1's 1.4787 at step 80,500, and was flat for the last
+  ~1,500 steps (1.4355 → 1.4352). `log.csv` holds both epochs. Files:
+  `docs/runs/cl_ep2_large_cuda_causal_np1/` (`log.csv`, `manifest.txt`,
+  `curves.svg`, `samples_113240.txt`; the private run directory reads
+  `<RUNS_DIR>`). Samples on node a's GPU (12 s); milestone
+  **`cuda_causal@m2000m_2n-large-ep2-step113240`**, not yet scored.
 
 ### 6. What to copy back
 
