@@ -1,0 +1,49 @@
+# tslm run manifest (ROADMAP §9). '#' lines are metadata; the rest is the resolved config,
+# reloadable with --config <this file>.
+# date_utc: 2026-12-08T16:33:20Z
+# git: b4e0908aaa90
+# build: backend=cuda comm=serial real=float mode=release attention=causal
+# compiler: g++ 16.2.1 20260819 (Red Hat 16.2.1-2)
+# cxxflags: -std=c++17 -O3 -march=native -Wall -Wextra -Wpedantic
+# nvcc: /usr/local/cuda-12.9/bin/nvcc release 12.9, V12.9.86
+# nvccflags: -ccbin /opt/gcc-14/bin/g++-14 -std=c++17 -arch=sm_50 -Wno-deprecated-gpu-targets -Xcompiler -Wall,-Wextra -O3 -lineinfo
+# device: Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), CUDA runtime 12.9
+# cpu: Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz
+# cores_online: 8
+# ram_mb: 15869
+# world_size: 1
+# model: L=8 C=512 NH=16 V=10000 max_T=256 tied=1 | params 30471168 (padded 30471168) | params/grads/m/v 116.2 MB each | activation arena 3487.9 MB for B=24 T=256 | device Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), CUDA runtime 12.9
+# train_tokens: 463833312
+# steps_per_epoch: 75493
+# train_data_fnv1a64: 8c13bedf6e94cb38
+# val_data_fnv1a64: 4491c5cd732d6706
+vocab_size=10000
+max_seq_len=256
+n_layer=8
+n_embd=512
+n_head=16
+tie_embeddings=1
+run_name=cl_ep2_huge_cuda_causal_np1
+out_dir=<RUNS_DIR>
+train_data=data/train.bin
+val_data=data/val.bin
+seed=1337
+batch_size=24
+seq_len=256
+max_steps=128953
+warmup_steps=75493
+lr=8.5000000000000006e-05
+min_lr_frac=0.10000000000000001
+weight_decay=0.10000000000000001
+beta1=0.90000000000000002
+beta2=0.94999999999999996
+adam_eps=1e-08
+grad_clip=1
+log_every=50
+eval_every=500
+val_batches=20
+ckpt_every=688
+max_minutes=1331
+sync_check_every=0
+resume=<RUNS_DIR>/cl_ep2_huge_cuda_causal_np1/ckpt_latest.bin
+allow_data_change=0

@@ -1,0 +1,125 @@
+# tslm samples v1
+# checkpoint: <RUNS_DIR>/cl_ep2_huge_cuda_causal_np1/ckpt_128953.bin | step 128953
+# model: L=8 C=512 NH=16 V=10000 max_T=256 tied=1 | params 30471168 (padded 30471168) | params/grads/m/v 116.2 MB each | activation arena 145.3 MB for B=1 T=256 | device Quadro M2000M (sm_50), driver 580.178.04 (CUDA 13.0), CUDA runtime 12.9
+# build: backend=cuda comm=serial real=float mode=release attention=causal
+# prompts: eval/prompts.txt | 10 prompts | fnv1a64 51700c15ae06f2f6
+# settings: max_new 120 | greedy | temperature 0.8 seed 1337
+=== prompt 1 [story] ===
+Once upon a time, there was a little dog named Max. Max loved to
+--- greedy (120 tokens) ---
+Once upon a time, there was a little dog named Max. Max loved to play outside in the sun. One day, Max saw a big, red ball in the sky. He wanted to play with it, but it was too high up. Max was sad.
+Max's friend, a little bird named Lily, saw him and asked, "Why are you sad, Max?" Max said, "I want to play with the big, red ball, but I can't reach it." Lily wanted to help Max. She thought of a plan.
+Lily flew up high and pushed the ball down. The ball fell to the ground. Max was so happy!
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Once upon a time, there was a little dog named Max. Max loved to play with his ball in the park. One day, Max's ball rolled away and got stuck in a tree. Max tried to get his ball back, but he couldn't reach it. 
+Max was very sad. He couldn't stop thinking about his ball. Suddenly, he saw a big dog named Max. Max had a very strong tail. Max barked at Max and tried to get the ball from the tree. Max got scared and ran away. 
+Max was very happy to have his ball back. But then, a mean cat appeared and started chasing Max. Max ran as
+=== prompt 2 [story] ===
+Tom and his mom went to the beach. The sun was hot and
+--- greedy (120 tokens) ---
+Tom and his mom went to the beach. The sun was hot and the water was blue. Tom liked to play in the sand and splash in the water. He saw many things in the water, like fish and shells and seaweed.
+"Look, mom, a big fish!" Tom said, pointing to a small fish with a long tail. "Can I catch it?"
+"No, Tom, you can't catch a fish. It is not a fish. It is a shark. It can bite you and hurt you. You have to stay away from it," mom said.
+Tom was sad. He wanted to catch a fish. He saw
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Tom and his mom went to the beach. The sun was hot and the water was cool. Tom saw a big jellyfish on the sand. He asked his mom, "What is that?"
+His mom said, "That is jellyfish. They are shiny and pretty. They have big eyes and long tails."
+Tom wanted to touch the jellyfish. He thought it would be soft and yummy. He asked his mom, "Can I touch the jellyfish?"
+His mom said, "No, Tom. The jellyfish is not for touching. It can hurt you. Come, let's go to the sand and look at some shells."
+
+=== prompt 3 [story] ===
+One day, a small bird could not find its nest. It
+--- greedy (101 tokens, stopped at EOS) ---
+One day, a small bird could not find its nest. It was very sad. The bird looked and looked, but it could not find its nest. The bird was very tired.
+A kind girl saw the bird and wanted to help. She looked for the nest and found it. The girl took the bird to her home. The bird was happy and thanked the girl.
+The girl and the bird became good friends. They played together every day. The bird was not tired anymore. The girl was happy to help the bird. They lived happily ever after.
+--- temperature 0.8 seed 1337 (120 tokens) ---
+One day, a small bird could not find its nest. It felt sad and alone. The bird saw a big tree and decided to rest there. As it was resting, it saw its friends, the squirrel and the rabbit. The squirrel and the rabbit were also sad.
+"I can help you find your home," said the squirrel. The birds all wanted to have fun. So, the bird and the rabbit went away to look for the nest. They looked under rocks and in trees. They looked in the bushes and behind rocks.
+Finally, they found the nest in a wild forest. The bird was happy to be home. But then, a
+=== prompt 4 [factual] ===
+Lily wanted to drink some cold milk, so she opened the
+--- greedy (120 tokens) ---
+Lily wanted to drink some cold milk, so she opened the fridge. But the milk was too high for her to reach. She tried to jump, but she could not get it. She felt sad and angry.
+She saw her big brother Tom in the living room. He was reading a book. He had a big smile on his face. He saw Lily and said, "What are you doing, Lily?"
+Lily said, "I want some cold milk, but I can't reach it. It's too high."
+Tom said, "I can help you, Lily. I have a chair. I can get it for you."
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Lily wanted to drink some cold milk, so she opened the fridge. But it was too high for her to reach. She asked her mommy for help.
+"Mommy, can you help me get some milk?" asked Lily.
+"Sure, sweetie. But you have to be patient." replied her mommy.
+Lily waited and waited, but the milk didn't help. She was sad because she really wanted it. Suddenly, her big brother came in and asked her what was wrong.
+"I can't get the milk, but I can climb up the ladder and get it," said Lily.
+Her brother helped her
+=== prompt 5 [factual] ===
+It was night and the sky was dark. Ben looked up and saw the bright
+--- greedy (120 tokens) ---
+It was night and the sky was dark. Ben looked up and saw the bright stars twinkling in the sky. He was so excited that he wanted to go outside and play.
+He asked his mom if he could go outside and play. His mom said yes, but only if he was careful. Ben was so happy that he ran outside and started to play.
+He ran around and laughed as he played. He was having so much fun that he didn't even notice when it started to get dark. He was so tired that he had to go back inside.
+When he got back inside, his mom was waiting for him. She said, "I'm
+--- temperature 0.8 seed 1337 (120 tokens) ---
+It was night and the sky was dark. Ben looked up and saw the bright stars in the sky. He wanted to be close to them.
+He asked his dad, "Can I catch one?"
+His dad smiled and said, "Of course, little one. Just be careful and be nice to them."
+Ben was so excited. He put on his shoes and ran out into the yard. He was ready to try and catch one.
+He slowly moved around the yard, his little fingers squ menus in his mouth. As he was about to give up, he saw something sparkle in the sky. He squinted his eyes to look closer and
+=== prompt 6 [factual] ===
+When it rains, Sara puts on her boots and takes her
+--- greedy (120 tokens) ---
+When it rains, Sara puts on her boots and takes her umbrella. She goes outside and sees a big puddle. She wants to jump in it and splash. She runs to the puddle and jumps in. She laughs and says, "This is fun!"
+But then she hears a loud noise. It is thunder. She looks up and sees dark clouds. She feels scared. She does not like thunder. She runs back to her house. She says, "Mom, I don't like thunder. It is scary!"
+Mom hugs Sara and says, "Don't worry, Sara. It is just a storm. It will pass soon.
+--- temperature 0.8 seed 1337 (120 tokens) ---
+When it rains, Sara puts on her boots and takes her umbrella. She goes outside and looks for a puddle. She sees a big puddle on the grass. She thinks it is a good place to swim.
+She runs to the puddle and jumps in. She makes a big splash and laughs. She sees a duck swimming next to her. She says: "Hello, duck. Do you like the puddle?"
+The duck quacks and nods. She says: "Yes, I like the puddle. It is fun and cool. Do you want to join me?"
+Sara nods and smiles. She follows the duck to
+=== prompt 7 [reasoning] ===
+Mia had three apples. She gave one apple to her friend, so now she had
+--- greedy (107 tokens, stopped at EOS) ---
+Mia had three apples. She gave one apple to her friend, so now she had two apples. Her friend was so happy and thanked Mia.
+Mia was feeling a bit sad. She wanted to share her apples with her friend. She thought about it for a moment and then decided to give one of her apples to her friend.
+Mia's friend was so happy. She thanked Mia and gave her a big hug. Mia was so happy that she had made her friend smile.
+Mia was glad that she had given her friend the apples. She knew that it was important to share with others.
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Mia had three apples. She gave one apple to her friend, so now she had two. Her friend said, "Thank you Mia! I get to eat them now". Mia was happy to give her two apples.
+Suddenly, Mia felt a pinch on her arm. She turned around and saw a little bird that had pinched her. The bird said, "That's very naughty. Please don't pinch me, I just wanted to talk to you." Mia felt sorry for the bird, and said, "I'm sorry, I didn't mean to hurt you. I just have a apple." 
+The little bird smiled, and said, "Thank you for being
+=== prompt 8 [reasoning] ===
+The ice cream was left in the sun for a long time. When Jack came back, the ice cream had
+--- greedy (119 tokens, stopped at EOS) ---
+The ice cream was left in the sun for a long time. When Jack came back, the ice cream had melted away. He was so sad. He wanted to eat it, but it was too late.
+Jack was so sad that he couldn't eat the ice cream. He was so disappointed that he started to cry.
+Suddenly, a big, friendly dog came running up to him. The dog was very friendly and he wanted to help Jack. He licked Jack's face and made him feel better.
+Jack was so happy that he stopped crying. He thanked the dog and they both enjoyed the ice cream together. Jack was so happy that he forgot all about the melted ice cream.
+--- temperature 0.8 seed 1337 (85 tokens, stopped at EOS) ---
+The ice cream was left in the sun for a long time. When Jack came back, the ice cream had melted, making it cool and delicious.
+Jack was so happy. He ran over to his mom and said, "Come, mom! Let's eat the ice cream!"
+Jack and his mom both smiled. They were so glad that Jack had had an ice cream for his birthday. They hugged and Jack ate the delicious ice cream.
+The day was perfect for Jack and his mom. They were both very happy.
+=== prompt 9 [consistency] ===
+Anna had a red ball and Leo had a blue ball. Leo lost his ball, so Anna gave him
+--- greedy (120 tokens) ---
+Anna had a red ball and Leo had a blue ball. Leo lost his ball, so Anna gave him a hug. She said, "You are my best friend, Leo. I will always be with you."
+One day, Anna and Leo went to the park with their moms. They saw a big slide and a swing. Anna wanted to try them, but Leo was scared. He said, "I don't want to go on the slide. It is too high and too fast."
+Anna said, "Don't be scared, Leo. I will go with you. We can hold hands and slide together. It will be fun."
+Leo said, "Okay, Anna.
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Anna had a red ball and Leo had a blue ball. Leo lost his ball, so Anna gave him a hug and said, "You are a good friend, Leo. You can keep my ball. I will miss you too."
+Anna went to a big park with many other kids. She saw a big tree with a lot of leaves. She saw a man with a hat and a shirt. He was talking to a lady.
+"Hello, little girl," the man said. "Do you want a ball?"
+Anna nodded. She liked balls. The man gave her a red ball. Anna was happy. She ran to the man and held the ball.
+The man smiled and
+=== prompt 10 [consistency] ===
+Sam was sad because his kite was stuck in a tall tree. His dad came with a long
+--- greedy (120 tokens) ---
+Sam was sad because his kite was stuck in a tall tree. His dad came with a long stick and tried to get it down. But the kite was too high and he couldn't reach it.
+Sam's dad said, "Don't worry, I'll help you." He used the stick to get the kite down from the tree.
+Sam was so happy and he said, "Thank you, Dad!" He hugged his dad and they went home.
+The next day, Sam and his dad went to the park. Sam was so excited to fly his kite. He ran around and around, but the kite was too high.
+Sam's dad said,
+--- temperature 0.8 seed 1337 (120 tokens) ---
+Sam was sad because his kite was stuck in a tall tree. His dad came with a long stick and tried to reach it, but the kite was too high. He sighed, feeling so disappointed. 
+Dad said, "Don't worry, I'll help you." He reached out and tried to get the kite down with his hand. It was hard, but Dad kept trying. He jogged around the tree and finally, the kite fell to the ground. 
+Sam was so happy. He laughed and said, "Yay!" Dad said, "Let's go fly the kite now." They went to the wide field and flew the kite together.

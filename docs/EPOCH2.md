@@ -170,6 +170,37 @@ Same pattern as `large`: the lowest candidate won, and the higher peaks were
 still falling faster at the end. **Recommended: 8.5e-5** (the geometric
 middle of 6e-5 and 1.2e-4, §5 rule), pending the user's confirmation.
 
+### 5.3 `base`, 2026-12-08 (node b, 11:35–12:32)
+
+Pre-flight at 1.8e-4 passed first (unattended chain, `runs/jobs/ep2_chain.sh`),
+about 14 min per run. Epoch 1 ended at 1.6451:
+
+| Run | Worst val (bump) | Val at 58,620 | Change | Last 370 steps |
+|---|---|---|---|---|
+| control 6e-5 constant | — | 1.6462 | +0.0011 | +0.0014 |
+| 9e-5 | 1.6547 | **1.6302** | −0.0149 | −0.0028 |
+| 1.8e-4 | 1.6862 | 1.6378 | −0.0073 | −0.0054 |
+| 3.6e-4 | 1.7506 | 1.6533 | +0.0082 | −0.0107 |
+
+Third preset with the same pattern: the lowest candidate won, and the
+higher peaks were still falling faster. **Recommended: 1.27e-4** (the
+geometric middle of 9e-5 and 1.8e-4, §5 rule), pending the user.
+
+### 5.4 `small`, 2026-12-08 (node b, 20:24–20:46)
+
+Pre-flight at 3e-4 passed first (`runs/jobs/ep2_chain.sh`), about 5.5 min
+per run. Epoch 1 ended at 2.0375:
+
+| Run | Worst val (bump) | Val at 58,620 | Change | Last 370 steps |
+|---|---|---|---|---|
+| control 1e-4 constant | 2.0389 | 2.0384 | +0.0009 | +0.0022 |
+| 1.5e-4 | 2.0502 | **2.0185** | −0.0190 | −0.0025 |
+| 3e-4 | 2.0861 | 2.0239 | −0.0136 | −0.0060 |
+| 6e-4 | 2.1626 | 2.0360 | −0.0015 | −0.0122 |
+
+Fourth preset with the same pattern. **Recommended: 2.12e-4** (the
+geometric middle of 1.5e-4 and 3e-4, §5 rule), pending the user.
+
 ## 6. The second epoch
 
 Set up the run directory so `train.sbatch` resumes it by itself (any later

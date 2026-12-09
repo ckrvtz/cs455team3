@@ -899,11 +899,25 @@ and `mpi` compute the causal triangle.
 | base | mpi | 8 (2n × 4r) | 4 | 350 | 350 | no (1752.9 s) | 2,867,200 | 3.6006 (36.62) | 4970.9 | 2.23× |
 | base | mpi_cuda_causal | 2 (2n × 1r) | 16 | 541 | 541 | no (1747.8 s) | 4,431,872 | 3.2625 (26.11) | 3226.9 | 3.45× |
 | base | cuda_causal | 1 | 32 | 4,334 | 4,334 | no (1748.5 s) | 35,504,128 | **2.0556 (7.81)** | 402.8 | 27.61× |
+| large | cuda_causal | 1 | 32 | 1,935 | 1,935 | no (1781.6 s) | 15,851,520 | 2.2327 (9.33) | 901.4 | — |
+| huge | cuda_causal | 1 | 24 | 1,338 | 1,338 | no (1817.7 s) † | 8,220,672 | 2.4357 (11.42) ‡ | 1303.6 | — |
 
 - **Every run reached `max_steps` inside the budget** (no `time budget ...
   reached` line), so every cosine schedule completed. † Serial `base`'s
   `done:` includes the final validation after the last step (157 steps ×
   about 11.0 s = about 1724 s of training).
+- **`large` and `huge`** (added 2026-12-09, plan B4): run on node b's
+  M2000M (driver 580.178.04, `b4e0908` binaries), 01:23–02:24, one after
+  the other. `max_steps` = floor(0.97 × 1,800,000 / node b bench median:
+  901.877 ms `large`, 1,304.352 ms `huge`); `huge` at gB 24 (its memory
+  limit, T-M4) with lr 4e-4 (M5.6 sweep). **Warmup 200 / 267 steps**, M5.5's
+  1.6 M warmup tokens, instead of the configs' 500 / 667 (DECISIONS). No
+  serial row exists for these presets. † `huge`'s `done:` includes the final
+  validation (1,338 × 1.3036 s ≈ 1,744 s of training). ‡ `huge`'s val set is
+  the first 480 val chunks (gB 24), not 640. **Reading:** at 30 minutes, the
+  bigger models see fewer tokens and do worse: `base` 2.056 < `small` 2.229
+  < `large` 2.233 < `huge` 2.436 (one GPU each). After a full epoch the
+  order reverses (M5.6).
 - **Serial `base` ends inside warmup:** 157 steps < 200 warmup steps, so
   its lr never reached the peak and never decayed. The presets' warmup was
   kept for every version (one recipe, as B6.5); serial `base` is therefore
@@ -996,6 +1010,9 @@ next permutation). The restart peak comes from a 2,000-step sweep
 | Run | Node | Restart peak (`warmup_steps`) | Steps | Tokens (both epochs) | Wall time (`done:`) | Median step ms (epoch 2) | Epoch-1 val | Epoch-2 final val (ppl) | Gain | Best val (step) |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `cl_ep2_large_cuda_causal_np1` | a | 1e-4 (56,620) | 56,621–113,240 | 927,662,080 | 52,149.8 s (14 h 29 min) | 905.2 | 1.4787 | **1.4352 (4.20)** | −0.0435 | 1.4352 (113,240) |
+| `cl_ep2_base_cuda_causal_np1` | b | 1.27e-4 (56,620) | 56,621–113,240 | 927,662,080 | 23,332.7 s (6 h 29 min) | 400.4 | 1.6451 | **1.6031 (4.97)** | −0.0420 | 1.6029 (112,500) |
+| `cl_ep2_small_cuda_causal_np1` | b | 2.12e-4 (56,620) | 56,621–113,240 | 927,662,080 | 8,961.5 s (2 h 29 min) | 155.2 | 2.0375 | **2.0029 (7.41)** | −0.0346 | 2.0022 (112,500) |
+| `cl_ep2_huge_cuda_causal_np1` (epoch 1 + 53,460/75,493 of epoch 2) | a | 8.5e-5 (75,493) | 75,494–128,953 | 792,287,232 | 70,921.0 s (19 h 42 min) | 1305.2 | 1.3598 ‡ | **1.3175 (3.73)** ‡ | −0.0423 | 1.3172 (128,500) |
 
 - **`large`:** 20:15:37 on 12-07 to 10:44:50 on 12-08, exit 0, inside its
   1,000-minute budget. Val rose to 1.5036 (step 58,500) after the restart,
@@ -1005,6 +1022,37 @@ next permutation). The restart peak comes from a 2,000-step sweep
   `curves.svg`, `samples_113240.txt`; the private run directory reads
   `<RUNS_DIR>`). Samples on node a's GPU (12 s); milestone
   **`cuda_causal@m2000m_2n-large-ep2-step113240`**, not yet scored.
+- **`base`:** 13:45:12 to about 20:15 on 12-08, inside its 450-minute
+  budget; epoch 1 is `cuda_base_full` (B6, node a's local runs, staged into
+  `<RUNS_DIR>` with matching sha256; its checkpoint predates the data hashes,
+  so the resume warns, as expected). Val rose to 1.6748 (step 58,500) after
+  the restart and went below epoch 1's 1.6451 at step 82,500. The job log's
+  last line does not record the exit status (a quoting slip in the launch
+  command wrote `$?` literally); the `done: 113240 steps` line and
+  `train.sbatch`'s "at step 113240 of 113240" show it completed. Files:
+  `docs/runs/cl_ep2_base_cuda_causal_np1/` (`log.csv`, `manifest.txt`,
+  `curves.svg`, `samples_113240.txt`). Samples on node b's GPU; milestone
+  **`cuda_causal@m2000m_2n-base-ep2-step113240`**, not yet scored.
+- **`small`:** 22:38:35 on 12-08 to 01:07:59 on 12-09, exit 0, inside its
+  180-minute budget; epoch 1 is `cuda_small_full` (B6), staged like `base`.
+  Val rose to 2.0697 (step 58,500) after the restart and went below epoch
+  1's 2.0375 at step 86,000. Files: `docs/runs/cl_ep2_small_cuda_causal_np1/`
+  (`log.csv`, `manifest.txt`, `curves.svg`, `samples_113240.txt`). Samples
+  on node b's GPU; milestone **`cuda_causal@m2000m_2n-small-ep2-step113240`**,
+  not yet scored.
+- **`huge`** (partial epoch 2): 11:33:17 on 12-08 to 07:15:21 on 12-09,
+  inside its 1,331-minute budget. Only K = 53,460 of epoch 2's 75,493 steps
+  fit before the 12-09 deadline, so the cosine ran from 8.5e-5 to its floor
+  over those 53,460 steps (`--max_steps 128953`); the model saw about 71% of
+  the train set a second time. ‡ Val is on the first 480 val chunks (gB 24),
+  like epoch 1, not the 640 of the gB 32 rows. Val rose to 1.3878 (step
+  81,000) after the restart and went below epoch 1's 1.3598 at step 100,000.
+  The job log's exit line is literal (the same quoting slip as `base`); the
+  `done: 128953 steps` line and `train.sbatch`'s "at step 128953 of 128953"
+  show it completed. Files: `docs/runs/cl_ep2_huge_cuda_causal_np1/`
+  (`log.csv`, `manifest.txt`, `curves.svg`, `samples_128953.txt`). Samples
+  on node a's GPU; milestone **`cuda_causal@m2000m_2n-huge-ep2-step128953`**,
+  not yet scored.
 
 ### 6. What to copy back
 

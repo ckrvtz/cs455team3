@@ -7460,3 +7460,112 @@ control (4e-5 constant) 1.3579; **6e-5 1.3457**; 1.2e-4 1.3537; 2.4e-4
 1.3724 (epoch 1 ended at 1.3598). The lowest candidate won again;
 EPOCH2 §5 rule → geometric middle of 6e-5 and 1.2e-4 = **8.5e-5
 recommended** for `huge`'s partial epoch 2 (awaiting the user).
+
+## 2026-12-08: second epoch of `base` (V4)
+
+Procedure `docs/EPOCH2.md`; node b (Quadro M2000M, driver 580.178.04),
+`7de348d` checkout, `b4e0908` binaries, `cuda_causal`, one GPU.
+- **Staging:** epoch 1 (`cuda_base_full`, gB 32, 56,620 steps, val 1.6451)
+  lives in node a's local runs. Its `log.csv` and `ckpt_56620.bin` were
+  streamed into `<RUNS_DIR>/cuda_base_full` through the cluster account, and
+  the sha256 hashes match. The data files are the same (meta FNV hashes, §3).
+- **Pre-flight** at 1.8e-4: passed (resume at 56,620, lr 1.8e-4 at 56,621,
+  loader epoch 1, steps increasing).
+- **Sweep** (11:35–12:32, 2,000 steps each, val at 58,620): control (6e-5
+  constant) 1.6462; **9e-5 1.6302**; 1.8e-4 1.6378; 3.6e-4 1.6533. The
+  lowest candidate won, as for `large` and `huge`. The geometric middle of
+  9e-5 and 1.8e-4 is **1.27e-4**, confirmed by the user.
+- **Epoch 2:** `cl_ep2_base_cuda_causal_np1`, `TRAIN_CONFIG=configs/base.cfg
+  TRAIN_MINUTES=450 LAUNCH_TIMEOUT=28200 TRAIN_ARGS="--lr 1.27e-4
+  --warmup_steps 56620 --max_steps 113240 --log_every 50 --eval_every 500
+  --ckpt_every 2234"`. It ran from 13:45:12 to about 20:15, `done:` 23,332.7 s
+  (6 h 29 min), with a median step of 400.4 ms. **Val 1.6451 → 1.6031 (ppl
+  5.18 → 4.97), −0.0420**; best 1.6029 at step 112,500. The restart bump
+  peaked at 1.6748 (58,500), and val crossed below epoch 1's value at
+  82,500.
+- **Exit status not in the log:** the launch command's `echo "### exit $?"`
+  was over-escaped and wrote the text literally. Completion is shown by
+  `done: 113240 steps` and by `train.sbatch` reporting step 113240 of
+  113240. The `huge` epoch-2 launch has the same slip; later launches use
+  corrected quoting.
+- **Samples:** `bin/cuda-causal-float/eval --ckpt
+  <RUNS_DIR>/cl_ep2_base_cuda_causal_np1/ckpt_113240.bin` on node b,
+  milestone `cuda_causal@m2000m_2n-base-ep2-step113240`.
+
+## 2026-12-09: second epoch of `small` (V4)
+
+Same procedure, node, checkout and binaries as `base` (entry above).
+- **Staging:** `cuda_small_full` (epoch 1, gB 32, 56,620 steps, val 2.0375)
+  was streamed into `<RUNS_DIR>/cuda_small_full`; the sha256 hashes match.
+- **Pre-flight** at 3e-4: passed (lr 3e-4 at 56,621, loader epoch 1).
+- **Sweep** (20:24–20:46 on 12-08, 2,000 steps each, val at 58,620): control
+  (1e-4 constant) 2.0384; **1.5e-4 2.0185**; 3e-4 2.0239; 6e-4 2.0360. The
+  lowest candidate won, the same pattern as on every preset. The geometric
+  middle of 1.5e-4 and 3e-4 is **2.12e-4**, confirmed by the user.
+- **Epoch 2:** `cl_ep2_small_cuda_causal_np1`, `TRAIN_CONFIG=configs/small.cfg
+  TRAIN_MINUTES=180 LAUNCH_TIMEOUT=12000 TRAIN_ARGS="--lr 2.12e-4
+  --warmup_steps 56620 --max_steps 113240 --log_every 50 --eval_every 500
+  --ckpt_every 5773"`. It ran from 22:38:35 to 01:07:59, exit 0, `done:`
+  8,961.5 s (2 h 29 min), with a median step of 155.2 ms. **Val 2.0375 →
+  2.0029 (ppl 7.67 → 7.41), −0.0346**; best 2.0022 at step 112,500. The
+  restart bump peaked at 2.0697 (58,500), and val crossed below epoch 1's
+  value at 86,000.
+- **Samples:** `bin/cuda-causal-float/eval --ckpt
+  <RUNS_DIR>/cl_ep2_small_cuda_causal_np1/ckpt_113240.bin` on node b,
+  milestone `cuda_causal@m2000m_2n-small-ep2-step113240`.
+- **Gains across presets** (epoch 1 → epoch 2 val): `small` −0.0346, `base`
+  −0.0420, `large` −0.0435. All three are below the ranges estimated before
+  the runs (`small` 0.045–0.08, `base` and `large` 0.05–0.11).
+
+## 2026-12-09: partial second epoch of `huge` (V4)
+
+Procedure `docs/EPOCH2.md`; node a (Quadro M2000M, driver 580.178.04),
+`7de348d` checkout, `b4e0908` binaries, `cuda_causal`, one GPU, gB 24.
+- **Sweep:** EPOCH2 §5.2 and the 2026-12-08 `large` entry above: 6e-5 won
+  (val 1.3457 at 77,493); the geometric middle with 1.2e-4 is **8.5e-5**,
+  confirmed by the user.
+- **Length:** a full epoch 2 (75,493 steps at about 1.305 s) did not fit
+  before the 12-09 deadline, so K = 53,460 steps were run with the cosine
+  scaled to them (`--max_steps 128953` = 75,493 + 53,460): a complete
+  decay over about 71% of a second pass, not a cut-off full epoch.
+- **Launch:** `cl_ep2_huge_cuda_causal_np1`, `TRAIN_CONFIG=configs/huge.cfg
+  TRAIN_MINUTES=1331 LAUNCH_TIMEOUT=81060 TRAIN_ARGS="--batch_size 24 --lr
+  8.5e-5 --warmup_steps 75493 --max_steps 128953 --log_every 50
+  --eval_every 500 --ckpt_every 688"`.
+- **Result:** 11:33:17 on 12-08 to 07:15:21 on 12-09, `done:` 70,921.0 s
+  (19 h 42 min), median step 1305.2 ms. **Val (480 chunks) 1.3598 → 1.3175
+  (ppl 3.90 → 3.73), −0.0423**; best 1.3172 at step 128,500. The restart
+  bump peaked at 1.3878 (81,000), and val crossed below epoch 1's value at
+  100,000. With 71% of an epoch, the gain is about the same as `base`
+  (−0.0420) and `large` (−0.0435) got from a full one.
+- **Exit status not in the log:** the launch has the over-escaped
+  `### exit $?` line described in the `base` entry. Completion is shown by
+  `done: 128953 steps` and by `train.sbatch` reporting step 128953 of
+  128953.
+- **Samples:** `bin/cuda-causal-float/eval --ckpt
+  <RUNS_DIR>/cl_ep2_huge_cuda_causal_np1/ckpt_128953.bin` on node a,
+  milestone `cuda_causal@m2000m_2n-huge-ep2-step128953`.
+- **Files:** `docs/runs/cl_ep2_huge_cuda_causal_np1/`.
+
+## 2026-12-09: 30-minute fixed-budget runs of `large` and `huge` (V4)
+
+They complete the M5.5 fixed-budget table for the two cluster presets. Both
+ran on node b (Quadro M2000M, driver 580.178.04), `cuda_causal`, one GPU,
+with the `b4e0908` binaries and the `7de348d` checkout, one after the other
+(`runs/jobs/b4_budget30.sh`, gitignored), from 01:23 to 02:24 on 12-09.
+- **max_steps** = floor(0.97 × 1,800,000 / node b bench median ms), as in
+  M5.5: `large` 1,935 (901.877 ms), `huge` 1,338 (1,304.352 ms,
+  `bench/cuda_causal_m2000m-2n-nodeb_huge_B24.csv`).
+- **Warmup deviation:** 200 steps for `large` and 267 for `huge`. Both are
+  M5.5's 1.6 M warmup tokens (200 × 32 × 256 and 267 × 24 × 256), instead of
+  the configs' 500 / 667, which would be 26% / 50% of a 30-minute run.
+  The lr is the configs' (5e-4) for `large` and the M5.6 sweep's 4e-4 for
+  `huge` at gB 24.
+- **Results:** both exit 0 and reached `max_steps`; no budget stop.
+  - `large`: `done:` 1781.6 s, val 2.2327 (ppl 9.33), median 901.4 ms.
+  - `huge`: `done:` 1817.7 s including the final validation, val 2.4357
+    (ppl 11.42) on the first 480 val chunks, median 1303.6 ms.
+  - At this budget the order is `base` < `small` < `large` < `huge`: the
+    larger models see fewer tokens.
+- **Files:** `docs/runs/m55_budget30_cuda_causal_{large,huge}/` (`log.csv`,
+  `manifest.txt` with `out_dir=<RUNS_DIR>`, `curves.svg`).
