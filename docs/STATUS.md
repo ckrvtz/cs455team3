@@ -5,7 +5,7 @@ the B5.3–B5.5 preparation, ROADMAP task **P6.3**, and the cluster presets
 (commit `2d9f89b`). This snapshot is updated on request, not after every task.
 - The live record of decisions: [`DECISIONS.md`](DECISIONS.md).
 - Build and run instructions: [`../README.md`](../README.md).
-- The current phase: [`../ROADMAP_CUDA.md`](../ROADMAP_CUDA.md).
+- The current phase: [`ROADMAP_CUDA.md`](ROADMAP_CUDA.md).
 
 **Summary:** the serial build (Phase A) is complete except for the Serial
 Complete review (P5.3). Every CUDA kernel (Phase B) is written and verified

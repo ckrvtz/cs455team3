@@ -1096,10 +1096,10 @@ Everything cluster-specific lives here, parameterised by the gitignored `cluster
 | File | What it is |
 | --- | --- |
 | `README.md` | Entry point: the project, status, prerequisites, every build and test command, the apps, data preparation, configs, benchmarks and the docs list. Every command in it has been run. |
-| `CLAUDE.md` | The working agreement for LLM-assisted development: hard constraints (C++/CUDA/OpenMPI only, no Python in the deliverable, bespoke model code), workflow and verification levels, build commands, architecture invariants, style, testing and honesty rules. |
-| `ROADMAP.md` | The base specification and Phase A (serial) task list: architecture, presets, file formats, the ops contract, the testing protocol (§10) and the benchmark rules (§12). |
-| `ROADMAP_CUDA.md` | Phase B (single-GPU CUDA): design decisions D-B1…D-B12, the kernel designs, and the task list B0–B7. |
-| `ROADMAP_MPI.md` | Phase M (serial+MPI and CUDA+MPI): verification levels V0–V4, decisions D-M1…D-M17, the comm design, tests, cluster jobs, the task list M0–M5, and the MPI Complete gate. |
+| `docs/CLAUDE.md` | The working agreement for LLM-assisted development: hard constraints (C++/CUDA/OpenMPI only, no Python in the deliverable, bespoke model code), workflow and verification levels, build commands, architecture invariants, style, testing and honesty rules. |
+| `docs/ROADMAP.md` | The base specification and Phase A (serial) task list: architecture, presets, file formats, the ops contract, the testing protocol (§10) and the benchmark rules (§12). |
+| `docs/ROADMAP_CUDA.md` | Phase B (single-GPU CUDA): design decisions D-B1…D-B12, the kernel designs, and the task list B0–B7. |
+| `docs/ROADMAP_MPI.md` | Phase M (serial+MPI and CUDA+MPI): verification levels V0–V4, decisions D-M1…D-M17, the comm design, tests, cluster jobs, the task list M0–M5, and the MPI Complete gate. |
 | `THIRD_PARTY.md` | Every external library, data source and published algorithm with its version, license, use and location: the xoshiro256**/splitmix64 RNGs, the TinyStories data, the GPT-Neo tokenizer files and the GPT-2 BPE scheme, cuBLAS, OpenMPI, and the dev-only `tokenizers` and PyTorch. There is no vendored code. |
 | `Makefile` | The single build system. `BACKEND`, `COMM`, `REAL`, `MODE` and `ATTENTION` select one of the builds into its own `build/` and `bin/` directories. Targets: `test`, `test-mpi`, `debug`, `sanitize`, `equiv`, `dist` (refuses any Python file) and `clean`. It also builds the `ops_ref` reference copy for the equivalence tests and stamps every build with its compiler and flags. |
 | `.gitignore` | Keeps `data/`, `runs/`, `bin/`, `build/`, `dist/` and the private cluster files (`cluster.env`, `hostfile`) out of git. |

@@ -3,8 +3,8 @@
 A small GPT-style language model trained on
 [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories), written
 from scratch in C++17. It is planned in four builds: serial, CUDA, serial+MPI
-and CUDA+MPI. The plan is in [`ROADMAP.md`](ROADMAP.md) and the working rules
-are in [`CLAUDE.md`](CLAUDE.md).
+and CUDA+MPI. The plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md) and the working rules
+are in [`docs/CLAUDE.md`](docs/CLAUDE.md).
 
 **Status (Phase A, serial):** Phase A is complete. The Serial Complete gate
 (P5.3) was signed off on 2026-12-03 (`docs/DECISIONS.md`).
@@ -865,6 +865,7 @@ eval/           fixed prompts, scoring rubric and scores template       bench/  
 docs/           DECISIONS.md (decision log), PROFILE.md (optimizations + profile), RUNS.md (long runs),
                 HANDOFF.md (what CUDA/MPI kernels must preserve, memory per preset), STATUS.md,
                 FINAL_REPORT.md (draft final report: the four builds compared; figures in report_figures/),
-                CODE_GUIDE.md (every file and function: what it does and where it fits)
+                CODE_GUIDE.md (every file and function: what it does and where it fits),
+                CLAUDE.md (working rules), ROADMAP.md, ROADMAP_CUDA.md, ROADMAP_MPI.md (the plan per phase)
 dev_only/       offline Python (golden files, fixture cutting, loss plots); never built or shipped
 ```
