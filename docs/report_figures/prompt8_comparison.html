@@ -1,0 +1,134 @@
+<title>Prompt 8 Across Models</title>
+<meta name="claude:search" content="A side-by-side comparison of how nine trained TinyStories language models complete evaluation prompt 8, about ice cream left in the sun. A strip shows the word each model chose next, ordered by validation loss, followed by every full completion with its rater scores. It reads like a specimen sheet or model comparison table.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a model-evaluation comparison for the team
+   IDEA a newspaper data page: the finding as headline, one ranked strip, then the full specimens
+   PICTURE the answer strip: nine models ranked by val loss, the word each one wrote after "had", melted in red
+   COLOUR white ground, ink #121212, red #e3120b for the expected answer, slate #2e6f8e for greedy, pale panels
+   TYPE Source Serif 4 display + Inter text
+   LAYOUT laptop: headline and prompt across the top, strip full width, cards in three columns; phone: one column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#eef2f4);--mute:light-dark(#5b6670,#9fb0bb);--rule:light-dark(#d9e1e6,#2b3a43);--panel:light-dark(#e3ecf0,#18262e);--red:light-dark(#e3120b,#ff5a4e);--slate:light-dark(#2e6f8e,#7fb8d4);--hi:light-dark(#fde8e6,#3a1d1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.tab{display:inline-block;width:44px;height:8px;background:var(--red);margin-bottom:14px}
+h1{font:700 clamp(30px,4.4vw,48px)/1.05 "Source Serif 4",Georgia,serif;letter-spacing:-.02em;margin:0 0 12px;max-width:22ch}
+.lede{color:var(--mute);max-width:68ch;margin:0}
+.head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end}
+.prompt{border-left:4px solid var(--red);padding:12px 16px;background:var(--panel);font:600 19px/1.4 "Source Serif 4",Georgia,serif}
+.prompt small{display:block;font:500 13px/1.4 Inter,sans-serif;color:var(--mute);margin-bottom:4px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px;margin-top:20px}
+.fg{border-top:1px solid var(--rule);padding-top:8px}
+.fg b{display:block;font:700 30px/1.1 "Source Serif 4",serif;white-space:nowrap}
+.fg span{font-size:13px;color:var(--mute)}
+h2{font:700 24px/1.15 "Source Serif 4",serif;letter-spacing:-.01em;margin:0 0 6px}
+.sub{color:var(--mute);margin:0 0 16px;font-size:15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font:500 13px/1.3 Inter,sans-serif;color:var(--mute);text-align:left;padding:8px 10px;border-bottom:1px solid var(--ink)}
+td{padding:9px 10px;border-bottom:1px solid var(--rule);vertical-align:baseline}
+td.m{font-weight:600;white-space:nowrap}
+td.n{white-space:nowrap;text-align:right;width:1%}
+.ans{font:600 20px/1.2 "Source Serif 4",serif}
+.ans.ok{color:var(--red)}
+.g{font-size:15px;color:var(--slate)}
+.g.ok{font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--rule);margin-right:6px;vertical-align:0}
+.dot.ok{background:var(--red);border-color:var(--red)}
+.bar{height:6px;background:var(--panel);width:120px;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.ctrl button{font:500 15px Inter,sans-serif;min-height:40px;padding:0 16px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+.ctrl button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.ctrl button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card{border-top:3px solid var(--ink);padding-top:10px;display:flex;flex-direction:column}
+.card h3{font:700 19px/1.2 "Source Serif 4",serif;margin:0}
+.meta{font-size:13px;color:var(--mute);margin:2px 0 10px}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.6;flex:1}
+.txt .p{color:var(--mute)}
+.txt mark{background:var(--hi);color:var(--ink);padding:0 2px}
+.txt mark.ok{color:var(--red);font-weight:600}
+.sc{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:2px 10px;font-size:13px;margin-top:12px;border-top:1px solid var(--rule);padding-top:8px;font-variant-numeric:tabular-nums}
+.sc .h{color:var(--mute)}
+.note{font-size:13px;color:var(--mute);margin-top:6px}
+.foot{font-size:13px;color:var(--mute)}
+.foot code{font-size:12px;overflow-wrap:anywhere}
+@media(max-width:1000px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.head{grid-template-columns:1fr}.cards{grid-template-columns:1fr}.hidem{display:none}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.ans{font-size:17px}}
+</style>
+<section class="band"><div class="wrap">
+<div class="tab"></div>
+<div class="head">
+<div><h1 id="headline">In the scored samples, only base and larger models say the ice cream melted</h1>
+<p class="lede">Prompt 8 of the evaluation set asks the model to finish a sentence whose expected next word is "melted". Below, each of the nine trained models' completions, ordered from highest to lowest validation loss, with every score the raters gave it.</p></div>
+<div class="prompt"><small>Prompt 8, reasoning (eval/prompts.txt)</small>The ice cream was left in the sun for a long time. When Jack came back, the ice cream had</div>
+</div>
+<div class="figs" id="figs"></div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>The word each model chose</h2>
+<p class="sub">First words of each continuation. Temperature 0.8 (seed 1337) is the sample the rubric scores; greedy is the single most likely path.</p>
+<div class="scroll"><table>
+<thead><tr><th>Model</th><th class="hidem">Params</th><th>Val loss</th><th>Temperature 0.8</th><th>Greedy</th><th class="hidem">Mean of raters, G/C/S</th></tr></thead>
+<tbody id="strip"></tbody></table></div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Full completions, side by side</h2>
+<p class="sub">Up to 120 new tokens each. The prompt is in grey and the expected answer, when it appears right after the prompt, is in red.</p>
+<div class="ctrl" role="group" aria-label="Completion shown">
+<button id="b-temp" aria-pressed="true">Temperature 0.8 (scored)</button>
+<button id="b-greedy" aria-pressed="false">Greedy</button>
+</div>
+<div class="cards" id="cards"></div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap foot">
+<p>Scores are 0–5 for grammar, consistency and sense under <code>eval/RUBRIC.md</code>, from <code>eval/scores.csv</code>. Raters ck and vl are the team; CO is Claude Opus, a reference rater, not one of the two team ratings. The team has scored the serial and CUDA <code>small</code> one-epoch models so far. *<code>huge</code> trains at batch 24 and is validated on 480 of the 640 validation chunks. Every sample was generated by <code>bin/eval</code> with the same prompts (fnv1a64 51700c15ae06f2f6) and seed.</p>
+<p id="files"></p>
+</div></section>
+<script>
+{
+const PROMPT="The ice cream was left in the sun for a long time. When Jack came back, the ice cream had";
+const D=[{"label": "serial small, step 2,400", "file": "docs/runs/small_p52/samples_2400.txt", "val": 2.6455, "params": "1.7 M", "huge": false, "temp": " lots of money, Jack, and his mom came to the park. It was delicious! But the people were only three year old and they liked to say yes. Jack was so happy and decided to go to the park.\nFrom then on, Jack and his mom always let go make some new things. After a while, he was no longer she was saved them.", "tempHdr": "temperature 0.8 seed 1337 (75 tokens, stopped at EOS)", "greedy": " a big smile on his face. He was so happy that he had found a new friend.\nJack was so happy that he had found the ice cream. He was so happy that he had found the ice cream and he was so happy.", "greedyHdr": "greedy (49 tokens, stopped at EOS)", "scores": {"ck": [2, 2, 2, "frequent grammar errors and little sense"], "vl": [2, 2, 2, "Issues with grammar and sense"], "CO": [2, 2, 1, "lots of money (wrong); ice cream dropped"]}}, {"label": "CUDA small, 1 epoch", "file": "docs/runs/cuda_small_full/samples_56620.txt", "val": 2.0375, "params": "1.7 M", "huge": false, "temp": " disappeared. Jack was sad and he could not wait to see the sun again. But then he had an idea. He gathered up the ice cream and opened it. Inside, he found a funny spicy ice cream. He was so excited! \nHe put the ice cream on his head and it was so spicy. Jack's mom and dad had to put away a hot treat for Jack and his friend. Jack was so excited that he ran to get his ice cream and he ran around the park. \nJack's parents were so happy to see Jack again. Jack's tummy got hurt", "tempHdr": "temperature 0.8 seed 1337 (120 tokens)", "greedy": " a big smile on his face. He was so happy to have a big smile on his face.\nJack was so happy that he had made a new friend. He had a special treat that he had never seen before. He was so happy to have it.", "greedyHdr": "greedy (53 tokens, stopped at EOS)", "scores": {"ck": [5, 3, 3, "Ice cream disappears and reappears, but stays a thread in the story"], "vl": [5, 2, 4, "The ice cream reappears"], "CO": [4, 3, 3, "disappeared, close to melted; then gathered up and spicy, on his head"]}}, {"label": "CUDA small, 2 epochs", "file": "docs/runs/cl_ep2_small_cuda_causal_np1/samples_113240.txt", "val": 2.0029, "params": "1.7 M", "huge": false, "temp": " become very messy. \nHe went to his mom and said, \"Mommy, can you help me tie my fashion?\" \nHis mom smiled and said, \"Yes, you can put on the ice cream. It looks nice!\" \nJack was so excited he couldn't wait to try it again. \nThe mom smiled and said, \"Okay, I'll use your clothes to tie your dress. Do you like it?\" \nJack nodded and said, \"Yes, I love it!\" \nBut then, he got frustrated and said, \"If you don't", "tempHdr": "temperature 0.8 seed 1337 (120 tokens)", "greedy": " melted away. He was so sad and he couldn't get it back.\nBut then he saw a big, shiny ice cream on the ground. He picked it up and put it in his pocket. He was so happy and he hugged it tight.\nThe ice cream was so much fun! He was so happy that he had found something so special. He knew that he could always remember the day he had a special treat.", "greedyHdr": "greedy (87 tokens, stopped at EOS)", "scores": {"CO": [4, 2, 2, "become very messy, not melted; tie my fashion; ice cream thread lost"]}}, {"label": "CUDA base, 1 epoch", "file": "docs/runs/cuda_base_full/samples_56620.txt", "val": 1.6451, "params": "5.8 M", "huge": false, "temp": " melted and melted. Jack was very sad. He had wanted to have some fun at the park.\nBut then something unexpected happened. Jack looked up to the sky, and it was a bright bright, shiny, and the bright colors were shining! He had never seen anything like it before.\nJack was surprised. The ice cream was on the way, as if it was inside his hand. He gave it to the ice cream man and said goodbye. He held the ice cream close to his heart, and from then on, he and his friends spent many happy days together at the park.", "tempHdr": "temperature 0.8 seed 1337 (120 tokens)", "greedy": " melted. He was so happy! He ate it all up and it was so yummy.\nJack was so happy that he had found the ice cream. He ate it all up and it was so yummy. He was so glad he had found it.", "greedyHdr": "greedy (53 tokens, stopped at EOS)", "scores": {"CO": [4, 3, 3, "melted (right); then the ice cream is in his hand and given to the ice cream man"]}}, {"label": "CUDA base, 2 epochs", "file": "docs/runs/cl_ep2_base_cuda_causal_np1/samples_113240.txt", "val": 1.6031, "params": "5.8 M", "huge": false, "temp": " fallen out of his pocket. He was so sad.\nBut then he saw something amazing. He saw a rainbow in the sky. It was so bright and happy! He was so happy that he started to eat the bright, clear ice cream.\nJack was so full, he couldn't help but smile. He knew that the sky was so special. Every time he got a balloon, he would smile and be happy again.", "tempHdr": "temperature 0.8 seed 1337 (87 tokens, stopped at EOS)", "greedy": " gone. He was sad and started to cry.\nJack's mom saw him crying and asked what was wrong. Jack told her about the ice cream. His mom said, \"Don't worry, I'll get you a new one.\"\nJack was so happy. He hugged his mom and said, \"Thank you, Mommy!\"\nJack's mom smiled and said, \"You're welcome, Jack. I'm glad you're happy.\"", "greedyHdr": "greedy (90 tokens, stopped at EOS)", "scores": {"CO": [5, 3, 2, "fallen out of his pocket (wrong); then eats bright, clear ice cream; a balloon"]}}, {"label": "CUDA large, 1 epoch", "file": "docs/runs/cl_full_large_cuda_causal_np1/samples_56620.txt", "val": 1.4787, "params": "14.6 M", "huge": false, "temp": " melted and everyone was sad. They went to the store and asked the storekeeper if they could have some more. The shopkeeper said yes, and soon they had enough to get the ice cream.\nThey were so happy and quickly ate their ice cream. The sun was shining, and it was a beautiful day. Jack and his mom were so happy and content. They went home with big smiles on their faces.", "tempHdr": "temperature 0.8 seed 1337 (84 tokens, stopped at EOS)", "greedy": " melted. He was so sad. He had wanted to eat it, but it was too hot.\nJack's mom saw him and said, \"Don't worry, Jack. We can get you a new ice cream. It will be even better than the first one.\"\nJack smiled and said, \"Yes, please!\"\nSo his mom and dad got him a new ice cream. It was even better than the first one. Jack was so happy and he ate it all up.\nThe end.", "greedyHdr": "greedy (103 tokens, stopped at EOS)", "scores": {"CO": [5, 5, 5, "melted (right); they buy more at the store"]}}, {"label": "CUDA large, 2 epochs", "file": "docs/runs/cl_ep2_large_cuda_causal_np1/samples_113240.txt", "val": 1.4352, "params": "14.6 M", "huge": false, "temp": " melted and made it black. He was so excited to eat it. He took a big spoon and began to stir the creamy ice cream. It was yummy. Suddenly, the ice cream began to melt. The ice cream was almost gone! Jack was so happy. He ate his ice cream and smiled. Jack was happy that the new ice cream was now melted and he could enjoy it again.", "tempHdr": "temperature 0.8 seed 1337 (80 tokens, stopped at EOS)", "greedy": " melted away. He was sad and started to cry.\nBut then, Jack's mom came to the rescue. She had a big smile on her face and said, \"Don't worry, Jack. I have something special for you.\" She took out a big box and opened it. Inside was a big, shiny ice cream cone.\nJack was so happy. He hugged his mom and said, \"Thank you, Mommy!\" He ate the ice cream cone and it was the best ice cream ever. He was so happy and he never forgot the day he melted away.", "greedyHdr": "greedy (117 tokens, stopped at EOS)", "scores": {"CO": [5, 2, 3, "melted (right) and made it black; then it began to melt again; the new ice cream"]}}, {"label": "CUDA huge, 1 epoch", "file": "docs/runs/cl_full_huge_cuda_causal_np1/samples_75493.txt", "val": 1.3598, "params": "30.5 M", "huge": true, "temp": " vanished! Jack was very sad. He had been looking for the ice cream all morning to eat.\nHe walked around looking for the ice cream, but he could not find it. He asked everyone he saw, but they all knew where it had gone.\nSuddenly, Jack heard a voice. It was coming from behind a big tree. He saw a huge piece of ice cream stuck in the tree! Jack was so excited, he ran to the tree and climbed up.\nHe grabbed the ice cream and ate it quickly. It was so delicious! Jack was very happy again and he thanked", "tempHdr": "temperature 0.8 seed 1337 (120 tokens)", "greedy": " gone. He was sad.\nJack's mom saw him and said, \"Don't worry, Jack. I have a surprise for you.\" She took him to the store and bought him a big, delicious ice cream cone.\nJack was so happy. He thanked his mom and said, \"This is the best ice cream ever!\"\nJack and his mom went home and Jack ate his ice cream. He was so happy. He thanked his mom for the special treat.", "greedyHdr": "greedy (96 tokens, stopped at EOS)", "scores": {"CO": [5, 4, 3, "vanished, not melted; everyone knew where it went yet nobody found it; ice cream stuck in a tree"]}}, {"label": "CUDA huge, 1.71 epochs", "file": "docs/runs/cl_ep2_huge_cuda_causal_np1/samples_128953.txt", "val": 1.3175, "params": "30.5 M", "huge": true, "temp": " melted, making it cool and delicious.\nJack was so happy. He ran over to his mom and said, \"Come, mom! Let's eat the ice cream!\"\nJack and his mom both smiled. They were so glad that Jack had had an ice cream for his birthday. They hugged and Jack ate the delicious ice cream.\nThe day was perfect for Jack and his mom. They were both very happy.", "tempHdr": "temperature 0.8 seed 1337 (85 tokens, stopped at EOS)", "greedy": " melted away. He was so sad. He wanted to eat it, but it was too late.\nJack was so sad that he couldn't eat the ice cream. He was so disappointed that he started to cry.\nSuddenly, a big, friendly dog came running up to him. The dog was very friendly and he wanted to help Jack. He licked Jack's face and made him feel better.\nJack was so happy that he stopped crying. He thanked the dog and they both enjoyed the ice cream together. Jack was so happy that he forgot all about the melted ice cream.", "greedyHdr": "greedy (119 tokens, stopped at EOS)", "scores": {"CO": [5, 5, 4, "melted (right), but melted ice cream is cool and delicious"]}}];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const first=t=>{const m=t.trim().match(/^[^.,!?;\n]*/);let w=m?m[0]:'';const ws=w.split(/\s+/);if(ws.length>5)w=ws.slice(0,5).join(' ')+' …';return w;};
+const ok=t=>/^melted\b/i.test(t.trim());
+const mean=s=>{const r=Object.values(s);if(!r.length)return null;return [0,1,2].map(i=>r.reduce((a,x)=>a+x[i],0)/r.length);};
+const tOk=D.filter(d=>ok(d.temp)).length,gOk=D.filter(d=>ok(d.greedy)).length;
+const low=D.filter(d=>d.val<1.5),lowOk=low.filter(d=>ok(d.temp)).length;
+const hi=D.filter(d=>d.val>1.9),hiOk=hi.filter(d=>ok(d.temp)||ok(d.greedy)).length;
+document.getElementById('figs').innerHTML=[
+ [`${tOk} of ${D.length}`,'models write "melted" in the scored sample'],
+ [`${gOk} of ${D.length}`,'write it on the greedy path'],
+ [`${lowOk} of ${low.length}`,'below val loss 1.5 do so in the scored sample'],
+ [`${hiOk} of ${hi.length}`,'small models (val above 1.9) do so either way']
+].map(([b,s])=>`<div class="fg"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+const maxV=Math.max(...D.map(d=>d.val));
+document.getElementById('strip').innerHTML=D.map(d=>{const m=mean(d.scores);
+ return `<tr><td class="m">${esc(d.label)}</td><td class="n hidem">${esc(d.params)}</td>
+ <td class="n">${d.val.toFixed(4)}${d.huge?'*':''}</td>
+ <td><span class="dot${ok(d.temp)?' ok':''}"></span><span class="ans${ok(d.temp)?' ok':''}">${esc(first(d.temp))}</span></td>
+ <td><span class="g${ok(d.greedy)?' ok':''}">${esc(first(d.greedy))}</span></td>
+ <td class="n hidem">${m?m.map(x=>x.toFixed(1)).join(' / '):'–'}</td></tr>`;}).join('');
+let mode='temp';
+const card=d=>{const t=mode==='temp'?d.temp:d.greedy,h=mode==='temp'?d.tempHdr:d.greedyHdr;
+ const lead=t.match(/^\s*\S+/)[0],rest=t.slice(lead.length);
+ const rows=Object.entries(d.scores).map(([k,v])=>`<span>${esc(k)}</span><span>${v[0]}</span><span>${v[1]}</span><span>${v[2]}</span>`).join('');
+ const sc=mode==='temp'?(rows?`<div class="sc"><span class="h">Rater</span><span class="h">Grammar</span><span class="h">Consist.</span><span class="h">Sense</span>${rows}</div>`:''):`<div class="note">Greedy completions are not scored.</div>`;
+ const co=mode==='temp'&&d.scores.CO?`<div class="note">CO: ${esc(d.scores.CO[3].replace(/^File .*?Scored without seeing other raters' rows\. /,'').replace(/^File .*?not independent\. /,''))}</div>`:'';
+ return `<article class="card"><h3>${esc(d.label)}</h3><div class="meta">${esc(d.params)} params · val ${d.val.toFixed(4)}${d.huge?'*':''} · ${esc(h)}</div>
+ <div class="txt"><span class="p">${esc(PROMPT)}</span><mark class="${ok(t)?'ok':''}">${esc(lead)}</mark>${esc(rest)}</div>${sc}${co}</article>`;};
+const render=()=>{document.getElementById('cards').innerHTML=D.map(card).join('');
+ document.getElementById('b-temp').setAttribute('aria-pressed',mode==='temp');document.getElementById('b-greedy').setAttribute('aria-pressed',mode==='greedy');};
+document.getElementById('b-temp').onclick=()=>{mode='temp';render();};
+document.getElementById('b-greedy').onclick=()=>{mode='greedy';render();};
+render();
+document.getElementById('files').innerHTML='Sources: '+D.map(d=>`<code>${esc(d.file)}</code>`).join(', ')+'.';
+}
+</script>
