@@ -95,6 +95,12 @@ void DataLoader::ensure_permutation() {
     perm_epoch_ = state_.epoch;
 }
 
+uint64_t DataLoader::content_hash() const {
+    CHECK(tokens_ != nullptr, "DataLoader::content_hash: no file is open");
+    return fnv1a64(FNV1A64_INIT, tokens_ - TOKEN_FILE_HEADER_BYTES,
+                   TOKEN_FILE_HEADER_BYTES + size_t(num_tokens_) * 2);
+}
+
 void DataLoader::set_state(const LoaderState& s) {
     CHECK(tokens_ != nullptr, "DataLoader::set_state before open");
     CHECK(s.step <= steps_per_epoch_, "DataLoader::set_state: step %llu > steps_per_epoch %llu",

@@ -2,6 +2,9 @@
 // DoD (unit part): schedule checked at warmup start/end, mid and final.
 // The golden 5-step AdamW trajectory is in test_golden.cpp. Hand values
 // were computed independently from the §2.3 / §8 formulas in double.
+// Op arguments and model buffers are device memory (tests/devbuf.h,
+// tests/host_ops.h), so this runs in every build.
+#include "host_ops.h"
 #include "test.h"
 
 #include "tslm/backend.h"
@@ -54,30 +57,30 @@ TEST(adamw_step_hand_case) {
     // p=1, g=0.5 then -0.25; lr=0.1, b1=0.9, b2=0.95, eps=1e-8, wd=0.1.
     real_t p = 1, m = 0, v = 0;
     real_t g = real_t(0.5);
-    ops::adamw_step(&p, &g, &m, &v, 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 1);
+    test::host::adamw_step(&p, &g, &m, &v, 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 1);
     const double tol = REAL_IS_DOUBLE ? 1e-15 : 1e-6;
     EXPECT_NEAR(p, 0.890000002, tol);
     EXPECT_NEAR(m, 0.05, tol);
     EXPECT_NEAR(v, 0.0125, tol);
     g = real_t(-0.25);
-    ops::adamw_step(&p, &g, &m, &v, 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 2);
+    test::host::adamw_step(&p, &g, &m, &v, 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 2);
     EXPECT_NEAR(p, 0.8542630578558273, tol);
     EXPECT_NEAR(m, 0.02, tol);
     EXPECT_NEAR(v, 0.015, tol);
     // wd = 0 and g = 0: parameter unchanged; wd > 0 and g = 0: p *= (1 - lr wd).
     real_t q[2] = {real_t(0.7), real_t(0.7)}, zg[2] = {0, 0}, zm[2] = {0, 0}, zv[2] = {0, 0};
-    ops::adamw_step(&q[0], &zg[0], &zm[0], &zv[0], 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), 0, 1);
-    ops::adamw_step(&q[1], &zg[1], &zm[1], &zv[1], 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 1);
+    test::host::adamw_step(&q[0], &zg[0], &zm[0], &zv[0], 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), 0, 1);
+    test::host::adamw_step(&q[1], &zg[1], &zm[1], &zv[1], 1, real_t(0.1), real_t(0.9), real_t(0.95), real_t(1e-8), real_t(0.1), 1);
     EXPECT_EQ(q[0], real_t(0.7));
     EXPECT_NEAR(q[1], 0.7 * (1 - 0.1 * 0.1), REAL_IS_DOUBLE ? 1e-15 : 1e-7);
 }
 
 TEST(sumsq_and_scale) {
     const real_t x[4] = {3, 4, 0, -12};
-    EXPECT_EQ(ops::sumsq_reduce(x, 4), 169.0);
-    EXPECT_EQ(ops::sumsq_reduce(x, 0), 0.0);
+    EXPECT_EQ(test::host::sumsq_reduce(x, 4), 169.0);
+    EXPECT_EQ(test::host::sumsq_reduce(x, 0), 0.0);
     real_t y[3] = {1, -2, 4};
-    ops::scale_inplace(y, real_t(0.5), 3);
+    test::host::scale_inplace(y, real_t(0.5), 3);
     EXPECT_EQ(y[0], real_t(0.5));
     EXPECT_EQ(y[1], real_t(-1));
     EXPECT_EQ(y[2], real_t(2));
@@ -109,7 +112,7 @@ TEST(clip_grad_norm_behaviour) {
     // Below the threshold: returned norm, grads untouched.
     const double r1 = clip_grad_norm(m, want * 2);
     EXPECT_NEAR(r1, want, 1e-6 * want);
-    EXPECT_EQ(m->grads[0], real_t(0.01));
+    EXPECT_EQ(test::read_at(m->grads, 0), real_t(0.01));
     // Above: returns the pre-clip norm, and afterwards the norm equals max_norm.
     const double r2 = clip_grad_norm(m, want / 4);
     EXPECT_NEAR(r2, want, 1e-6 * want);
@@ -124,15 +127,16 @@ TEST(adamw_update_applies_decay_mask) {
     Model* m = model_create(tiny(), 1, 4);
     model_init_weights(m, 5);
     const size_t np = m->params_layout.num_params_padded;
-    std::vector<real_t> before(m->params, m->params + np);
+    const std::vector<real_t> before = test::to_host(m->params, np);
     fill_grads(m, 0.0);
     TrainConfig tc;
     tc.weight_decay = 0.1;
     adamw_update(m, tc, 1, 0.01);
+    const std::vector<real_t> after = test::to_host(m->params, np);
     int decayed = 0;
     for (const TensorDesc& t : m->params_layout.tensors) {
         for (size_t k = 0; k < t.numel; ++k) {
-            const double b = before[t.offset + k], a = m->params[t.offset + k];
+            const double b = before[t.offset + k], a = after[t.offset + k];
             if (t.decay) ASSERT_NEAR(a, b * (1 - 0.01 * 0.1), 1e-6 * std::fabs(b) + 1e-12);
             else ASSERT_EQ(a, b);
         }

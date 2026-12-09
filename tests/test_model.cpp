@@ -6,6 +6,9 @@
 // reference model written here: every step in double, straight from the
 // §2.1 / §6.3 formulas, sharing no code with the ops. The tiny config is the
 // §10 gradcheck model (L=2, C=16, NH=2, V=32, T=8, B=2).
+// Model buffers are read with copy_d2h and token batches live in device
+// buffers (tests/devbuf.h), so this runs in every build.
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/build_config.h"
@@ -22,6 +25,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -56,9 +60,10 @@ using Vec = std::vector<double>;
 
 struct RefParams {
     const Model* m;
+    std::vector<real_t> host = test::to_host(m->params, m->params_layout.num_params_padded);
     Vec get(int idx) const {
         const TensorDesc& t = m->params_layout[idx];
-        return Vec(m->params + t.offset, m->params + t.offset + t.numel);
+        return Vec(host.begin() + std::ptrdiff_t(t.offset), host.begin() + std::ptrdiff_t(t.offset + t.numel));
     }
 };
 
@@ -178,10 +183,11 @@ TEST(init_rules_and_statistics) {
     Model* m = model_create(cfg, 1, 8);
     model_init_weights(m, 1337);
     const ParamLayout& L = m->params_layout;
+    const std::vector<real_t> params = test::to_host(m->params, L.num_params_padded);
     const double sd_resid = 0.02 / std::sqrt(2.0 * cfg.n_layer);
     for (size_t i = 0; i < L.tensors.size(); ++i) {
         const TensorDesc& t = L.tensors[i];
-        const real_t* p = m->params + t.offset;
+        const real_t* p = params.data() + t.offset;
         const std::string& n = t.name;
         const bool bias = n.size() > 2 && n.compare(n.size() - 2, 2, "_b") == 0;
         const bool gain = n.size() > 2 && n.compare(n.size() - 2, 2, "_g") == 0;
@@ -210,10 +216,10 @@ TEST(init_rules_and_statistics) {
     EXPECT_EQ(covered, L.num_params);
     // Tensor i uses Rng(seed, stream=i): first value of wte and of h1.fc_w.
     Rng r0(1337, uint64_t(L.wte));
-    EXPECT_EQ(m->param(L.wte)[0], static_cast<real_t>(r0.normal(0.0, 0.02)));
+    EXPECT_EQ(params[L[L.wte].offset], static_cast<real_t>(r0.normal(0.0, 0.02)));
     const int fc1 = L.layers[1].fc_w;
     Rng r1(1337, uint64_t(fc1));
-    EXPECT_EQ(m->param(fc1)[0], static_cast<real_t>(r1.normal(0.0, 0.02)));
+    EXPECT_EQ(params[L[fc1].offset], static_cast<real_t>(r1.normal(0.0, 0.02)));
     model_free(m);
 }
 
@@ -225,9 +231,9 @@ TEST(init_deterministic_and_seed_sensitive) {
     model_init_weights(a, 7);
     model_init_weights(b, 7);
     model_init_weights(c, 8);
-    const size_t bytes = model_param_bytes(a);
-    EXPECT_TRUE(std::memcmp(a->params, b->params, bytes) == 0);
-    EXPECT_TRUE(std::memcmp(a->params, c->params, bytes) != 0);
+    const size_t np = a->params_layout.num_params_padded;
+    EXPECT_TRUE(test::to_host(a->params, np) == test::to_host(b->params, np));
+    EXPECT_TRUE(test::to_host(a->params, np) != test::to_host(c->params, np));
     model_free(a);
     model_free(b);
     model_free(c);
@@ -241,12 +247,15 @@ TEST(forward_matches_naive_reference) {
         Model* m = model_create(cfg, B, T);
         model_init_weights(m, 42);
         // Larger-than-default weights so every path contributes visibly.
-        for (size_t i = 0; i < m->params_layout.num_params_padded; ++i) m->params[i] *= real_t(10);
+        std::vector<real_t> p = test::to_host(m->params, m->params_layout.num_params_padded);
+        for (real_t& x : p) x *= real_t(10);
+        test::upload(m->params, p);
         const auto tok = random_tokens(size_t(B) * T, V, 1), tgt = random_tokens(size_t(B) * T, V, 2);
-        const double loss = model_forward(m, tok.data(), tgt.data(), B, T);
+        const DevBuf<int32_t> d_tok(tok), d_tgt(tgt);
+        const double loss = model_forward(m, d_tok.ptr(), d_tgt.ptr(), B, T);
         double ref_loss = 0;
         const Vec ref = ref_forward(m, tok, tgt, B, T, &ref_loss);
-        const real_t* logits = model_logits(m);
+        const std::vector<real_t> logits = test::to_host(model_logits(m), ref.size());
         double worst = 0;
         for (size_t i = 0; i < ref.size(); ++i) {
             const double e = std::fabs(double(logits[i]) - ref[i]) / (1.0 + std::fabs(ref[i]));
@@ -268,10 +277,12 @@ TEST(runtime_shape_below_capacity) {
     model_init_weights(big, 3);
     model_init_weights(exact, 3);
     const auto tok = random_tokens(10, cfg.vocab_size, 4), tgt = random_tokens(10, cfg.vocab_size, 5);
-    const double l1 = model_forward(big, tok.data(), tgt.data(), 2, 5);
-    const double l2 = model_forward(exact, tok.data(), tgt.data(), 2, 5);
+    const DevBuf<int32_t> d_tok(tok), d_tgt(tgt);
+    const double l1 = model_forward(big, d_tok.ptr(), d_tgt.ptr(), 2, 5);
+    const double l2 = model_forward(exact, d_tok.ptr(), d_tgt.ptr(), 2, 5);
     EXPECT_EQ(l1, l2);
-    EXPECT_TRUE(std::memcmp(model_logits(big), model_logits(exact), 10 * size_t(cfg.vocab_size) * sizeof(real_t)) == 0);
+    const size_t nl = 10 * size_t(cfg.vocab_size);
+    EXPECT_TRUE(test::to_host(model_logits(big), nl) == test::to_host(model_logits(exact), nl));
     model_free(big);
     model_free(exact);
 }
@@ -281,13 +292,15 @@ TEST(forward_without_targets) {
     Model* m = model_create(cfg, 2, 8);
     model_init_weights(m, 9);
     const auto tok = random_tokens(16, cfg.vocab_size, 6), tgt = random_tokens(16, cfg.vocab_size, 7);
-    model_forward(m, tok.data(), tgt.data(), 2, 8);
-    const std::vector<real_t> with(model_logits(m), model_logits(m) + 16 * cfg.vocab_size);
-    const double none = model_forward(m, tok.data(), nullptr, 2, 8);
+    const DevBuf<int32_t> d_tok(tok), d_tgt(tgt);
+    model_forward(m, d_tok.ptr(), d_tgt.ptr(), 2, 8);
+    const size_t nl = 16 * size_t(cfg.vocab_size);
+    const std::vector<real_t> with = test::to_host(model_logits(m), nl);
+    const double none = model_forward(m, d_tok.ptr(), nullptr, 2, 8);
     EXPECT_TRUE(std::isnan(none));
-    EXPECT_TRUE(std::memcmp(with.data(), model_logits(m), with.size() * sizeof(real_t)) == 0);
+    EXPECT_TRUE(with == test::to_host(model_logits(m), nl));
     std::string out;
-    EXPECT_TRUE(test::dies_with_abort([&] { model_forward(m, tok.data(), nullptr, 3, 8); }, &out));
+    EXPECT_TRUE(test::dies_with_abort([&] { model_forward(m, d_tok.ptr(), nullptr, 3, 8); }, &out));
     EXPECT_TRUE(out.find("outside capacity") != std::string::npos);
     model_free(m);
 }
@@ -299,7 +312,7 @@ TEST(init_loss_random_tokens) {
     Model* m = model_create(cfg, B, T);
     model_init_weights(m, 1337);
     const auto tok = random_tokens(size_t(B) * T, cfg.vocab_size, 8), tgt = random_tokens(size_t(B) * T, cfg.vocab_size, 9);
-    const double loss = model_forward(m, tok.data(), tgt.data(), B, T);
+    const double loss = model_forward(m, DevBuf<int32_t>(tok).ptr(), DevBuf<int32_t>(tgt).ptr(), B, T);
     std::printf("    smoke init loss on random tokens: %.4f (ln V = %.4f)\n", loss, std::log(double(cfg.vocab_size)));
     EXPECT_NEAR(loss, std::log(double(cfg.vocab_size)), 0.15);
     model_free(m);
@@ -324,10 +337,13 @@ TEST(init_loss_real_data_base_if_present) {
     std::printf("    %s\n", model_summary(m).c_str());
     model_init_weights(m, 1337);
     std::vector<int32_t> x(size_t(B) * T), y(size_t(B) * T);
+    DevBuf<int32_t> d_x(x.size()), d_y(y.size());
     double sum = 0;
     for (int i = 0; i < batches; ++i) {
         dl.next_batch(x.data(), y.data());
-        sum += model_forward(m, x.data(), y.data(), B, T);
+        d_x.upload(x);
+        d_y.upload(y);
+        sum += model_forward(m, d_x.ptr(), d_y.ptr(), B, T);
     }
     const double loss = sum / batches;
     std::printf("    base init loss on data/val.bin (%d x %d x %d tokens): %.4f, ln(10000) = %.4f\n", batches, B, T,

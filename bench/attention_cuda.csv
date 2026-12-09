@@ -1,0 +1,13 @@
+version,device,machine_id,git_hash,B,T,C,NH,warmup,reps,fwd_median_ms,bwd_median_ms
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,4.4560,4.6098
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,6.5519,9.8828
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,8.7148,8.9546
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,11.9893,17.0088
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,4.3712,4.5447
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,6.4475,9.8284
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,8.6981,8.9427
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,12.0002,16.9914
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,4.3896,4.5398
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,128,4,3,10,6.4607,9.7409
+cuda_causal,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,8.7041,8.9583
+cuda,Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e1e61867cadd,32,256,256,8,3,10,12.0288,16.9981

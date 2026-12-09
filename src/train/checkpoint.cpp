@@ -60,6 +60,8 @@ void encode_header(const CheckpointInfo& c, unsigned char h[CKPT_HEADER_BYTES]) 
     put_u64(h + 88, c.num_params);
     put_u64(h + 96, c.num_params_padded);
     put_u64(h + 104, c.payload_hash);
+    put_u64(h + 112, c.train_data_hash);
+    put_u64(h + 120, c.val_data_hash);
 }
 
 bool decode_header(const unsigned char h[CKPT_HEADER_BYTES], CheckpointInfo* c, std::string* why) {
@@ -89,8 +91,8 @@ bool decode_header(const unsigned char h[CKPT_HEADER_BYTES], CheckpointInfo* c, 
     c->num_params = get_u64(h + 88);
     c->num_params_padded = get_u64(h + 96);
     c->payload_hash = get_u64(h + 104);
-    for (size_t i = 112; i < CKPT_HEADER_BYTES; ++i)
-        if (h[i] != 0) return *why = "nonzero reserved header bytes", false;
+    c->train_data_hash = get_u64(h + 112);  // 0 in checkpoints written before the data hashes
+    c->val_data_hash = get_u64(h + 120);
     if (c->num_params > c->num_params_padded) return *why = "num_params > num_params_padded", false;
     return true;
 }

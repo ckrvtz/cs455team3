@@ -11,7 +11,9 @@
 //     from §9 (catches a missing grad zeroing or a reordered step)
 //   - val_loss / val_ppl only on validation rows, ppl = exp(val)
 //   - lr column = lr_at(step); non-finite loss / norm aborts; vocab mismatch aborts
+#include "devbuf.h"
 #include "test.h"
+#include "test_util.h"
 
 #include <cmath>
 #include <cstdio>
@@ -30,23 +32,11 @@
 #include "tslm/model.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
-
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
 
 // Periodic stream 0..P-1 repeated (P = 13 < V), so every next token is
 // determined by the current one: a learnable task.
@@ -91,17 +81,6 @@ Config tiny_config(const std::string& run_name) {
     return c;
 }
 
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
-}
-
 std::vector<std::string> split(const std::string& s, char sep) {
     std::vector<std::string> out;
     std::string cur;
@@ -140,10 +119,13 @@ void reference_run(const Config& cfg, std::vector<double>* loss, std::vector<dou
     model_init_weights(m, tc.seed);
     const size_t n = size_t(tc.batch_size) * tc.seq_len;
     std::vector<int32_t> x(n), y(n);
+    test::DevBuf<int32_t> d_x(n), d_y(n);
     for (int step = 1; step <= tc.max_steps; ++step) {
         dl.next_batch(x.data(), y.data());
+        d_x.upload(x);
+        d_y.upload(y);
         dev_memset(m->grads, 0, model_param_bytes(m));
-        loss->push_back(model_forward(m, x.data(), y.data(), tc.batch_size, tc.seq_len));
+        loss->push_back(model_forward(m, d_x.ptr(), d_y.ptr(), tc.batch_size, tc.seq_len));
         model_backward(m);
         gnorm->push_back(clip_grad_norm(m, tc.grad_clip));
         adamw_update(m, tc, step, lr_at(tc, step));

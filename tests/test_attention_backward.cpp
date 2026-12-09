@@ -11,6 +11,8 @@
 // 3. Accumulate (+=): a second call doubles dqkv.
 // 4. Scratch: pre-filling it with NaN changes nothing, so the op writes
 //    every scratch entry it reads.
+// Op arguments are device buffers (tests/devbuf.h).
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -24,6 +26,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -50,17 +53,18 @@ struct Fwd {
 };
 
 Fwd forward(const Dims& d, const std::vector<real_t>& qkv) {
-    Fwd f{std::vector<real_t>(d.out()), std::vector<real_t>(d.att())};
-    ops::attention_forward(f.out.data(), f.att.data(), qkv.data(), d.B, d.T, d.C, d.NH);
-    return f;
+    DevBuf<real_t> d_out(d.out()), d_att(d.att());
+    ops::attention_forward(d_out.ptr(), d_att.ptr(), DevBuf<real_t>(qkv).ptr(), d.B, d.T, d.C, d.NH);
+    return Fwd{d_out.to_host(), d_att.to_host()};
 }
 
 std::vector<real_t> backward(const Dims& d, const std::vector<real_t>& qkv, const std::vector<real_t>& w,
                              real_t scratch_fill = 0) {
     const Fwd f = forward(d, qkv);
-    std::vector<real_t> dqkv(d.qkv(), 0), scratch(d.att(), scratch_fill);
-    ops::attention_backward(dqkv.data(), scratch.data(), w.data(), qkv.data(), f.att.data(), d.B, d.T, d.C, d.NH);
-    return dqkv;
+    DevBuf<real_t> d_dqkv(std::vector<real_t>(d.qkv(), 0)), d_scratch(std::vector<real_t>(d.att(), scratch_fill));
+    ops::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), DevBuf<real_t>(w).ptr(), DevBuf<real_t>(qkv).ptr(),
+                            DevBuf<real_t>(f.att).ptr(), d.B, d.T, d.C, d.NH);
+    return d_dqkv.to_host();
 }
 
 const char* part_name(size_t idx, const Dims& d) {
@@ -184,9 +188,12 @@ TEST(accumulates_and_scratch_is_workspace) {
 
     // Second call on the same dqkv doubles it.
     const Fwd f = forward(d, qkv);
-    std::vector<real_t> dqkv(d.qkv(), 0), scratch(d.att());
+    DevBuf<real_t> d_dqkv(std::vector<real_t>(d.qkv(), 0)), d_scratch(std::vector<real_t>(d.att(), 0));
+    const DevBuf<real_t> d_w(w), d_qkv(qkv), d_att(f.att);
     for (int k = 0; k < 2; ++k)
-        ops::attention_backward(dqkv.data(), scratch.data(), w.data(), qkv.data(), f.att.data(), d.B, d.T, d.C, d.NH);
+        ops::attention_backward(d_dqkv.ptr(), d_scratch.ptr(), d_w.ptr(), d_qkv.ptr(), d_att.ptr(), d.B, d.T, d.C,
+                                d.NH);
+    const std::vector<real_t> dqkv = d_dqkv.to_host();
     for (size_t i = 0; i < once.size(); ++i)
         ASSERT_NEAR(double(dqkv[i]), 2.0 * double(once[i]), 1e-5 * std::fmax(1.0, std::fabs(2.0 * double(once[i]))));
 

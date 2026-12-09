@@ -1,0 +1,4 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+serial,small,32,256,50,1,3987.240,4004.474,2054.6,0.152,1737.295,2259.155,0.000,7.871,1375.3,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e20ad74bbe22
+serial,small,32,256,50,1,3914.334,3916.469,2092.8,0.157,1737.582,2170.979,0.000,7.750,1375.0,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e20ad74bbe22
+serial,small,32,256,50,1,4001.177,4014.636,2047.4,0.162,1753.934,2252.400,0.000,8.139,1375.3,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB,e20ad74bbe22

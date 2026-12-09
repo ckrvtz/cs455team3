@@ -24,11 +24,19 @@ namespace tslm {
 #define TSLM_REAL_STR "float"
 #endif
 
+#if defined(TSLM_ATTENTION_CAUSAL)
+#define TSLM_ATTENTION_STR " attention=causal"
+#elif defined(TSLM_BACKEND_CUDA)
+#define TSLM_ATTENTION_STR " attention=cublas"
+#else
+#define TSLM_ATTENTION_STR ""
+#endif
+
 const char* build_description() {
     // Built with string-literal concatenation so it is a constant with no
     // allocation or static-initialization order concerns.
     return "backend=" TSLM_BACKEND_STR " comm=" TSLM_COMM_STR " real=" TSLM_REAL_STR
-           " mode=" TSLM_BUILD_MODE;
+           " mode=" TSLM_BUILD_MODE TSLM_ATTENTION_STR;
 }
 
 }  // namespace tslm

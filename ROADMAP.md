@@ -134,7 +134,7 @@ ops/ (ops.h + cpu impl)   backend/ (memory shim)   comm/ (collectives shim)
 optim/ (adamw, clip)      data/ (tokenizer, loader; HOST only, always)
 ```
 
-- **`ops.h`** declares every numeric kernel as a free function in `namespace ops` taking raw pointers + dimensions (§8). `ops_cpu.cpp` implements them now; `ops_cuda.cu` implements the *same signatures* later. `model/` calls only `ops::`, never loops over tensors itself.
+- **`ops.h`** declares every numeric kernel as a free function in `namespace ops` taking raw pointers + dimensions (§8). The serial `src/ops/*_cpu.cpp` files implement them now; the CUDA build implements the *same signatures* in one `.cu` file per op family (`src/ops/<family>_cuda.cu`, `ROADMAP_CUDA.md` D-B11). `model/` calls only `ops::`, never loops over tensors itself.
 - **`backend.h`** (memory shim): `dev_malloc(bytes)`, `dev_free`, `dev_memset`, `copy_h2d`, `copy_d2h`, `copy_d2d`, `dev_sync()`, `dev_name()`. CPU implementation = `malloc/memset/memcpy` and a no-op sync. `model/` and `train/` must never call `malloc`/`new`/`memcpy` on tensors directly. **All tensor memory goes through the shim**, so in CUDA builds those pointers are device pointers and model code is unchanged.
 - **`comm.h`** (collectives shim): `comm_init(argc, argv)`, `comm_rank()`, `comm_size()`, `comm_broadcast(real_t*, size_t n, int root)`, `comm_allreduce_avg(real_t*, size_t n)`, `comm_allreduce_sum_double(double*, int n)`, `comm_barrier()`, `comm_finalize()`. Serial implementation = size 1, rank 0, all collectives no-ops.
 - **`timer.h`**: `PhaseTimer` with named phases (`data, fwd, bwd, comm, opt`). In serial uses `steady_clock`. Later builds call `dev_sync()` before reading the clock. Call sites must already be in place.
@@ -347,7 +347,7 @@ for step in 1..max_steps:
 **`log.csv` columns (fixed for all four versions):**
 `step, tokens_seen, train_loss, val_loss, val_ppl, lr, grad_norm, tok_per_s, step_ms, data_ms, fwd_ms, bwd_ms, comm_ms, opt_ms` (`val_*` empty when not evaluated).
 
-**Checkpoint format** (little endian): header (`"TSCK"`, version, ModelConfig fields, `step`, `tokens_seen`, loader state, `num_params`, `num_params_padded`) then `params`, `m`, `v`. Resume must be bit-exact in the serial build (test in P4).
+**Checkpoint format** (little endian): header (`"TSCK"`, version, ModelConfig fields, `step`, `tokens_seen`, loader state, `num_params`, `num_params_padded`, payload hash, and since 2026-12-04 the train/val token files' content hashes, 0 = not recorded; `include/tslm/checkpoint.h`, `docs/DECISIONS.md`) then `params`, `m`, `v`. Resume must be bit-exact in the serial build (test in P4).
 
 ---
 
@@ -486,15 +486,17 @@ Implications (this is why the proposal truncates data):
 
 ## 14. Serial Complete gate (all must be true before Phases B–D start)
 
-- [ ] `make test` green, including gradcheck (double build), golden forward/backward/AdamW, determinism, resume, causality, param counts
-- [ ] `smoke` and `small` runs complete; loss curves plotted; no NaNs
-- [ ] `generate` produces grammatical story continuations from the `small` checkpoint
-- [ ] Prompt evaluation run for the serial milestone scored and stored in `eval/scores.csv`
-- [ ] Benchmark CSV for W-A, W-C committed with machine spec
-- [ ] `ops.h`, `backend.h`, `comm.h` frozen; `HANDOFF.md` written
-- [ ] Checkpoint and `log.csv` formats frozen
-- [ ] `THIRD_PARTY.md` complete; no Python outside `dev_only/`; `make dist` passes its purity check
-- [ ] `README.md` current: every command in it run successfully from a clean clone; Status line says Phase A is complete
+Signed off 2026-12-03 (P5.3, `docs/DECISIONS.md`): every box holds.
+
+- [x] `make test` green, including gradcheck (double build), golden forward/backward/AdamW, determinism, resume, causality, param counts
+- [x] `smoke` and `small` runs complete; loss curves plotted; no NaNs
+- [x] `generate` produces grammatical story continuations from the `small` checkpoint
+- [x] Prompt evaluation run for the serial milestone scored and stored in `eval/scores.csv`
+- [x] Benchmark CSV for W-A, W-C committed with machine spec
+- [x] `ops.h`, `backend.h`, `comm.h` frozen; `HANDOFF.md` written
+- [x] Checkpoint and `log.csv` formats frozen
+- [x] `THIRD_PARTY.md` complete; no Python outside `dev_only/`; `make dist` passes its purity check
+- [x] `README.md` current: every command in it run successfully from a clean clone; Status line says Phase A is complete
 
 ---
 

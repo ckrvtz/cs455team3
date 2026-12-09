@@ -8,10 +8,39 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 using namespace tslm;
 
 // ---- backend ---------------------------------------------------------------
+
+// Must stay the FIRST test: dev_init is only legal before any other dev_* call
+// in the process (D-B8). Misuse is checked in child processes (test::run_in_child).
+TEST(dev_init_and_peak_bytes) {
+    std::string out;
+    EXPECT_TRUE(test::dies_with_abort([] { dev_init(-1); }, &out));
+    EXPECT_TRUE(out.find("local_rank") != std::string::npos);
+    dev_init(0);
+    EXPECT_TRUE(test::dies_with_abort([] { dev_init(0); }, &out));
+    EXPECT_TRUE(out.find("twice") != std::string::npos);
+
+    const size_t p0 = dev_peak_bytes();
+    void* a = dev_malloc(1000);
+    void* b = dev_malloc(3000);
+    EXPECT_EQ(dev_peak_bytes(), p0 + 4000);  // requested bytes, not rounded
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(a) % DEV_ALIGN, uintptr_t(0));
+    dev_free(b);
+    void* c = dev_malloc(500);  // current = p0 + 1500 < peak
+    EXPECT_EQ(dev_peak_bytes(), p0 + 4000);
+    dev_free(a);
+    dev_free(c);
+    dev_free(nullptr);
+    void* d = dev_malloc(5000);  // a new high-water mark
+    EXPECT_EQ(dev_peak_bytes(), p0 + 5000);
+    dev_free(d);
+    // dev_init after any dev_* call is refused (fresh flag only matters in a child).
+    EXPECT_TRUE(test::dies_with_abort([] { dev_init(1); }, &out));
+}
 
 TEST(dev_malloc_alignment_and_zero_size) {
     EXPECT_TRUE(dev_malloc(0) == nullptr);
@@ -24,7 +53,11 @@ TEST(dev_malloc_alignment_and_zero_size) {
         dev_free(p);
     }
     dev_free(nullptr);  // allowed
+#if defined(TSLM_BACKEND_CUDA)
+    EXPECT_TRUE(std::strstr(dev_name(), "(sm_") != nullptr);  // "<GPU> (sm_XY), driver ..., CUDA runtime ..."
+#else
     EXPECT_TRUE(std::strcmp(dev_name(), "cpu") == 0);
+#endif
 }
 
 TEST(memset_and_copies_round_trip) {
@@ -79,6 +112,7 @@ TEST(comm_serial_lifecycle_and_noops) {
             char** argv = args;
             comm_init(&argc, &argv);
             CHECK(comm_rank() == 0 && comm_size() == 1, "rank/size");
+            CHECK(comm_local_rank() == 0, "local rank");
             real_t v[4] = {1, -2, 3.5, 0};
             const real_t orig[4] = {1, -2, 3.5, 0};
             comm_broadcast(v, 4, 0);
@@ -128,6 +162,64 @@ TEST(comm_misuse_aborts) {
         },
         &err));
     EXPECT_TRUE(err.find("after comm_finalize") != std::string::npos);
+    // comm_local_rank (T-M1) follows the same lifecycle as comm_rank.
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort([] { (void)comm_local_rank(); }, &err));
+    EXPECT_TRUE(err.find("comm_local_rank called before comm_init") != std::string::npos);
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            comm_init(nullptr, nullptr);
+            comm_finalize();
+            (void)comm_local_rank();
+        },
+        &err));
+    EXPECT_TRUE(err.find("comm_local_rank called after comm_finalize") != std::string::npos);
+}
+
+// ---- test harness: child processes under MPI (test.h; ROADMAP_MPI M0.4) -------
+
+static const char* const kLauncherProbes[] = {"OMPI_TSLM_PROBE", "PMIX_TSLM_PROBE", "PMI_TSLM_PROBE",
+                                              "SLURM_STEP_TSLM_PROBE"};
+
+TEST(run_in_child_scrubs_launcher_env_and_refuses_multi_rank) {
+    // Set only in the parent: the exec'd child re-runs this body up to its
+    // call and must see what it inherited, not what its own re-run sets.
+    const bool parent = std::getenv("TSLM_TEST_CHILD_CASE") == nullptr;
+    if (parent) {
+        for (const char* v : kLauncherProbes) setenv(v, "1", 1);
+        setenv("TSLM_KEEP_PROBE", "1", 1);
+    }
+    std::string err;
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            for (const char* v : kLauncherProbes) CHECK(std::getenv(v) == nullptr, "%s reached the child", v);
+            CHECK(std::getenv("TSLM_KEEP_PROBE") != nullptr, "TSLM_KEEP_PROBE was dropped");
+            CHECK(false, "env scrub ok");
+        },
+        &err));
+    EXPECT_TRUE(err.find("env scrub ok") != std::string::npos);
+    if (parent) {
+        for (const char* v : kLauncherProbes) unsetenv(v);
+        unsetenv("TSLM_KEEP_PROBE");
+    }
+
+    // One rank of a multi-rank job: run_in_child aborts instead of forking.
+    err.clear();
+    EXPECT_TRUE(test::dies_with_abort(
+        [] {
+            test::comm_size_hook() = [] { return 2; };
+            std::string inner;
+            (void)test::run_in_child([] {}, &inner);
+        },
+        &err));
+    EXPECT_TRUE(err.find("refusing to fork in a multi-rank MPI job (world size 2)") != std::string::npos);
+    // A singleton (the hook reports 1) may still start children.
+    err.clear();
+    test::comm_size_hook() = [] { return 1; };
+    EXPECT_TRUE(test::dies_with_abort([] { CHECK(false, "singleton child ok"); }, &err));
+    test::comm_size_hook() = nullptr;
+    EXPECT_TRUE(err.find("singleton child ok") != std::string::npos);
 }
 
 // ---- timer ---------------------------------------------------------------------

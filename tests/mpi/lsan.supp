@@ -1,0 +1,31 @@
+# lsan.supp: LeakSanitizer suppressions for MODE=debug COMM=mpi builds
+# (ROADMAP_MPI.md §4.2; reviewed in M0.4, docs/DECISIONS.md 2026-12-04).
+#
+# Passed by the Makefile as LSAN_OPTIONS=suppressions=<this file> to
+# `make COMM=mpi debug` (and `make COMM=mpi MODE=debug test-mpi`) only.
+#
+# OpenMPI 4.1.6 allocates memory inside MPI_Init (and in the PMIx and
+# libevent progress threads it starts) that it never frees, whether or not
+# MPI_Finalize runs. LeakSanitizer reports those blocks at exit. A
+# suppression matches a leak when ANY frame of its allocation stack is in the
+# named library, so every entry below names an MPI-internal library or
+# OpenMPI plugin directory: a leak from our own code has no such frame unless
+# MPI itself made the allocation.
+#
+# Rules: never add a pattern that names our code (tslm::, src/, tests/, a
+# binary in build/ or bin/), a C/C++ runtime library, or a bare function name
+# that is not OpenMPI's. Every new entry needs the leak report that motivated
+# it reviewed and recorded in DECISIONS.
+
+# OpenMPI core libraries (MPI_Init, MPI_Finalize, collectives).
+leak:libmpi.so
+leak:libopen-pal.so
+leak:libopen-rte.so
+# OpenMPI's runtime dependencies, called only from OpenMPI (process
+# management, its progress thread's event loop, topology discovery).
+leak:libpmix.so
+leak:libevent_core
+leak:libevent_pthreads
+leak:libhwloc.so
+# OpenMPI's MCA plugins (dlopen'ed by MPI_Init; mca_coll_*, mca_pml_*, ...).
+leak:/openmpi/lib/openmpi3/

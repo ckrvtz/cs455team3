@@ -54,7 +54,10 @@ struct TrainConfig {
     int eval_every = 250;                   // validation cadence (steps)
     int val_batches = 20;                   // fixed val batches per evaluation
     int ckpt_every = 1000;                  // checkpoint cadence; 0 = only at end
+    double max_minutes = 0.0;               // wall-clock budget of the step loop; 0 = none (B6.5)
+    int sync_check_every = 0;               // compare params across ranks every k steps and after init; 0 = off (D-M11)
     std::string resume;                     // checkpoint to resume from; empty = fresh run
+    int allow_data_change = 0;              // 1: resume even if the checkpoint's train/val data hashes differ
 };
 
 struct Config {

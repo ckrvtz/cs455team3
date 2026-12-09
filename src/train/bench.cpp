@@ -73,9 +73,15 @@ bool append_bench_row(const std::string& path, const BenchRow& r, std::string* e
     return ok;
 }
 
+// The causal-tile builds (ATTENTION=causal, D-M17) get their own versions,
+// as bench/attention_cuda.csv already uses cuda_causal.
 const char* build_version() {
-#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
+#if defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI) && defined(TSLM_ATTENTION_CAUSAL)
+    return "mpi_cuda_causal";
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_COMM_MPI)
     return "mpi_cuda";
+#elif defined(TSLM_BACKEND_CUDA) && defined(TSLM_ATTENTION_CAUSAL)
+    return "cuda_causal";
 #elif defined(TSLM_BACKEND_CUDA)
     return "cuda";
 #elif defined(TSLM_COMM_MPI)
@@ -94,6 +100,16 @@ std::string default_machine_id() {
     char b[512];
     std::snprintf(b, sizeof(b), "%s | %ld cores | %.0f GB", cpu.c_str(), cores, gb);
     return b;
+}
+
+std::string bench_machine_id() {
+    std::string id = default_machine_id();
+#if defined(TSLM_BACKEND_CUDA)
+    std::string dev = dev_name();
+    std::replace(dev.begin(), dev.end(), ',', ';');
+    id += " | " + dev;
+#endif
+    return id;
 }
 
 namespace {
@@ -172,9 +188,14 @@ BenchRow run_bench(const Config& cfg, BenchOptions* opt) {
     row.bwd_ms = phase_sum[int(Phase::Bwd)] / n;
     row.comm_ms = phase_sum[int(Phase::Comm)] / n;
     row.opt_ms = phase_sum[int(Phase::Opt)] / n;
+#if defined(TSLM_BACKEND_CUDA)
+    // CUDA: device memory requested through dev_malloc (ROADMAP_CUDA §4.4, D-B8).
+    row.peak_mem_MB = double(dev_peak_bytes()) / (1024.0 * 1024.0);
+#else
     struct rusage ru;
     CHECK(getrusage(RUSAGE_SELF, &ru) == 0, "getrusage failed");
     row.peak_mem_MB = double(ru.ru_maxrss) / 1024.0;  // Linux: kilobytes
+#endif
     return row;
 }
 

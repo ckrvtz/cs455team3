@@ -36,9 +36,27 @@
 //                 `--config <run>/manifest.txt` reproduces the run's config.
 //   log.csv       logging.h format.
 //   ckpt_<step>.bin and ckpt_latest.bin (checkpoint.h) every ckpt_every
-//                 steps (0 = none) and always at max_steps; written after the
-//                 step's timing, so step_ms excludes checkpoint I/O.
+//                 steps (0 = none) and always at the last step; written after
+//                 the step's timing, so step_ms excludes checkpoint I/O.
+//
+// The last step is max_steps or, with max_minutes > 0 (ROADMAP §12 fixed
+// wall-clock budget, ROADMAP_CUDA.md B6.5), the first step at which the step
+// loop's wall time reaches max_minutes; the run then stops early
+// (TrainSummary::stopped_by_time). The budget covers the loop: steps,
+// validations, logging and checkpoints; not setup or the initial validation.
+// The lr schedule still spans max_steps. Which step is last depends on the
+// clock, but every step up to it is computed exactly as without a budget.
+// A resumed run starts a new budget. With several ranks, rank 0's clock
+// decides and every rank stops at the same step (one 8-byte
+// comm_allreduce_sum_double per step, only when a budget is set; D-M7), and
+// stopped_by_time is the same on every rank.
 // Not yet produced: samples (Phase 6).
+//
+// Rank agreement (sync_check_every = k > 0; D-M11): after the initial
+// broadcast and after every k-th step, every rank hashes its params and the
+// hashes are compared through one comm_allreduce_sum_double; any difference
+// from rank 0 is a CHECK failure on every rank, naming the rank and step.
+// Costs one params copy to the host per check; off by default.
 //
 // Resume (cfg.train.resume = checkpoint path): params, m, v, the step and the
 // loader position come from the checkpoint; its model config, seed, T and
@@ -68,6 +86,7 @@ struct TrainSummary {
     double final_loss = 0.0;  // train loss at the last step
     double final_val_loss = 0.0;  // val loss at the last evaluation
     double wall_s = 0.0;      // total wall time of the step loop
+    bool stopped_by_time = false;  // max_minutes ended the run before max_steps (B6.5)
 };
 
 // Host batch buffers and their device copies, each B*T ids.
@@ -104,8 +123,10 @@ std::string run_dir(const Config& cfg);
 
 // Full manifest.txt text. `model` and the data sizes supply the parameter
 // counts and dataset lines; world_size is recorded as given.
+// train_hash / val_hash: DataLoader::content_hash of the token files, written
+// as "# train_data_fnv1a64:" / "# val_data_fnv1a64:" lines.
 std::string manifest_text(const Config& cfg, const Model* model, uint64_t train_tokens,
-                          uint64_t steps_per_epoch, int world_size);
+                          uint64_t steps_per_epoch, int world_size, uint64_t train_hash, uint64_t val_hash);
 
 // The '#' metadata lines of a manifest (date, git, build, compiler, flags,
 // device, CPU, cores, RAM, world size); shared by manifest_text and bench.

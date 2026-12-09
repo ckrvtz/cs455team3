@@ -4,6 +4,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "tslm/logging.h"
 #include "tslm/optim.h"
 #include "tslm/timer.h"
+#include "tslm/token_file.h"
 
 namespace tslm {
 
@@ -37,6 +39,39 @@ void write_text_file(const std::string& path, const std::string& text) {
     CHECK(f, "cannot create %s", path.c_str());
     const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     CHECK(std::fclose(f) == 0 && ok, "write to %s failed", path.c_str());
+}
+
+// D-M11 rank-agreement check (ROADMAP_MPI §4.5). Every rank copies its
+// params to a host scratch buffer, hashes the bytes with fnv1a64 and places
+// the hash's two 32-bit halves (exact in a double) in slots 2·rank and
+// 2·rank+1 of a 2·world vector; one comm_allreduce_sum_double gives every
+// rank all hashes, so every rank reaches the same verdict and a mismatch
+// aborts on all of them (no rank is left waiting in a collective). Both
+// buffers are allocated once, before the step loop.
+struct SyncCheck {
+    std::vector<real_t> params;  // num_params_padded host copy
+    std::vector<double> halves;  // 2·world hash halves
+};
+
+void sync_check(const Model* model, SyncCheck* sc, int step) {
+    const size_t n = model->params_layout.num_params_padded;
+    copy_d2h(sc->params.data(), model->params, n * sizeof(real_t));
+    const uint64_t h = fnv1a64(FNV1A64_INIT, sc->params.data(), n * sizeof(real_t));
+    const int rank = comm_rank(), world = comm_size();
+    std::fill(sc->halves.begin(), sc->halves.end(), 0.0);
+    sc->halves[2 * size_t(rank)] = static_cast<double>(h >> 32);
+    sc->halves[2 * size_t(rank) + 1] = static_cast<double>(h & 0xffffffffull);
+    comm_allreduce_sum_double(sc->halves.data(), 2 * world);
+    const auto hash_of = [&](int r) {
+        return (static_cast<uint64_t>(sc->halves[2 * size_t(r)]) << 32) |
+               static_cast<uint64_t>(sc->halves[2 * size_t(r) + 1]);
+    };
+    for (int r = 1; r < world; ++r)
+        CHECK(hash_of(r) == hash_of(0),
+              "sync check failed %s %d: rank %d's params (fnv1a64 %016llx) differ from rank 0's (%016llx) "
+              "(D-M11; see ROADMAP_MPI.md for the Reduce+Bcast fallback)",
+              step == 0 ? "after the initial broadcast, step" : "after step", step, r,
+              static_cast<unsigned long long>(hash_of(r)), static_cast<unsigned long long>(hash_of(0)));
 }
 
 }  // namespace
@@ -109,6 +144,27 @@ TrainSummary train_run(const Config& cfg) {
           static_cast<unsigned long long>(uint64_t(tc.val_batches) * global_batch), T, global_batch,
           tc.val_data.c_str(), static_cast<unsigned long long>(val.num_chunks()));
 
+    // Content hashes of the token files (DataLoader::content_hash, = meta.txt's
+    // train_bin_fnv1a64 / val_bin_fnv1a64), recorded in every checkpoint and
+    // the manifest and checked on resume. Rank 0 reads the files; the values
+    // reach every rank through one comm_allreduce_sum_double (each hash as two
+    // 32-bit halves, other ranks contributing 0, so the sums are exact), which
+    // every rank calls, so all ranks take the same resume decision below.
+    uint64_t train_hash = 0, val_hash = 0;
+    {
+        double halves[4] = {0, 0, 0, 0};
+        if (lead) {
+            const uint64_t th = loader.content_hash(), vh = val.content_hash();
+            halves[0] = double(th >> 32);
+            halves[1] = double(th & 0xFFFFFFFFu);
+            halves[2] = double(vh >> 32);
+            halves[3] = double(vh & 0xFFFFFFFFu);
+        }
+        comm_allreduce_sum_double(halves, 4);
+        train_hash = (uint64_t(halves[0]) << 32) | uint64_t(halves[1]);
+        val_hash = (uint64_t(halves[2]) << 32) | uint64_t(halves[3]);
+    }
+
     Model* model = model_create(cfg.model, B, T);
     int start_step = 1;
     uint64_t tokens_at_start = 0;
@@ -125,12 +181,45 @@ TrainSummary train_run(const Config& cfg) {
               static_cast<unsigned long long>(tc.seed), T, global_batch);
         CHECK(ck.step < static_cast<uint64_t>(tc.max_steps), "%s is at step %llu; max_steps=%d leaves nothing to run",
               tc.resume.c_str(), static_cast<unsigned long long>(ck.step), tc.max_steps);
+        // Data identity (checkpoint.h): 0 = not recorded (a checkpoint from
+        // before the data hashes), which resumes as before with a warning.
+        // The checkpoints this run writes record the current data.
+        const bool train_known = ck.train_data_hash != 0, val_known = ck.val_data_hash != 0;
+        const bool train_differs = train_known && ck.train_data_hash != train_hash;
+        const bool val_differs = val_known && ck.val_data_hash != val_hash;
+        if (train_differs || val_differs) {
+            CHECK(tc.allow_data_change == 1,
+                  "%s was written with train data %016llx and val data %016llx; this run has %s = %016llx and "
+                  "%s = %016llx (FNV-1a 64 of the files, as in prepare_data's meta.txt). Resuming on other data "
+                  "would continue a different run; pass --allow_data_change 1 if that is intended",
+                  tc.resume.c_str(), static_cast<unsigned long long>(ck.train_data_hash),
+                  static_cast<unsigned long long>(ck.val_data_hash), tc.train_data.c_str(),
+                  static_cast<unsigned long long>(train_hash), tc.val_data.c_str(),
+                  static_cast<unsigned long long>(val_hash));
+            if (lead)
+                log_warn("allow_data_change=1: resuming %s on different %s data (checkpoint %016llx / %016llx, "
+                         "now %016llx / %016llx)",
+                         tc.resume.c_str(), train_differs && val_differs ? "train and val" : train_differs ? "train" : "val",
+                         static_cast<unsigned long long>(ck.train_data_hash),
+                         static_cast<unsigned long long>(ck.val_data_hash), static_cast<unsigned long long>(train_hash),
+                         static_cast<unsigned long long>(val_hash));
+        }
+        if (lead && (!train_known || !val_known))
+            log_warn("%s does not record its %s data (written before the checkpoint data hashes); the data is "
+                     "not checked on this resume",
+                     tc.resume.c_str(), !train_known && !val_known ? "train and val" : !train_known ? "train" : "val");
         loader.set_state(ck.loader);
         start_step = static_cast<int>(ck.step) + 1;
         tokens_at_start = ck.tokens_seen;
     }
     // Every rank starts from rank 0's weights (no-op in serial; §4.3).
     comm_broadcast(model->params, model->params_layout.num_params_padded, 0);
+    SyncCheck sc;
+    if (tc.sync_check_every > 0) {
+        sc.params.resize(model->params_layout.num_params_padded);
+        sc.halves.resize(2 * size_t(world));
+        sync_check(model, &sc, 0);
+    }
 
     // Host batch buffers (token ids are host data) and their device copies.
     const size_t ntok = size_t(B) * size_t(T);
@@ -152,7 +241,8 @@ TrainSummary train_run(const Config& cfg) {
                      start_step - 1);
         }
         write_text_file(dir + "/manifest.txt",
-                        manifest_text(cfg, model, loader.num_tokens(), loader.steps_per_epoch(), world));
+                        manifest_text(cfg, model, loader.num_tokens(), loader.steps_per_epoch(), world, train_hash,
+                                      val_hash));
         log_info("run %s: %s", dir.c_str(), model_summary(model).c_str());
         log_info("data %s: %llu tokens, %llu steps/epoch at global batch %d x T=%d; %d steps", tc.train_data.c_str(),
                  static_cast<unsigned long long>(loader.num_tokens()),
@@ -180,6 +270,7 @@ TrainSummary train_run(const Config& cfg) {
     sum.start_step = start_step;
     for (int step = start_step; step <= tc.max_steps; ++step) {
         const StepResult sr = train_step(model, &loader, tc, step, buf, &timer);
+        if (tc.sync_check_every > 0 && step % tc.sync_check_every == 0) sync_check(model, &sc, step);
         const double loss = sr.loss, lr = sr.lr, gnorm = sr.grad_norm, step_ms = sr.step_ms;
         interval_ms += step_ms;
         ++interval_steps;
@@ -188,8 +279,34 @@ TrainSummary train_run(const Config& cfg) {
         if (step == start_step) sum.first_loss = loss;
         sum.final_loss = loss;
 
+        // The last step: max_steps, or the first step at which the loop's wall
+        // time (steps, validations, logging and checkpoints so far) reaches
+        // max_minutes. It gets the final validation and checkpoint either way.
+        // The lr schedule still spans max_steps, so a budgeted run sets
+        // max_steps near the steps the budget allows (docs/RUNS.md, B6.5).
+        // D-M7: rank 0's clock decides. Ranks that stopped at different steps
+        // would deadlock in the next gradient allreduce, so with a budget every
+        // rank contributes a flag (rank 0: 1 if its budget is spent; others 0)
+        // to one comm_allreduce_sum_double per step, and all stop when the sum
+        // is >= 1. max_minutes is the same on every rank, so either every rank
+        // makes this call or none does. With one rank the sum is a no-op and
+        // the decision is rank 0's own, as before.
+        bool out_of_time = false;
+        if (tc.max_minutes > 0) {
+            double stop = lead && now_seconds() - loop_t0 >= tc.max_minutes * 60.0 ? 1.0 : 0.0;
+            comm_allreduce_sum_double(&stop, 1);
+            out_of_time = stop >= 1.0;
+        }
+        const bool last = step == tc.max_steps || out_of_time;
+        if (out_of_time && step < tc.max_steps) {
+            sum.stopped_by_time = true;
+            if (lead)
+                log_info("time budget of %g min reached at step %d of %d; stopping after this step", tc.max_minutes,
+                         step, tc.max_steps);
+        }
+
         // Validation runs after the step's timing, so step_ms excludes it.
-        const bool eval_now = step % tc.eval_every == 0 || step == tc.max_steps;
+        const bool eval_now = step % tc.eval_every == 0 || last;
         double val_loss = std::nan("");
         if (eval_now) {
             val_loss = evaluate(model, val, tc.val_batches, x_host.data(), y_host.data(), x_dev, y_dev);
@@ -226,7 +343,7 @@ TrainSummary train_run(const Config& cfg) {
         }
 
         // Checkpoints are written after the step's timing, so step_ms excludes I/O.
-        if ((tc.ckpt_every > 0 && step % tc.ckpt_every == 0) || step == tc.max_steps) {
+        if ((tc.ckpt_every > 0 && step % tc.ckpt_every == 0) || last) {
             if (lead) {
                 CheckpointInfo ck;
                 ck.step = static_cast<uint64_t>(step);
@@ -235,6 +352,8 @@ TrainSummary train_run(const Config& cfg) {
                 ck.seed = tc.seed;
                 ck.global_batch = global_batch;
                 ck.seq_len = static_cast<uint32_t>(T);
+                ck.train_data_hash = train_hash;
+                ck.val_data_hash = val_hash;
                 const double c0 = now_seconds();
                 char name[64];
                 std::snprintf(name, sizeof(name), "/ckpt_%d.bin", step);
@@ -245,6 +364,7 @@ TrainSummary train_run(const Config& cfg) {
             }
             comm_barrier();  // no rank runs ahead of a checkpoint being written
         }
+        if (last) break;
     }
     sum.wall_s = now_seconds() - loop_t0;
     if (lead) {

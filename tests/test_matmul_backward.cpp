@@ -11,6 +11,9 @@
 //    where K is the number of summed terms.
 // 3. Accumulate semantics: second call doubles; prefilled buffers get
 //    exactly the fresh gradient added; null dbias works.
+// Op arguments are device buffers (tests/devbuf.h); the FD loop keeps the
+// perturbed inputs on the host and uploads them for each forward.
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -24,6 +27,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -50,8 +54,11 @@ Problem make(int N, int C, int OC, uint64_t seed) {
 }
 
 double loss(Problem& p, bool with_bias) {
-    std::vector<real_t> out(size_t(p.N) * p.OC);
-    ops::matmul_forward(out.data(), p.inp.data(), p.W.data(), with_bias ? p.bias.data() : nullptr, p.N, p.C, p.OC);
+    DevBuf<real_t> d_out(size_t(p.N) * p.OC);
+    const DevBuf<real_t> d_bias(p.bias);
+    ops::matmul_forward(d_out.ptr(), DevBuf<real_t>(p.inp).ptr(), DevBuf<real_t>(p.W).ptr(),
+                        with_bias ? d_bias.ptr() : nullptr, p.N, p.C, p.OC);
+    const std::vector<real_t> out = d_out.to_host();
     double s = 0;
     for (size_t i = 0; i < out.size(); ++i) s += double(p.w[i]) * double(out[i]);
     return s;
@@ -87,11 +94,21 @@ struct Grads {
     std::vector<real_t> dinp, dW, dbias;
 };
 
+// matmul_backward on device copies of g (accumulating into its current
+// values), then g = the result.
+void accumulate(const Problem& p, Grads& g, bool with_bias) {
+    DevBuf<real_t> d_dinp(g.dinp), d_dW(g.dW), d_dbias(g.dbias);
+    ops::matmul_backward(d_dinp.ptr(), d_dW.ptr(), with_bias ? d_dbias.ptr() : nullptr, DevBuf<real_t>(p.w).ptr(),
+                         DevBuf<real_t>(p.inp).ptr(), DevBuf<real_t>(p.W).ptr(), p.N, p.C, p.OC);
+    g.dinp = d_dinp.to_host();
+    g.dW = d_dW.to_host();
+    g.dbias = d_dbias.to_host();
+}
+
 Grads backward(const Problem& p, bool with_bias) {
     Grads g{std::vector<real_t>(p.inp.size(), 0), std::vector<real_t>(p.W.size(), 0),
             std::vector<real_t>(p.bias.size(), 0)};
-    ops::matmul_backward(g.dinp.data(), g.dW.data(), with_bias ? g.dbias.data() : nullptr, p.w.data(), p.inp.data(),
-                         p.W.data(), p.N, p.C, p.OC);
+    accumulate(p, g, with_bias);
     return g;
 }
 
@@ -179,8 +196,7 @@ TEST(accumulates) {
     const Problem p = make(37, 70, 45, 9);
     const Grads once = backward(p, true);
     Grads twice = once;
-    ops::matmul_backward(twice.dinp.data(), twice.dW.data(), twice.dbias.data(), p.w.data(), p.inp.data(), p.W.data(),
-                         p.N, p.C, p.OC);
+    accumulate(p, twice, true);
     auto doubled = [&](const char* what, const std::vector<real_t>& a, const std::vector<real_t>& b) {
         // b = a + a' where a' recomputes a in the same order from a different
         // starting value; equal to 2a up to rounding of the accumulation.
@@ -199,8 +215,7 @@ TEST(accumulates) {
     // Prefilled with a constant: result - constant matches the fresh gradient.
     Grads pre{std::vector<real_t>(p.inp.size(), real_t(3)), std::vector<real_t>(p.W.size(), real_t(3)),
               std::vector<real_t>(p.bias.size(), real_t(3))};
-    ops::matmul_backward(pre.dinp.data(), pre.dW.data(), pre.dbias.data(), p.w.data(), p.inp.data(), p.W.data(), p.N,
-                         p.C, p.OC);
+    accumulate(p, pre, true);
     for (size_t i = 0; i < once.dW.size(); ++i)
         ASSERT_NEAR(double(pre.dW[i]) - 3.0, double(once.dW[i]), 1e-5 * std::fmax(1.0, std::fabs(double(once.dW[i]))));
 }
@@ -210,8 +225,10 @@ TEST(exact_integer_case) {
     const real_t inp[2 * 3] = {1, 2, 3, 4, 5, 6};
     const real_t W[2 * 3] = {1, 0, -1, 2, 1, 0};
     const real_t dout[2 * 2] = {1, 2, -1, 3};
-    real_t dinp[6] = {0}, dW[6] = {0}, db[2] = {0};
-    ops::matmul_backward(dinp, dW, db, dout, inp, W, 2, 3, 2);
+    DevBuf<real_t> d_dinp(std::vector<real_t>(6, 0)), d_dW(std::vector<real_t>(6, 0)), d_db(std::vector<real_t>(2, 0));
+    ops::matmul_backward(d_dinp.ptr(), d_dW.ptr(), d_db.ptr(), DevBuf<real_t>(dout, 4).ptr(), DevBuf<real_t>(inp, 6).ptr(),
+                         DevBuf<real_t>(W, 6).ptr(), 2, 3, 2);
+    const std::vector<real_t> dinp = d_dinp.to_host(), dW = d_dW.to_host(), db = d_db.to_host();
     // dinp = dout * W: row0 = 1*[1,0,-1] + 2*[2,1,0] = [5,2,-1]; row1 = -1*[1,0,-1] + 3*[2,1,0] = [5,3,1]
     const real_t want_dinp[6] = {5, 2, -1, 5, 3, 1};
     // dW = dout^T * inp: row0 = 1*[1,2,3] - 1*[4,5,6] = [-3,-3,-3]; row1 = 2*[1,2,3] + 3*[4,5,6] = [14,19,24]

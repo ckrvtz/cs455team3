@@ -1,8 +1,8 @@
 // comm_serial.cpp: single-process implementation of comm.h (COMM=serial).
-// Rank 0 of 1; every collective leaves the data unchanged (the average or
-// sum over one rank is the value itself). The init/finalize lifecycle is
-// still enforced, so call-order bugs show up in the serial build before
-// they would hang an MPI job.
+// Rank 0 of 1 (local rank 0); every collective leaves the data unchanged
+// (the average or sum over one rank is the value itself). The init/finalize
+// lifecycle is still enforced, so call-order bugs show up in the serial
+// build before they would hang an MPI job.
 #include "tslm/comm.h"
 
 namespace tslm {
@@ -32,6 +32,11 @@ int comm_rank() {
 int comm_size() {
     require_active("comm_size");
     return 1;
+}
+
+int comm_local_rank() {
+    require_active("comm_local_rank");
+    return 0;
 }
 
 void comm_broadcast(real_t* data, size_t n, int root) {

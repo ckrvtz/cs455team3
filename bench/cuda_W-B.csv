@@ -1,0 +1,4 @@
+version,preset,global_batch,T,steps,ranks,median_step_ms,mean_step_ms,tok_per_s,data_ms,fwd_ms,bwd_ms,comm_ms,opt_ms,peak_mem_MB,machine_id,git_hash
+cuda,base,32,256,20,1,496.535,496.854,16498.3,0.171,199.133,293.655,0.001,3.886,2050.4,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB | Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,e20ad74bbe22
+cuda,base,32,256,20,1,496.387,496.491,16503.3,0.168,199.058,293.372,0.002,3.882,2050.4,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB | Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,e20ad74bbe22
+cuda,base,32,256,20,1,496.102,496.105,16512.7,0.166,199.424,292.625,0.001,3.880,2050.4,Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz | 8 cores | 15 GB | Quadro M2000M (sm_50); driver 580.178.04 (CUDA 13.0); CUDA runtime 12.9,e20ad74bbe22

@@ -1,6 +1,7 @@
 # Hand-off to Phases B–D: what each kernel must preserve
 
-This is for whoever writes `src/ops/ops_cuda.cu` (Phase B) and the MPI
+This is for whoever writes the CUDA kernels (Phase B: one file per op
+family, `src/ops/<family>_cuda.cu`, `ROADMAP_CUDA.md` D-B11) and the MPI
 builds (Phases C, D). The contract is `include/tslm/ops.h`: the signatures
 are frozen, and the serial implementations in `src/ops/*_cpu.cpp` are the
 reference. Each function below gets one paragraph covering:
@@ -43,11 +44,24 @@ These come from `ops.h` and CLAUDE.md §4.
 - **The serial test suite** must pass unchanged on the CUDA build: golden
   files, gradcheck in the double build, determinism within one build,
   resume, causality, the smoke and overfit tests.
-- **Per-op tolerances in the paragraphs below are PROPOSED:** they are the
-  serial accuracy plus room for reordered float sums. Phase B confirms or
-  revises them through `docs/DECISIONS.md`. "rel-L2" means
-  ‖cuda − serial‖₂ / ‖serial‖₂ over the output tensor, with both run on the
-  same inputs.
+- **Per-op tolerances in the paragraphs below are FINAL:** the serial
+  accuracy plus room for reordered float sums. They were adopted for
+  `tests/test_equiv_ops.cpp` in B0.4 and confirmed unchanged on the Quadro
+  M2000M, with every `test_equiv_ops` row measured, in these
+  `docs/DECISIONS.md` entries:
+  - "B1.1–B1.4 verified on the M2000M machine" (element-wise, embedding,
+    reductions, AdamW; tightest: `sumsq_reduce` 6.62e-13 against 1e-12);
+  - "B2.1–B2.2 verified on the M2000M machine" (matmul; worst `dinp`
+    2.29e-6 against 1e-5);
+  - "B3.1–B4.2 verified on the M2000M machine" (LayerNorm, softmax +
+    cross-entropy, attention; worst `dbeta` 2.39e-6 against 1e-5).
+
+  B6.2 later changed two softmax kernels (probs and att now within about
+  1 ulp of serial); the re-measured values still meet the same bounds
+  (probs 4.25e-8, att 1.79e-7; "B6.2 kernel optimizations"). Changing a
+  tolerance needs a DECISIONS entry and approval (CLAUDE.md §6). "rel-L2"
+  means ‖cuda − serial‖₂ / ‖serial‖₂ over the output tensor, with both run
+  on the same inputs.
 
 ## Ops
 
@@ -68,7 +82,10 @@ These come from `ops.h` and CLAUDE.md §4.
 - **Determinism:** float atomics make the summation order, and therefore the
   last bits, run-dependent. Prefer a deterministic reduction, or document
   that the CUDA build is not bit-reproducible run to run (serial is).
-- **Tolerance:** rel-L2 ≤ 1e-6.
+- **Tolerance:** rel-L2 ≤ 1e-6. Since M3.5 (D-M16) the CUDA kernel groups
+  the rows by token with a bitonic sort and adds them in serial's order, so
+  `test_equiv_ops` checks `dwte` and `dwpe` **bit-exactly** (a tighter
+  bound, docs/DECISIONS.md).
 
 **`layernorm_forward(out, mean, rstd, inp, gamma, beta, N, C)`.**
 - **Computes:** per row, the mean and the biased variance (divide by C), eps
@@ -119,7 +136,8 @@ These come from `ops.h` and CLAUDE.md §4.
   head (OC = V = 10,000).
 - **Profile:** this and `matmul_backward` are 81% of serial sampled time
   (`docs/PROFILE.md`), so they decide the speedup. cuBLAS SGEMM with the
-  transposes mapped correctly is the expected implementation.
+  transposes mapped correctly is the implementation (team decision D-B2;
+  mapping in `ROADMAP_CUDA.md` §5.4).
 - **Tolerance:** rel-L2 ≤ 1e-5 in FP32 (no TF32).
 
 **`matmul_backward(dinp, dW, dbias, dout, inp, W, N, C, OC)`.**
@@ -141,9 +159,10 @@ These come from `ops.h` and CLAUDE.md §4.
 - **The upper triangle (t2 > t) of `att` must be exactly 0.** It is saved
   for backward, and the tests check it.
 - **Lower triangle only:** serial computes only the causal lower triangle.
-  A CUDA batched-GEMM version may compute the full T×T tile and mask it,
-  but then does about 2× the score/att·V arithmetic, and benchmark notes
-  must say so (`docs/PROFILE.md`).
+  The CUDA version uses cuBLAS strided-batched GEMMs (D-B2,
+  `ROADMAP_CUDA.md` §5.6). Those compute the full T×T tile, which is then
+  masked, so it does about 2× the score/att·V arithmetic, and benchmark
+  notes must say so (`docs/PROFILE.md`).
 - **Causality:** must be exact. Logits at positions < t do not change when
   token t changes (`test_signoff`, `memcmp`).
 - **Tolerance:** out and att rel-L2 ≤ 1e-5.
@@ -234,12 +253,25 @@ arena includes the backward buffers and `att_scratch`.
 | `small` (32 × 256) | untied | 2,989,568 | 45.6 MB | 1,241.8 MB | 1,287.5 MB |
 | `base` (32 × 256) | tied | 5,785,088 | 88.3 MB | 1,962.1 MB | 2,050.4 MB |
 | `base` (32 × 256) | untied | 8,345,088 | 127.3 MB | 1,962.1 MB | 2,089.4 MB |
+| `large` (32 × 256) | tied | 14,585,856 | 222.6 MB | 3,098.3 MB | 3,320.9 MB |
+| `large` (32 × 256) | untied | 18,425,856 | 281.2 MB | 3,098.3 MB | 3,379.5 MB |
+| `huge` (32 × 256) | tied | 30,471,168 | 465.0 MB | 4,650.6 MB | 5,115.6 MB |
+| `huge` (32 × 256) | untied | 35,591,168 | 543.1 MB | 4,650.6 MB | 5,193.7 MB |
+| `full` (32 × 256) | tied | 55,800,320 | 851.4 MB | 6,618.8 MB | 7,470.2 MB |
+| `full` (32 × 256) | untied | 62,200,320 | 949.1 MB | 6,618.8 MB | 7,567.9 MB |
 
 - **Largest arena entries** (`small` and `base` alike): `logits`, `probs`
   and `d_logits`, at 81,920,000 elements = 312.5 MB each, so 937.5 MB of
   the arena is the V = 10,000 output.
 - **Attention:** each layer's `att` is `B·NH·T·T`: 32.0 MB per layer for
   `small` and 64.0 MB for `base`, plus one `att_scratch` of the same size.
+  The cluster presets: 96.0 MB per layer for `large`, 128.0 MB for `huge` and
+  160.0 MB for `full` (B·NH·T·T × 4 B).
+- **Cluster presets on the M2000M (4 GB):** `huge` and `full` do not fit at
+  B = 32, and `large` leaves little room once the CUDA context and cuBLAS
+  workspace are added (they are not in the table). At fixed T the arena is
+  proportional to B, so `full` at B = 16 needs 3,309.4 MB of arena (half of
+  6,618.8 MB), plus its 851.4 MB of params, grads, m and v.
 - **Sizing a smaller GPU:** reduce B; the arena scales linearly in B·T,
   except `att`, which scales in B·T².
 - **Host side:** the serial process's peak RSS on W-A was 2,023.8 MB
@@ -250,3 +282,100 @@ arena includes the backward buffers and `att_scratch`.
   memory (`bench.h`).
 - **Generation** (`generate`/`eval`) uses B = 1, T = `max_seq_len`, so its
   arena is 1/32 of the table's value for `small` and `base`.
+
+## Phase D notes: collectives on device buffers (B7.1)
+
+The CUDA build already calls `comm.h` the way Phase D needs, and
+`tests/test_comm_device.cpp` checks it in every build with a recording
+fake 1-rank comm:
+- **Gradients:** `train_step` makes exactly one
+  `comm_allreduce_avg(model->grads, num_params_padded)` per step, after
+  backward and before the clip and AdamW. The pointer is the model's flat
+  gradient buffer, and in the CUDA build it is device memory
+  (`cudaPointerGetAttributes`). Clip and AdamW read the values the
+  collective writes back.
+- **Initial weights:** `train_run` and `run_bench` make exactly one
+  `comm_broadcast(model->params, num_params_padded, 0)`, after weight
+  initialization (or the resume load) and before the first step, also on
+  device memory.
+- **Loss and validation sums:** `comm_allreduce_sum_double` always gets a
+  host `double` (the scalar comes back through `sum_reduce`). It never needs
+  staging.
+- **Padding:** both calls cover `num_params_padded` elements, including the
+  zero padding between tensors. Reducing zeros keeps them zero.
+
+**How `comm_mpi.cpp` handles a device pointer (decided in B7.1,
+`docs/DECISIONS.md`): host staging.**
+- In `BACKEND=cuda COMM=mpi` builds, `comm_allreduce_avg` and
+  `comm_broadcast` do:
+  1. `copy_d2h` into one host buffer;
+  2. `MPI_Allreduce(MPI_IN_PLACE, ..., MPI_SUM)` and a division by the world
+     size (`MPI_Bcast` for the broadcast);
+  3. `copy_h2d` back.
+- **One host buffer** of `num_params_padded` reals, allocated at the first
+  call and reused by every later call (the broadcast and every allreduce).
+  Never allocate per step. A request larger than the buffer is a CHECK
+  failure, not a reallocation.
+- **Ordering:** `copy_d2h` is a synchronous `cudaMemcpy` on the default
+  stream, where every kernel runs, so it waits for backward. `copy_h2d` is
+  synchronous too, so the clip's kernels see the reduced values. No extra
+  `dev_sync()` is needed while all work stays on the default stream.
+- **`BACKEND=cpu COMM=mpi` (Phase C):** the pointers are host memory. Skip
+  the staging there (`#if defined(TSLM_BACKEND_CUDA)` inside
+  `comm_mpi.cpp`) and call MPI on the buffer directly.
+- **The datatype** follows `real_t`: `MPI_FLOAT`, or `MPI_DOUBLE` in the
+  `REAL=double` build.
+- **Pinned memory** would roughly double the copy bandwidth, but allocating
+  it (`cudaMallocHost`) belongs in `backend.h`, which is a contract header.
+  If Phase D measures the staging copies as significant, propose
+  `host_malloc_pinned`/`host_free_pinned` there through the contract-change
+  process. Until then the buffer is ordinary host memory.
+- **CUDA-aware MPI** (passing the device pointer straight to MPI) is an
+  optional later switch, not the default. Adopt it only if:
+  - the cluster's OpenMPI reports CUDA support (`ompi_info --parsable --all
+    | grep mpi_built_with_cuda_support:value`, and `MPIX_Query_cuda_support()`
+    at run time);
+  - a benchmark (ROADMAP §12) shows it faster than staging.
+- **Tests to add in Phase D:**
+  - a 2-rank run of the staging path (`mpirun -np 2`) comparing against the
+    single-rank result under the §10 tolerances;
+  - keep `test_comm_device` passing: it defines the `comm.h` symbols itself,
+    so it never links `comm_mpi.o` and needs no MPI.
+
+## Phase M final notes (M5.7)
+
+The B7.1 plan above was built as written in `src/comm/comm_mpi.cpp` (its
+header comment is the reference). What a later change must preserve, and
+what Phase M found:
+- **Built as planned:** one `comm_broadcast` of the flat params after init
+  or resume, one `comm_allreduce_avg` of the flat grads per step (in-place
+  `MPI_SUM`, then the division by the world size on the host in index
+  order), host staging of device buffers through one buffer sized by the
+  first device collective, and the size-1 short-circuit, so a singleton
+  run is bit-identical to the serial build. "Phase C" and "Phase D" above
+  are now `COMM=mpi` and `BACKEND=cuda COMM=mpi` of Phase M.
+- **Not adopted:** CUDA-aware MPI (M3.3) does not apply, because the
+  cluster's Open MPI 5.0.9 was built without CUDA support (M5.1 survey).
+  Pinned staging (M3.4) was not proposed: on the cluster the 100 Mb/s
+  link, not the staging copies, sets the cost (`docs/PROFILE_MPI.md`
+  §4.5). `backend.h` is unchanged.
+- **Kernels changed in Phase M:** `embedding_backward` is token-grouped and
+  bit-exact (M3.5), and `ATTENTION=causal` builds use the causal-tile
+  products (M3.6, D-M17). The cluster's GPU runs use the causal mode
+  (T-M5). Only in float causal builds, the `tiny_untied_x10` golden
+  tolerance is 2e-4 (approved, `docs/DECISIONS.md`).
+- **Transport:** on a cluster without a fast fabric, pin Open MPI to TCP
+  over the intended interface (`--mca pml ob1 --mca btl self,sm,tcp --mca
+  btl_tcp_if_include <CIDR>`). The default PML `cm` sent the team cluster's
+  traffic over Wi-Fi (`docs/PROFILE_MPI.md` §4.8). This lives in
+  `scripts/slurm/cluster.env`, not in code.
+- **Memory on the M2000M (4 GB), measured** (`docs/DECISIONS.md`, facts
+  for T-M4): `large` fits at B 32 (3321.0 MB peak); `huge` fits at B 24
+  (3952.9 MB), not at 32; `full` fits at B 12 (3333.5 MB). There is no
+  gradient accumulation, so a smaller per-GPU batch is also a smaller
+  global batch on one GPU.
+- **Scaling across the 100 Mb/s link:** the allreduce moves at the link's
+  rate, so data parallelism across the two nodes is slower than one node
+  for these model sizes (`docs/PROFILE_MPI.md` §4.5). A faster
+  interconnect, a node-aware allreduce or gradient compression would each
+  change that; all three need approval (CLAUDE.md §1.7).

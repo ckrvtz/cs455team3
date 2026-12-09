@@ -8,6 +8,7 @@
 //     token equals the argmax of a direct model_forward over the sliding
 //     window (context longer than max_seq_len included); EOS stops early and
 //     is not returned; max_new bounds the output.
+#include "devbuf.h"
 #include "test.h"
 
 #include <cmath>
@@ -74,7 +75,9 @@ Model* tiny_model() {
     model_init_weights(m, 21);
     // Standard init gives near-uniform logits; scale the weights so the
     // greedy choices are well separated.
-    for (size_t i = 0; i < m->params_layout.num_params_padded; ++i) m->params[i] *= 20;
+    std::vector<real_t> p = test::to_host(m->params, m->params_layout.num_params_padded);
+    for (real_t& v : p) v *= 20;
+    test::upload(m->params, p);
     return m;
 }
 }  // namespace
@@ -93,8 +96,9 @@ TEST(generate_reproducible_and_matches_forward) {
     std::vector<int32_t> seq = ctx;
     for (int32_t got : a) {
         const size_t T = std::min(seq.size(), size_t(8));
-        model_forward(m, seq.data() + (seq.size() - T), nullptr, 1, int(T));
-        const real_t* row = model_logits(m) + (T - 1) * 48;
+        const test::DevBuf<int32_t> d_seq(seq.data() + (seq.size() - T), T);
+        model_forward(m, d_seq.ptr(), nullptr, 1, int(T));
+        const std::vector<real_t> row = test::to_host(model_logits(m) + (T - 1) * 48, 48);
         int best = 1;
         for (int i = 2; i < 48; ++i)
             if (row[i] > row[best]) best = i;

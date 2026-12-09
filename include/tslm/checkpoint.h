@@ -19,10 +19,19 @@
 //       88    8 u64 num_params
 //       96    8 u64 num_params_padded
 //      104    8 u64 payload FNV-1a 64 (token_file.h) over all payload bytes
-//      112   16 reserved, zero
+//      112    8 u64 train data hash \ FNV-1a 64 of the whole train / val token
+//      120    8 u64 val data hash   / file (DataLoader::content_hash, = meta.txt's
+//                                     train_bin_fnv1a64 / val_bin_fnv1a64);
+//                                     0 = not recorded
 //      128      payload: params, m, v; each num_params_padded elements of
 //               real_bytes, little-endian IEEE, in the flat layout.h order
 //               (padding included; it is always 0)
+// Data hashes (2026-12-04, approved contract change; docs/DECISIONS.md): bytes
+// 112..127 were "reserved, zero" before, so every earlier checkpoint reads as
+// "data not recorded" (0) and still loads and resumes; the version stays 1.
+// train_run refuses to resume with different data unless allow_data_change=1.
+// The hashes are not part of payload_hash. A binary built before the change
+// rejects a new checkpoint ("nonzero reserved header bytes"); rebuild it.
 // The AdamW step count is `step` (adamw_update is called with step + 1 next).
 // Nothing else is needed for an exact resume: the loader order is a pure
 // function of (seed, epoch), and training uses no other randomness.
@@ -62,6 +71,8 @@ struct CheckpointInfo {
     uint64_t num_params = 0;
     uint64_t num_params_padded = 0;
     uint64_t payload_hash = 0;
+    uint64_t train_data_hash = 0;  // 0 = not recorded (checkpoints before the data hashes)
+    uint64_t val_data_hash = 0;
 };
 
 // Write model->params, m and v with `info` (model / num_params* / real_bytes /

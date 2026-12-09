@@ -7,9 +7,11 @@
 #include "tslm/common.h"
 #include "tslm/config.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -43,6 +45,10 @@ TEST(presets) {
         {"configs/smoke.cfg", 1, 32, 2, 32, 4, 1e-2},  // tuned in P4.5
         {"configs/small.cfg", 2, 128, 4, 256, 32, 1e-3},
         {"configs/base.cfg", 4, 256, 8, 256, 32, 6e-4},
+        // Cluster presets (DECISIONS 2026-12-03): head_dim 32, lr untuned starting points.
+        {"configs/large.cfg", 6, 384, 12, 256, 32, 5e-4},
+        {"configs/huge.cfg", 8, 512, 16, 256, 32, 4e-4},
+        {"configs/full.cfg", 10, 640, 20, 256, 32, 3e-4},
     };
     for (const Want& w : wants) {
         Config c;
@@ -162,6 +168,90 @@ TEST(validate) {
         Config c;
         c.train.beta2 = 1.0;
         EXPECT_TRUE(!config_validate(c, &err));
+    }
+}
+
+// sync_check_every (D-M11): default 0 (off); parsed from files and the CLI;
+// written by config_to_text and read back; negative values are invalid; not
+// an integer is a parse error.
+TEST(sync_check_every) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.sync_check_every == 0);
+    EXPECT_TRUE(config_validate(c, &err));
+    EXPECT_TRUE(config_to_text(c).find("sync_check_every=0\n") != std::string::npos);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--sync_check_every", "5"}, &c, &err));
+    EXPECT_EQ(c.train.sync_check_every, 5);
+    EXPECT_TRUE(config_validate(c, &err));
+    Config back;
+    EXPECT_TRUE(config_parse_text(config_to_text(c), "round trip", &back, &err));
+    EXPECT_EQ(back.train.sync_check_every, 5);
+    {
+        Config b;
+        EXPECT_TRUE(config_parse_text("sync_check_every=1\n", "file", &b, &err));
+        EXPECT_EQ(b.train.sync_check_every, 1);
+    }
+    {
+        Config b;
+        EXPECT_TRUE(parse_args({"--sync_check_every", "-1"}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("sync_check_every") != std::string::npos);
+    }
+    for (const char* bad : {"1.5", "x", ""}) {
+        Config b;
+        EXPECT_TRUE(!parse_args({"--sync_check_every", bad}, &b, &err));
+    }
+}
+
+// allow_data_change (checkpoint data hashes, 2026-12-04): default 0; 0 or 1
+// from files and the CLI; written by config_to_text and read back; other
+// values are invalid.
+TEST(allow_data_change) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.allow_data_change == 0);
+    EXPECT_TRUE(config_to_text(c).find("allow_data_change=0\n") != std::string::npos);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--allow_data_change", "1"}, &c, &err));
+    EXPECT_EQ(c.train.allow_data_change, 1);
+    EXPECT_TRUE(config_validate(c, &err));
+    Config back;
+    EXPECT_TRUE(config_parse_text(config_to_text(c), "round trip", &back, &err));
+    EXPECT_EQ(back.train.allow_data_change, 1);
+    for (const char* bad : {"2", "-1"}) {
+        Config b;
+        EXPECT_TRUE(parse_args({"--allow_data_change", bad}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("allow_data_change") != std::string::npos);
+    }
+    Config b;
+    EXPECT_TRUE(!parse_args({"--allow_data_change", "yes"}, &b, &err));
+}
+
+// max_minutes (B6.5): default 0 (no budget); parsed from files and the CLI;
+// negative, infinite and NaN budgets are invalid.
+TEST(max_minutes) {
+    Config c;
+    std::string err;
+    EXPECT_TRUE(c.train.max_minutes == 0.0);
+    EXPECT_TRUE(parse_args({"--config", "configs/small.cfg", "--max_minutes", "30"}, &c, &err));
+    EXPECT_TRUE(c.train.max_minutes == 30.0);
+    EXPECT_TRUE(config_validate(c, &err));
+    EXPECT_TRUE(config_to_text(c).find("max_minutes=30") != std::string::npos);
+    {
+        Config b;
+        EXPECT_TRUE(parse_args({"--max_minutes", "-1"}, &b, &err));
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("max_minutes") != std::string::npos);
+    }
+    for (const char* bad : {"inf", "nan"}) {  // rejected by the number parser
+        Config b;
+        EXPECT_TRUE(!parse_args({"--max_minutes", bad}, &b, &err));
+    }
+    for (double bad : {std::numeric_limits<double>::infinity(), std::nan("")}) {  // set in code
+        Config b;
+        b.train.max_minutes = bad;
+        EXPECT_TRUE(!config_validate(b, &err));
+        EXPECT_TRUE(err.find("max_minutes") != std::string::npos);
     }
 }
 

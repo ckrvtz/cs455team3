@@ -9,8 +9,18 @@
 //     byte and the same log.csv loss / lr / grad_norm values. The data file
 //     has 15 steps per epoch, so the resumed segment crosses an epoch boundary.
 //   - resume with a different seed / model, or with nothing left to run, aborts
+//   - max_minutes: a budget reached at step 1 stops the run there (final
+//     validation and checkpoint), and that checkpoint equals step 1 of an
+//     unbudgeted run (B6.5)
+//   - data hashes (2026-12-04 contract change): checkpoints and the manifest
+//     record the train/val files' FNV-1a 64; resume on other data aborts
+//     unless allow_data_change=1; a checkpoint from before the change (bytes
+//     112..127 zero) still resumes, bit-exact
+#include "devbuf.h"
 #include "test.h"
+#include "test_util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -22,40 +32,18 @@
 #include "tslm/checkpoint.h"
 #include "tslm/comm.h"
 #include "tslm/config.h"
+#include "tslm/dataset.h"
 #include "tslm/model.h"
 #include "tslm/optim.h"
 #include "tslm/token_file.h"
 #include "tslm/train.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
-
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
-
-std::string read_file(const std::string& path) {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
-    CHECK(f, "cannot read %s", path.c_str());
-    std::string s;
-    char b[4096];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
-    std::fclose(f);
-    return s;
-}
 
 void write_file(const std::string& path, const std::string& s) {
     std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -71,8 +59,8 @@ bool exists(const std::string& p) {
 }
 
 // Learnable periodic stream, 1 + 8*30 tokens: 30 chunks of T=8 -> 15 steps
-// per epoch at B=2.
-std::string write_tokens(const std::string& name) {
+// per epoch at B=2. `mod` changes the content but not the size.
+std::string write_tokens(const std::string& name, int mod = 13) {
     const std::string path = tmp_dir() + "/" + name;
     const uint64_t n = 1 + 8 * 30;
     std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -84,7 +72,7 @@ std::string write_tokens(const std::string& name) {
     encode_token_header(h, hdr);
     std::fwrite(hdr, 1, sizeof(hdr), f);
     for (uint64_t p = 0; p < n; ++p) {
-        const unsigned char b[2] = {static_cast<unsigned char>((p * 5) % 13), 0};
+        const unsigned char b[2] = {static_cast<unsigned char>((p * 5) % uint64_t(mod)), 0};
         std::fwrite(b, 1, 2, f);
     }
     std::fclose(f);
@@ -136,9 +124,9 @@ Model* trained_model() {
 }
 
 bool same_buffers(const Model* a, const Model* b) {
-    const size_t bytes = model_param_bytes(a);
-    return std::memcmp(a->params, b->params, bytes) == 0 && std::memcmp(a->m, b->m, bytes) == 0 &&
-           std::memcmp(a->v, b->v, bytes) == 0;
+    const size_t n = a->params_layout.num_params_padded;
+    return test::to_host(a->params, n) == test::to_host(b->params, n) && test::to_host(a->m, n) == test::to_host(b->m, n) &&
+           test::to_host(a->v, n) == test::to_host(b->v, n);
 }
 
 std::string ck_path(const std::string& name) { return tmp_dir() + "/" + name; }
@@ -181,6 +169,8 @@ TEST(save_load_round_trip) {
     w.seed = 42;
     w.global_batch = 2;
     w.seq_len = 8;
+    w.train_data_hash = 0x0123456789abcdefULL;
+    w.val_data_hash = 0xfedcba9876543210ULL;
     const std::string p = ck_path("rt.bin");
     checkpoint_save(p, a, w);
     EXPECT_TRUE(!exists(p + ".tmp"));
@@ -200,6 +190,8 @@ TEST(save_load_round_trip) {
     EXPECT_EQ(r.seed, uint64_t(42));
     EXPECT_EQ(r.global_batch, uint32_t(2));
     EXPECT_EQ(r.seq_len, uint32_t(8));
+    EXPECT_TRUE(r.train_data_hash == 0x0123456789abcdefULL);
+    EXPECT_TRUE(r.val_data_hash == 0xfedcba9876543210ULL);
     EXPECT_EQ(r.num_params, uint64_t(a->params_layout.num_params));
     EXPECT_EQ(r.num_params_padded, uint64_t(np));
     EXPECT_EQ(r.model.n_embd, 16);
@@ -241,10 +233,13 @@ TEST(bad_files_are_refused) {
     EXPECT_TRUE(!checkpoint_load(ck_path("flip.bin"), b, &r, &err));
     EXPECT_TRUE(err.find("checksum") != std::string::npos);
 
+    // Bytes 112..127 were reserved (must be zero) until the data hashes
+    // (2026-12-04 contract change); they now hold them, so any value loads.
     s = good;
-    s[120] = 1;  // reserved byte
-    write_file(ck_path("resv.bin"), s);
-    EXPECT_TRUE(!checkpoint_load(ck_path("resv.bin"), b, &r, &err));
+    s[120] = 1;
+    write_file(ck_path("valhash.bin"), s);
+    EXPECT_TRUE(checkpoint_load(ck_path("valhash.bin"), b, &r, &err));
+    EXPECT_TRUE(r.val_data_hash == 1 && r.train_data_hash == 0);
 
     s = good;
     s[4] = 9;  // version
@@ -299,11 +294,12 @@ TEST(other_precision_converts) {
     EXPECT_EQ(r.real_bytes, uint32_t(to_double ? 8 : 4));
     // float -> double -> float is exact; in the double build the values are
     // rounded to float, so compare against that rounding.
-    const real_t* src[3] = {a->params, a->m, a->v};
-    const real_t* dst[3] = {b->params, b->m, b->v};
+    const size_t np = a->params_layout.num_params_padded;
+    const std::vector<real_t> src[3] = {test::to_host(a->params, np), test::to_host(a->m, np), test::to_host(a->v, np)};
+    const std::vector<real_t> dst[3] = {test::to_host(b->params, np), test::to_host(b->m, np), test::to_host(b->v, np)};
     bool all = true;
     for (int k = 0; k < 3; ++k)
-        for (size_t i = 0; i < a->params_layout.num_params_padded; ++i)
+        for (size_t i = 0; i < np; ++i)
             all = all && dst[k][i] == static_cast<real_t>(static_cast<float>(src[k][i]));
     EXPECT_TRUE(all);
     model_free(a);
@@ -346,6 +342,125 @@ TEST(resume_is_bit_exact) {
     std::string err;
     ASSERT_TRUE(config_load_file(fdir + "/manifest.txt", &reloaded, &err));
     EXPECT_EQ(reloaded.train.resume, ip.train.resume);
+}
+
+// The data hashes (checkpoint.h): what is recorded, what a resume checks, and
+// that checkpoints written before the change still resume bit-exact.
+TEST(resume_checks_data_hashes) {
+    ensure_comm();
+    const Config base = tiny_config("dh_src");
+    train_run(base);
+    const std::string dir = run_dir(base);
+    const std::string ck10 = dir + "/ckpt_10.bin", ck20 = read_file(dir + "/ckpt_20.bin");
+
+    // Recorded: DataLoader::content_hash of each file, in the header and the manifest.
+    DataLoader tl, vl;
+    std::string err;
+    ASSERT_TRUE(tl.open(base.train.train_data, 2, 8, 1, 0, 1, &err));
+    ASSERT_TRUE(vl.open(base.train.val_data, 2, 8, 1, 0, 1, &err));
+    CheckpointInfo info;
+    ASSERT_TRUE(checkpoint_read_info(ck10, &info, &err));
+    EXPECT_TRUE(info.train_data_hash == tl.content_hash() && info.train_data_hash != 0);
+    EXPECT_TRUE(info.val_data_hash == vl.content_hash() && info.val_data_hash != 0);
+    char line[64];
+    std::snprintf(line, sizeof(line), "# train_data_fnv1a64: %016llx\n",
+                  static_cast<unsigned long long>(tl.content_hash()));
+    EXPECT_TRUE(read_file(dir + "/manifest.txt").find(line) != std::string::npos);
+    // The hash is of the content, not the path: a copy hashes the same.
+    const std::string copy = tmp_dir() + "/ckpt_train_copy.bin";
+    write_file(copy, read_file(base.train.train_data));
+    DataLoader cl;
+    ASSERT_TRUE(cl.open(copy, 2, 8, 1, 0, 1, &err));
+    EXPECT_TRUE(cl.content_hash() == tl.content_hash());
+
+    // Resume from a copy of the data at another path: allowed, bit-exact.
+    Config moved = tiny_config("dh_moved");
+    moved.train.train_data = copy;
+    moved.train.resume = ck10;
+    train_run(moved);
+    EXPECT_TRUE(read_file(run_dir(moved) + "/ckpt_20.bin") == ck20);
+
+    // Other train data (same size, other tokens): aborts, naming the override.
+    std::string out;
+    Config t = tiny_config("dh_train");
+    t.train.train_data = write_tokens("ckpt_train_other.bin", 11);
+    t.train.resume = ck10;
+    EXPECT_TRUE(test::dies_with_abort([&] { train_run(t); }, &out));
+    EXPECT_TRUE(out.find("allow_data_change") != std::string::npos);
+    // Other val data: aborts too.
+    Config v = tiny_config("dh_val");
+    v.train.val_data = write_tokens("ckpt_val_other.bin", 11);
+    v.train.resume = ck10;
+    EXPECT_TRUE(test::dies_with_abort([&] { train_run(v); }, &out));
+    EXPECT_TRUE(out.find("allow_data_change") != std::string::npos);
+    // allow_data_change=1: runs, and its checkpoints record the new data.
+    t.train.allow_data_change = 1;
+    t.train.run_name = "dh_allowed";
+    train_run(t);
+    DataLoader ol;
+    ASSERT_TRUE(ol.open(t.train.train_data, 2, 8, 1, 0, 1, &err));
+    ASSERT_TRUE(checkpoint_read_info(run_dir(t) + "/ckpt_20.bin", &info, &err));
+    EXPECT_TRUE(info.train_data_hash == ol.content_hash() && info.train_data_hash != tl.content_hash());
+
+    // A checkpoint from before the data hashes (bytes 112..127 zero; they are
+    // not in the payload checksum): resumes, bit-exact, and the checkpoint it
+    // writes records the data again.
+    std::string legacy = read_file(ck10);
+    for (size_t i = 112; i < CKPT_HEADER_BYTES; ++i) legacy[i] = 0;
+    const std::string lp = ck_path("legacy_ckpt_10.bin");
+    write_file(lp, legacy);
+    Config l = tiny_config("dh_legacy");
+    l.train.resume = lp;
+    train_run(l);
+    EXPECT_TRUE(read_file(run_dir(l) + "/ckpt_20.bin") == ck20);
+    // ... even on other data: nothing was recorded, so nothing is checked.
+    Config lo = tiny_config("dh_legacy_other");
+    lo.train.train_data = write_tokens("ckpt_train_other.bin", 11);
+    lo.train.resume = lp;
+    train_run(lo);
+}
+
+// max_minutes (B6.5): a budget of 1e-9 min (60 ns) is reached by the end of
+// step 1, so the run stops there with the final validation and checkpoint.
+// Its ckpt_1.bin equals step 1 of a run whose budget (60 min) is never
+// reached: the budget changes which step is last, not what a step computes.
+TEST(time_budget_stops_early) {
+    ensure_comm();
+    // Files from an earlier run in the same tmp_dir must not satisfy the checks.
+    for (const char* name : {"budget_ref", "budget"})
+        for (const char* f : {"/ckpt_1.bin", "/ckpt_10.bin", "/ckpt_20.bin", "/ckpt_latest.bin", "/log.csv"})
+            std::remove((tmp_dir() + "/ckruns/" + name + f).c_str());
+    Config ref = tiny_config("budget_ref");
+    ref.train.ckpt_every = 1;
+    ref.train.max_minutes = 60;
+    const TrainSummary rs = train_run(ref);
+    EXPECT_EQ(rs.steps, 20);
+    EXPECT_TRUE(!rs.stopped_by_time);
+
+    Config b = tiny_config("budget");
+    b.train.ckpt_every = 0;
+    b.train.max_minutes = 1e-9;
+    const TrainSummary bs = train_run(b);
+    EXPECT_EQ(bs.steps, 1);
+    EXPECT_TRUE(bs.stopped_by_time);
+    EXPECT_EQ(bs.tokens_seen, uint64_t(16));
+    EXPECT_TRUE(std::isfinite(bs.final_val_loss));
+    const std::string dir = run_dir(b);
+    EXPECT_TRUE(exists(dir + "/ckpt_1.bin") && exists(dir + "/ckpt_latest.bin"));
+    EXPECT_TRUE(!exists(dir + "/ckpt_10.bin"));
+    EXPECT_TRUE(read_file(dir + "/ckpt_1.bin") == read_file(run_dir(ref) + "/ckpt_1.bin"));
+    // log.csv: header and one row, for step 1, with its validation filled in.
+    const std::string log = read_file(dir + "/log.csv");
+    const size_t nl = log.find('\n');
+    ASSERT_TRUE(nl != std::string::npos);
+    const std::string row = log.substr(nl + 1);
+    EXPECT_EQ(std::count(row.begin(), row.end(), '\n'), 1);
+    EXPECT_TRUE(row.rfind("1,16,", 0) == 0);
+    std::vector<std::string> cols;
+    size_t p = 0;
+    for (size_t q; (q = row.find_first_of(",\n", p)) != std::string::npos; p = q + 1) cols.push_back(row.substr(p, q - p));
+    ASSERT_TRUE(cols.size() >= 5);
+    EXPECT_TRUE(!cols[3].empty());  // val_loss
 }
 
 TEST(resume_mismatches_abort) {

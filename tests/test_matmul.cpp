@@ -8,7 +8,8 @@
 // orders of magnitude tighter than a wrong-index or missed-block bug.
 // Shapes: N, C, OC drawn from {1, 7, 64, 100, 256, 1024} (DoD), plus
 // shapes straddling the cache-block sizes (NB=128, KC=256, OB=64) and the
-// 4x4 register tile.
+// 4x4 register tile. Op arguments are device buffers (tests/devbuf.h).
+#include "devbuf.h"
 #include "test.h"
 
 #include "tslm/common.h"
@@ -21,6 +22,7 @@
 #include <vector>
 
 using namespace tslm;
+using test::DevBuf;
 
 namespace {
 
@@ -36,8 +38,11 @@ int check_shape(const Shape& s, bool with_bias, uint64_t seed) {
     for (auto& v : inp) v = static_cast<real_t>(rng.normal());
     for (auto& v : W) v = static_cast<real_t>(rng.normal(0.0, 0.5));
     for (auto& v : bias) v = static_cast<real_t>(rng.normal());
-    std::vector<real_t> out(N * OC, std::numeric_limits<real_t>::quiet_NaN());  // must be overwritten
-    ops::matmul_forward(out.data(), inp.data(), W.data(), with_bias ? bias.data() : nullptr, s.N, s.C, s.OC);
+    DevBuf<real_t> d_out(std::vector<real_t>(N * OC, std::numeric_limits<real_t>::quiet_NaN()));  // must be overwritten
+    const DevBuf<real_t> d_bias(bias);
+    ops::matmul_forward(d_out.ptr(), DevBuf<real_t>(inp).ptr(), DevBuf<real_t>(W).ptr(),
+                        with_bias ? d_bias.ptr() : nullptr, s.N, s.C, s.OC);
+    const std::vector<real_t> out = d_out.to_host();
 
     const double u = std::numeric_limits<real_t>::epsilon() / 2.0;
     const double gamma = double(C + 2) * u;
@@ -115,11 +120,14 @@ TEST(matmul_exact_integer_case) {
     const real_t inp[2 * 3] = {1, 2, 3, 4, 5, 6};
     const real_t W[4 * 3] = {1, 0, 0,  0, 1, 0,  0, 0, 1,  1, -1, 2};
     const real_t bias[4] = {10, 20, 30, 40};
-    real_t out[2 * 4];
-    ops::matmul_forward(out, inp, W, bias, 2, 3, 4);
+    DevBuf<real_t> d_out(2 * 4);
+    const DevBuf<real_t> d_inp(inp, 6), d_W(W, 12), d_bias(bias, 4);
+    ops::matmul_forward(d_out.ptr(), d_inp.ptr(), d_W.ptr(), d_bias.ptr(), 2, 3, 4);
+    std::vector<real_t> out = d_out.to_host();
     const real_t want[8] = {11, 22, 33, 45,   14, 25, 36, 51};
     for (int i = 0; i < 8; ++i) EXPECT_EQ(out[i], want[i]);
-    ops::matmul_forward(out, inp, W, nullptr, 2, 3, 4);
+    ops::matmul_forward(d_out.ptr(), d_inp.ptr(), d_W.ptr(), nullptr, 2, 3, 4);
+    out = d_out.to_host();
     const real_t want0[8] = {1, 2, 3, 5,   4, 5, 6, 11};
     for (int i = 0; i < 8; ++i) EXPECT_EQ(out[i], want0[i]);
 }
@@ -131,10 +139,11 @@ TEST(matmul_deterministic) {
     std::vector<real_t> inp(size_t(N) * C), W(size_t(OC) * C);
     for (auto& v : inp) v = static_cast<real_t>(rng.normal());
     for (auto& v : W) v = static_cast<real_t>(rng.normal());
-    std::vector<real_t> a(size_t(N) * OC), b(size_t(N) * OC);
-    ops::matmul_forward(a.data(), inp.data(), W.data(), nullptr, N, C, OC);
-    ops::matmul_forward(b.data(), inp.data(), W.data(), nullptr, N, C, OC);
-    EXPECT_TRUE(a == b);
+    DevBuf<real_t> d_a(size_t(N) * OC), d_b(size_t(N) * OC);
+    const DevBuf<real_t> d_inp(inp), d_W(W);
+    ops::matmul_forward(d_a.ptr(), d_inp.ptr(), d_W.ptr(), nullptr, N, C, OC);
+    ops::matmul_forward(d_b.ptr(), d_inp.ptr(), d_W.ptr(), nullptr, N, C, OC);
+    EXPECT_TRUE(d_a.to_host() == d_b.to_host());
 }
 
 TEST_MAIN()

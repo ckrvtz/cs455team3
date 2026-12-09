@@ -7,7 +7,9 @@
 //   - fresh model at V = 10000: val loss within 0.05 of ln(10000)
 //   - train_run refuses val_batches larger than the validation file; training
 //     columns do not depend on how often validation runs
+#include "devbuf.h"
 #include "test.h"
+#include "test_util.h"
 
 #include <cmath>
 #include <cstdio>
@@ -26,23 +28,11 @@
 #include "tslm/train.h"
 
 using namespace tslm;
+using test::ensure_comm;
+using test::read_file;
+using test::tmp_dir;
 
 namespace {
-
-std::string tmp_dir() {
-    const char* t = std::getenv("TSLM_TEST_TMPDIR");
-    return std::string(t ? t : ".");
-}
-
-void ensure_comm() {
-    static bool inited = false;
-    if (!inited) {
-        int argc = 0;
-        char** argv = nullptr;
-        comm_init(&argc, &argv);
-        inited = true;
-    }
-}
 
 uint32_t token_at(uint64_t p, uint32_t vocab) { return static_cast<uint32_t>((p * 7919 + p / 3) % vocab); }
 
@@ -131,8 +121,8 @@ TEST(evaluate_matches_manual_mean_and_has_no_side_effects) {
     copy_h2d(m->grads, fill.data(), bytes);
     copy_h2d(m->m, fill.data(), bytes);
     copy_h2d(m->v, fill.data(), bytes);
-    const std::vector<real_t> p0(m->params, m->params + np), g0(m->grads, m->grads + np), m0(m->m, m->m + np),
-        v0(m->v, m->v + np);
+    const std::vector<real_t> p0 = test::to_host(m->params, np), g0 = test::to_host(m->grads, np),
+                              m0 = test::to_host(m->m, np), v0 = test::to_host(m->v, np);
 
     std::vector<int32_t> xh(B * T), yh(B * T);
     int32_t* xd = static_cast<int32_t*>(dev_malloc(B * T * sizeof(int32_t)));
@@ -150,14 +140,16 @@ TEST(evaluate_matches_manual_mean_and_has_no_side_effects) {
                 xh[r * T + t] = int32_t(token_at(pos, V));
                 yh[r * T + t] = int32_t(token_at(pos + 1, V));
             }
-        sum += model_forward(m, xh.data(), yh.data(), B, T);
+        copy_h2d(xd, xh.data(), xh.size() * sizeof(int32_t));
+        copy_h2d(yd, yh.data(), yh.size() * sizeof(int32_t));
+        sum += model_forward(m, xd, yd, B, T);
     }
     EXPECT_EQ(a, sum / nb);
 
-    EXPECT_TRUE(std::memcmp(p0.data(), m->params, bytes) == 0);
-    EXPECT_TRUE(std::memcmp(g0.data(), m->grads, bytes) == 0);
-    EXPECT_TRUE(std::memcmp(m0.data(), m->m, bytes) == 0);
-    EXPECT_TRUE(std::memcmp(v0.data(), m->v, bytes) == 0);
+    EXPECT_TRUE(p0 == test::to_host(m->params, np));
+    EXPECT_TRUE(g0 == test::to_host(m->grads, np));
+    EXPECT_TRUE(m0 == test::to_host(m->m, np));
+    EXPECT_TRUE(v0 == test::to_host(m->v, np));
     dev_free(xd);
     dev_free(yd);
     model_free(m);

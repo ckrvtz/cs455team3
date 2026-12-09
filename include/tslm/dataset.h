@@ -68,6 +68,13 @@ public:
     uint64_t num_tokens() const { return num_tokens_; }
     uint64_t num_chunks() const { return num_chunks_; }
     uint32_t vocab_size() const { return vocab_size_; }
+    // 64-bit FNV-1a over the whole token file (32-byte header + the
+    // num_tokens little-endian uint16 ids): the value prepare_data writes to
+    // meta.txt as train_bin_fnv1a64 / val_bin_fnv1a64. Reads the whole mapped
+    // file once per call. Identifies the data by content, so a copy of the
+    // file at another path (node-local staging, D-M3) hashes the same.
+    // Checkpoints record it (checkpoint.h).
+    uint64_t content_hash() const;
     int batch_size() const { return B_; }
     int seq_len() const { return T_; }
 
