@@ -1120,7 +1120,7 @@ Everything cluster-specific lives here, parameterised by the gitignored `cluster
 | `bench/` | Every benchmark CSV row and its manifest sidecar (`<version>[_<machine>]_<workload>.csv`), plus the `matmul_*`, `attention_*` and `allreduce_*` op-level CSVs. Every speedup in the docs is computed only from these files. |
 | `docs/runs/<run>/` | A copy of each recorded run's `manifest.txt`, `log.csv`, loss curves (`curves.svg`) and, where taken, `samples_<step>.txt`. |
 | `docs/profile/` | The raw gprof and nvprof outputs behind `PROFILE.md` and `PROFILE_CUDA.md`, including before/after pairs for B6.2 and M3.5. |
-| `docs/report_figures/` | PNG images of the final report's figures: the pipeline flow chart and the four charts (MPI scaling, validation loss vs tokens, `large`'s second epoch, 30-minute `base` by build), rendered from the team's Claude Doc. |
+| `docs/report_figures/` | PNG images of the final report's figures: the pipeline flow chart and the four charts (MPI scaling, validation loss vs tokens, second epochs of every preset, 30-minute `base` by build), rendered from the team's Claude Doc. |
 
 ## 9. Offline developer tools: `dev_only/`
 

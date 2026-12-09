@@ -1,6 +1,6 @@
 # TinyStories Transformer: Four Implementations Compared
 
-As of 2026-12-09. Draft for the final presentation; the team's story scores for `base`, `large` and `huge` are still pending. Markdown copy of the team's Claude Doc; edit the doc, then re-export here.
+As of 2026-12-09. Draft for the final presentation; the team's story scores for every model after `small`'s first epoch are still pending. Markdown copy of the team's Claude Doc; edit the doc, then re-export here.
 
 ## Preface: the model
 
@@ -35,7 +35,7 @@ One GPU is the fastest way to train this model on our hardware. It trains the `b
 - **Serial + MPI** scales well inside one laptop: 3.1× (`small`) and 3.2× (`base`) at 4 ranks. Spreading 8 ranks over both laptops drops it to 2.4× and 2.2×, because communication takes 61–65% of each step.
 - **CUDA + MPI** across the two laptops runs at 0.13–0.23× of one GPU. The gradient allreduce over the link (0.6–3.0 s per step) costs more than the GPU's whole step (0.16–0.40 s).
 - **On a gigabit link** (estimate): two GPUs would run `small` about 1.34× faster than one GPU and `base` at about 0.98× of one GPU. Communication would still not be hidden behind compute. Eight CPU ranks across both laptops would reach about 5.2–5.3× serial, against 2.2–2.4× measured.
-- **Large-dataset runs:** the cluster therefore trains its biggest models as two independent one-GPU runs, one per laptop. After one epoch `large` reached val loss 1.4787 and `huge` 1.3598 (on a smaller validation set); a second epoch took `large` to 1.4352.
+- **Large-dataset runs:** the cluster therefore trains its biggest models as two independent one-GPU runs, one per laptop. After one epoch `large` reached val loss 1.4787 and `huge` 1.3598 (on a smaller validation set). A second epoch lowered every preset by a further 0.035–0.044, and `huge` ended at 1.3175 after 71% of one.
 
 ## Setup
 
@@ -195,16 +195,18 @@ Given the same 30 minutes, a single GPU trains to the lowest loss: `base` reache
 | base | serial + MPI | 8 (2 nodes × 4) | 2,867,200 | 2.23× | 3.6006 (36.62) |
 | base | CUDA + MPI | 2 GPUs (2 nodes × 1) | 4,431,872 | 3.45× | 3.2625 (26.11) |
 | base | CUDA | 1 GPU | 35,504,128 | 27.61× | **2.0556 (7.81)** |
+| large | CUDA | 1 GPU | 15,851,520 | — | 2.2327 (9.33) |
+| huge | CUDA | 1 GPU (batch 24) | 8,220,672 | — | 2.4357 (11.42)\* |
 
 - **Loss follows tokens seen.** Each run kept global batch 32 and the preset's learning-rate schedule, and every run finished its schedule within the 30 minutes.
 - **Step times** matched the benchmark medians within 0.5% for every parallel run, so the benchmarks predict real training.
 - **Serial `base` never left warm-up:** 157 steps against 200 warm-up steps. Its loss is limited by the schedule as well as by its tokens.
-- **Bigger beats longer on the GPU:** in the same 30 minutes, `base` on one GPU (2.056) beat `small` on one GPU (2.229).
+- **Up to `base`, bigger beats longer on the GPU; beyond it, it does not.** In the same 30 minutes on one GPU, `base` (2.056) beat `small` (2.229), but `large` (2.233, 15.9 M tokens) and `huge` (2.436\*, 8.2 M tokens) saw too few tokens and ended higher. After a full epoch the order reverses. These two ran on node b on 2026-12-09 (`docs/runs/m55_budget30_cuda_causal_{large,huge}`) with 200 and 267 warm-up steps, the same 1.6 M warm-up tokens as the other rows, instead of their configs' 500 and 667. No serial run exists for them.
 - **Conditions:** the cluster on 2026-12-06, GPU runs with causal-tile attention (CUDA and CUDA + MPI). The run files are in `docs/runs/m55_budget30_*`.
 
-## One-epoch runs on the full dataset
+## Full-dataset runs: one and two epochs
 
-The `large` (14.6 M parameters) and `huge` (30.5 M) runs each finished one epoch on one GPU, with val loss 1.4787 and 1.3598. `huge` is validated on a smaller set (below), so the two are close to like for like, not exactly.
+The `large` (14.6 M parameters) and `huge` (30.5 M) runs each finished one epoch on one GPU, with val loss 1.4787 and 1.3598. `huge` is validated on a smaller set (below), so the two are close to like for like, not exactly. A second epoch then lowered every preset's val loss by a further 0.035–0.044 (second table).
 
 Every run below saw one epoch of the full training set (463.8 M tokens) on one Quadro M2000M. The cluster ran `large` and `huge` as two independent one-GPU runs, one per laptop, because two GPUs across the link were slower than one.
 
@@ -218,11 +220,23 @@ Every run below saw one epoch of the full training set (463.8 M tokens) on one Q
 - **`huge` runs at global batch 24,** because batch 32 does not fit in 4 GB and the code has no gradient accumulation. Its learning rate came from a 30-minute sweep (4e-4 led 3.46e-4 and 3e-4 at every evaluation).
 - **\*`huge` is validated on 480 val chunks, the others on 640.** Validation uses the first 20 batches at the run's global batch, so at batch 24 it covers the first 480 chunks (122,880 tokens) instead of 640. Its val losses are not on exactly the same set as the other rows.
 - **`huge` ran in two jobs.** It was stopped right after the checkpoint at step 40,592 to free node b, and resumed from that checkpoint the same day with no steps lost. The wall time is the sum of both jobs and includes about 64 s per checkpoint, written every 688 steps over the 100 Mb/s link. Its best val loss is the final one (1.3598 at step 75,493, over 151 evaluations).
-- **A second epoch for `large`.** It resumed from the one-epoch checkpoint with a fresh cosine schedule from a peak lr of 1e-4, chosen by a 2,000-step sweep (`docs/EPOCH2.md`). 56,620 more steps took 14 h 29 min (median step 905.2 ms) and lowered val loss from 1.4787 to 1.4352 (ppl 4.39 → 4.20). The same sweep for `huge` recommends a peak of 8.5e-5; that second epoch has not been run.
+
+**Second epochs.** Each run resumed from its one-epoch checkpoint with a fresh cosine schedule. The peak learning rate came from a 2,000-step sweep of four candidates (`docs/EPOCH2.md`): on every preset the lowest candidate won, and the run used the geometric middle of the two lowest. `huge` had time for only 53,460 of its 75,493 steps before the deadline, so its cosine was scaled to end there, a complete decay over 71% of a second pass.
+
+| Preset | Peak lr | Steps | Wall time | Median step (ms) | Val loss, epoch 1 → 2 (ppl) | Change | Where |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| small | 2.12e-4 | 56,621–113,240 | 2 h 29 min | 155.2 | 2.0375 → 2.0029 (7.41) | −0.0346 | cluster node b, causal-tile |
+| base | 1.27e-4 | 56,621–113,240 | 6 h 29 min | 400.4 | 1.6451 → 1.6031 (4.97) | −0.0420 | cluster node b, causal-tile |
+| large | 1e-4 | 56,621–113,240 | 14 h 29 min | 905.2 | 1.4787 → 1.4352 (4.20) | −0.0435 | cluster node a, causal-tile |
+| huge | 8.5e-5 | 75,494–128,953 (71% of an epoch) | 19 h 42 min | 1,305.2 | 1.3598 → 1.3175 (3.73)\* | −0.0423 | cluster node a, causal-tile |
+
+- **The gains are smaller than estimated before the runs** (`small` 0.045–0.08, `base` and `large` 0.05–0.11; `docs/DECISIONS.md`). Each run's best val loss is within 0.0007 of its final one. `huge` gained about as much from 71% of an epoch as `base` and `large` from a full one.
+- **At equal GPU time, the bigger model wins.** `large` trained for two epochs (28 h 54 min in all) ends at 1.4352; `huge` after one epoch (29 h 42 min) is at 1.3598\*. `base` for two epochs (13 h 45 min) ends at 1.6031; `large` after one (14 h 25 min) is at 1.4787.
+- **`small` and `base` steps are faster in epoch 2** (155.2 against 181.6 ms, 400.4 against 455.3 ms) because their second epochs ran on the cluster with causal-tile attention; epoch 1 ran full-tile on the B6.5 laptop.
 
 ## Loss curves
 
-The curves show the two findings of the tables above over the whole of each run. At a fixed number of tokens a bigger model is always lower, and the build only decides how many tokens fit into the time. A third chart follows `large` into its second epoch.
+The curves show the two findings of the tables above over the whole of each run. At a fixed number of tokens a bigger model is always lower, and the build only decides how many tokens fit into the time. A third chart follows every preset into its second epoch.
 
 ![Validation loss against tokens seen for the one-epoch runs](report_figures/val_loss_vs_tokens.png)
 
@@ -233,12 +247,13 @@ Source: `docs/runs/{small_p52, cuda_small_full, cuda_base_full, cl_full_large_cu
 - **The curves flatten as the learning rate decays.** Over the second half of the epoch each run still gains 0.11–0.14, but over the last 10% only 0.005–0.011.
 - **The serial `small` curve is not like for like.** The P5.2 run trained on the 20 M-token subset with a 2,400-step schedule, so its learning rate had decayed by the end. It finishes at 2.6455 after 19.7 M tokens; CUDA `small` was at 2.586 after 20.5 M tokens of the full data, still near its peak learning rate.
 
-![Validation loss of large through its second epoch](report_figures/large_second_epoch.png)
+![Change in validation loss through each preset second epoch](report_figures/second_epochs.png)
 
-Source: `docs/runs/cl_ep2_large_cuda_causal_np1/log.csv, val_loss rows`; from step 40,000, every 500 steps.
+Source: `docs/runs/cl_ep2_{small, base, large, huge}_cuda_causal_np1/log.csv, val_loss rows` of epoch 2 about every 1,000 steps, minus each preset's epoch 1 result.
 
-- **The restart costs about 196 M tokens.** The fresh schedule starts at a higher learning rate than the end of epoch 1, so val loss rises to 1.5036 (step 58,500) and falls back below 1.4787 only at step 80,500, 195.6 M tokens into the second epoch.
-- **A bigger model gained more than a second pass.** The second epoch of `large` (14 h 29 min) lowered val loss by 0.044. `huge`'s single epoch (29 h 42 min) ended 0.119 below `large`'s first, on its smaller validation set\*. The last 1,500 steps of epoch 2 gained only 0.0003 (1.4355 → 1.4352).
+- **Every restart costs 150–241 M tokens.** A fresh schedule starts at a higher learning rate than the end of epoch 1, so val loss first rises by 0.025–0.032 (peaks `small` 2.0697, `base` 1.6748, `large` 1.5036, `huge` 1.3878\*). It gets back below the epoch 1 value only after 240.7 M (`small`), 212.0 M (`base`), 195.6 M (`large`) and 150.6 M (`huge`) tokens of the second epoch: bigger models recover sooner.
+- **The gains flatten at the end.** Over the last tenth of each second epoch, val loss fell by only 0.002–0.003.
+- **A bigger model gained more than a second pass.** `large`'s second epoch (14 h 29 min) gained 0.0435; `huge`'s first epoch (29 h 42 min) ended 0.119 below `large`'s first, on its smaller validation set\*.
 
 ![Training loss of base over 30 minutes by build](report_figures/base_30min_by_build.png)
 
@@ -257,10 +272,13 @@ Two team raters score the temperature-0.8 completions of 10 fixed prompts per mo
 | --- | --- | --- | --- | --- | --- |
 | serial `small`, step 2,400 | 2.6455 | 2.30 | 2.40 | 2.10 | 30 of 30 |
 | CUDA `small`, one epoch | 2.0375 | 4.10 | 3.00 | 2.95 | 30 of 30 |
+| CUDA `small`, two epochs | 2.0029 |  |  |  |  |
 | CUDA `base`, one epoch | 1.6451 |  |  |  |  |
+| CUDA `base`, two epochs | 1.6031 |  |  |  |  |
 | CUDA `large`, one epoch | 1.4787 |  |  |  |  |
 | CUDA `large`, two epochs | 1.4352 |  |  |  |  |
 | CUDA `huge`, one epoch | 1.3598\* |  |  |  |  |
+| CUDA `huge`, 1.71 epochs | 1.3175\* |  |  |  |  |
 
 Between the two `small` models, the drop in val loss from 2.6455 to 2.0375 came with much better grammar (2.30 → 4.10) and better consistency and sense (+0.60 and +0.85).
 
@@ -270,12 +288,15 @@ Between the two `small` models, the drop in val loss from 2.6455 to 2.0375 came 
 | --- | --- | --- | --- | --- | --- |
 | serial `small`, step 2,400 | 2.6455 | 2.4 | 1.8 | 1.5 | 0 of 7 |
 | CUDA `small`, one epoch | 2.0375 | 3.8 | 2.7 | 2.5 | 1 of 7 |
+| CUDA `small`, two epochs | 2.0029 | 3.6 | 2.4 | 2.3 | 1 of 7 |
 | CUDA `base`, one epoch | 1.6451 | 4.5 | 3.9 | 3.4 | 3 of 7 |
+| CUDA `base`, two epochs | 1.6031 | 4.5 | 3.5 | 3.0 | 3 of 7 |
 | CUDA `large`, one epoch | 1.4787 | 4.8 | 4.2 | 4.1 | 7 of 7 |
 | CUDA `large`, two epochs | 1.4352 | 4.4 | 3.7 | 3.5 | 6 of 7 |
 | CUDA `huge`, one epoch | 1.3598\* | 4.7 | 3.8 | 3.3 | 6 of 7 |
+| CUDA `huge`, 1.71 epochs | 1.3175\* | 4.7 | 4.1 | 3.8 | 7 of 7 |
 
-On these scores, quality follows val loss from serial `small` up to `large`: each lower loss raised all three scores. `large` after two epochs and `huge` score a little below `large` after one, although their val losses are lower. With one sample per prompt and 10 prompts, differences of a few tenths are within sample-to-sample variation, so this does not show that quality got worse.
+On these scores, quality follows val loss from serial `small` up to `large` after one epoch: each lower loss raised all three scores. Below a val loss of about 1.48 it levels off. The lower-loss models (`large` after two epochs, `huge` after one and after 1.71) score 4.4–4.7 / 3.7–4.1 / 3.3–3.8, against 4.8 / 4.2 / 4.1 for `large` after one. The second epochs of `small` and `base` lowered val loss by 0.035 and 0.042 and did not raise any score, and each answered the same number of factual prompts as before. With one sample per prompt and 10 prompts, differences of a few tenths are within sample-to-sample variation, so this does not show that quality got worse. `huge` at 1.71 epochs counts prompt 9 as answered: Anna gives Leo a hug and says he can keep her ball.
 
 ## Design decisions behind the numbers
 
@@ -304,7 +325,8 @@ The MPI results describe a two-laptop cluster on a 100 Mb/s link. A faster inter
 - **Ideas outside the project rules:** a node-aware allreduce, overlapping communication with backward, or gradient compression could reduce the link cost. Each would need approval.
 - **Pending:**
   - [x] the `huge` one-epoch run and its row in the one-epoch table;
-  - [ ] the two-rater story scores for `base`, `large` and `huge`, and whether they follow val loss;
-  - [ ] optional: `huge`'s partial second epoch (the sweep recommends a peak lr of 8.5e-5);
+  - [x] second epochs of `small`, `base` and `large`, and 71% of one for `huge`;
+  - [x] the 30-minute `large` and `huge` runs;
+  - [ ] the two-rater story scores for every model after `small`'s first epoch, and whether they follow val loss;
   - [ ] the team's sign-off of the MPI Complete gate, after the scores.
 - **Sources in the repository:** `docs/PROFILE_MPI.md`, `docs/RUNS.md`, `docs/PROFILE_CUDA.md`, `docs/DECISIONS.md`, and the CSVs under `bench/`.
